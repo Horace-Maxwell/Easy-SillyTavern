@@ -222,6 +222,8 @@ New computer: install, then Toolbox → **6 Restore** and pick the file. Backups
 | SillyTavern suddenly won't start | If it asks "Download a fresh copy now?", press Enter; it re-downloads the program and leaves your chats alone. Otherwise run the install line again |
 | Mac / Linux: "Please run this without sudo" | Do as it says: paste the line again without `sudo`. No admin rights are needed |
 | Windows: `curl.exe` not found | Windows is too old; install updates, or use the ZIP method |
+| Android: the install stops with an error | Paste the line again first. If it still fails, scroll up to the "Diagnostics" block between two dashed lines, long-press to copy it, and paste it into an [issue](https://github.com/Horace-Maxwell/Easy-SillyTavern/issues) (it says more than a screenshot, which is often cut off) |
+| Android: "This is the Google Play build of Termux" | The Play build is experimental and often fails. Uninstall it, reinstall Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or [GitHub](https://github.com/termux/termux-app/releases), then paste the install line again |
 | Android: SillyTavern exits with `signal 9` | Android 12+ kills background processes. In **Settings → Developer options**, turn on "Disable child process restrictions" (the name varies by phone), and turn off battery optimization for Termux |
 | Android: getting a backup out of Termux | Run `termux-setup-storage` once and allow it; backups are then also copied to your phone's Downloads folder |
 | Anything else | Toolbox → **7 Diagnose**, then attach the report to an [issue](https://github.com/Horace-Maxwell/Easy-SillyTavern/issues). It contains no keys or chats |

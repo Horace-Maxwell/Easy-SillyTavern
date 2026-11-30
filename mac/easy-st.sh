@@ -101,7 +101,8 @@ if [ -t 1 ]; then
 else
     C_R=; C_G=; C_Y=; C_B=; C_D=; C_0=
 fi
-step() { printf '\n%s▶ %s%s\n' "$C_B" "$(t "$1" "${2:-}")" "$C_0"; }
+CURRENT_STEP="start"
+step() { CURRENT_STEP="${2:-$1}"; printf '\n%s▶ %s%s\n' "$C_B" "$(t "$1" "${2:-}")" "$C_0"; }
 info() { printf '  %s\n' "$(t "$1" "${2:-}")"; }
 ok()   { printf '  %s✓ %s%s\n' "$C_G" "$(t "$1" "${2:-}")" "$C_0"; }
 warn() { printf '  %s! %s%s\n' "$C_Y" "$(t "$1" "${2:-}")" "$C_0"; }
@@ -124,6 +125,8 @@ toolbox_hint() {
 
 die() {
     err "$@"
+    # 手机上截图常常截不全，直接打一段能复制的诊断信息
+    [ "$PLATFORM" = termux ] && termux_diag_block && DIAG_SHOWN=1
     # 第一次安装失败时工具箱还不存在，不能叫用户去开它
     if setup_done; then
         printf '\n  %s\n' "$(t "$(toolbox_hint)，选「诊断」，把生成的报告发给帮你的人。" \
@@ -189,8 +192,28 @@ st_version() { sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$APP_DIR/package.js
 
 # -------------------------------------------------------- 系统检测 ---
 
+# 剩余空间（MB）。查不到就留空，安装时跳过这一项检查，而不是整个退出。
+# 有的手机上 Termux 找到的是系统自带的 /bin/df，跑起来直接报错、什么也不输出，
+# 以前这里会变成「/ 1024」，安装一开头就退出了。
+detect_free_mb() {
+    local kb="" bin cands="df"
+    [ "$PLATFORM" = termux ] && cands="${PREFIX:-/data/data/com.termux/files/usr}/bin/df df"
+    for bin in $cands; do
+        if [ "$bin" != df ] && [ ! -x "$bin" ]; then continue; fi
+        kb="$("$bin" -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
+        case "$kb" in ''|*[!0-9]*) kb="" ;; *) DF_BIN="$bin"; break ;; esac
+    done
+    if [ -z "$kb" ]; then
+        # GNU stat：可用块数 × 块大小。只认「两个正整数」（macOS 的 stat 不认 -c，会吐别的东西），否则留空
+        kb="$(stat -f -c '%a %S' "$HOME" 2>/dev/null | awk 'NF == 2 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $2 > 0 {printf "%d", $1 * $2 / 1024}')"
+        case "$kb" in ''|*[!0-9]*) kb="" ;; *) DF_BIN="stat" ;; esac
+    fi
+    if [ -n "$kb" ]; then FREE_MB=$(( kb / 1024 )); else FREE_MB=""; fi
+}
+
 detect_system() {
-    FREE_MB=$(( $(df -Pk "$HOME" | awk 'NR==2 {print $4}') / 1024 ))
+    DF_BIN=""
+    detect_free_mb
     UNSUPPORTED=""
     HAS_CLT=1
     ROSETTA=0
@@ -261,7 +284,40 @@ detect_termux() {
     NODE_MAJOR=termux
     MACHINE="$(t "这台手机" "this phone")"
     ARCH="$(uname -m)"
-    SYS_DESC="Android $(getprop ro.build.version.release 2>/dev/null) · $ARCH"
+    # Termux 0.118 起会告诉我们自己的版本和安装来源（F_DROID / GITHUB / GOOGLE_PLAY_STORE）
+    TERMUX_SRC="${TERMUX_APK_RELEASE:-unknown}"
+    SYS_DESC="Android $(getprop ro.build.version.release 2>/dev/null) · $ARCH · Termux ${TERMUX_VERSION:-?} ($TERMUX_SRC)"
+}
+
+# 装的是 Google Play 上的 Termux，或者老得不报版本号的 Termux：先提醒，不拦着
+termux_source_hint() {
+    case "${TERMUX_APK_RELEASE:-}" in
+        *GOOGLE_PLAY*)
+            warn "你装的是 Google Play 上的 Termux（实验版，缺功能），经常装不上。建议卸掉，换 F-Droid 或 GitHub 上的版本再装。" \
+                "This is the Google Play build of Termux (experimental, missing features) and often fails. Reinstall Termux from F-Droid or GitHub."
+            info "F-Droid：https://f-droid.org/packages/com.termux/    GitHub：https://github.com/termux/termux-app/releases" ;;
+        "")
+            warn "这个 Termux 版本很旧（0.118 以前）。装不上的话，先换 F-Droid 或 GitHub 上的新版 Termux。" \
+                "This Termux is very old (before 0.118). If the install fails, get the current Termux from F-Droid or GitHub." ;;
+    esac
+}
+
+# 手机上装不上时打印的一段诊断信息：哪一步、什么手机、哪个 Termux、df / Node / 下载源、连不连得上
+DIAG_SHOWN=""
+termux_diag_block() {
+    local mirror u line
+    mirror="$(readlink "${PREFIX:-}/etc/termux/chosen_mirrors" 2>/dev/null)"
+    [ -n "$mirror" ] || mirror="$(grep -h '^deb ' "${PREFIX:-}/etc/apt/sources.list" "${PREFIX:-}"/etc/apt/sources.list.d/*.list 2>/dev/null | head -n 1)"
+    printf '\n  %s\n' "$(t "----- 诊断信息（长按选中，复制这一段发给帮你的人）-----" "----- Diagnostics (long-press to copy and send this block) -----")"
+    printf '  Easy SillyTavern %s  step=%s\n' "$EST_VERSION" "$CURRENT_STEP"
+    printf '  Android %s  arch=%s  termux=%s (%s)\n' "$(getprop ro.build.version.release 2>/dev/null)" "$(uname -m)" "${TERMUX_VERSION:-?}" "${TERMUX_APK_RELEASE:-unknown}"
+    printf '  free=%sMB  via=%s  path_df=%s  shell=%s\n' "${FREE_MB:-?}" "${DF_BIN:-none}" "$(command -v df 2>/dev/null || echo none)" "${BASH_VERSION:-?}"
+    printf '  node=%s  mirror=%s\n' "$([ -x "${NODE:-}" ] && "$NODE" -v 2>/dev/null || echo none)" "${mirror:-?}"
+    for u in https://packages-cf.termux.dev https://registry.npmmirror.com/sillytavern/latest https://registry.npmjs.org/sillytavern/latest; do
+        line="$(curl -s -o /dev/null -r 0-0 --connect-timeout 5 --max-time 8 -w '%{http_code} %{time_total}s' "$u" 2>/dev/null)"
+        printf '  %s %s\n' "$u" "${line:-fail}"
+    done
+    printf '  %s\n' "-----------------------------------------------------"
 }
 
 # ---------------------------------------------------------- 代理检测 ---
@@ -1125,16 +1181,27 @@ lock() {
             err "另一个窗口正在安装或更新，等它跑完就行，这个窗口可以关掉。" \
                 "Another window is already installing or updating. Let it finish; you can close this one."
             pause
+            DIAG_SHOWN=1
             exit 1
         fi
     fi
     echo "$$" > "$dir/pid"
-    trap unlock EXIT
+    LOCK_HELD=1
 }
 
 unlock() {
     [ "$(cat "$EST_HOME/.lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$EST_HOME/.lock"
-    trap - EXIT
+    LOCK_HELD=""
+}
+
+# 退出时：放掉安装锁；手机上如果是意外退出（脚本自己出错，没走 die），也补打一段诊断信息
+LOCK_HELD=""
+on_exit() {
+    local rc=$?
+    [ -n "$LOCK_HELD" ] && unlock
+    case "$rc" in 0|2|130) return 0 ;; esac
+    if [ "$PLATFORM" = termux ] && [ -z "$DIAG_SHOWN" ]; then termux_diag_block; fi
+    return 0
 }
 
 cmd_update() {
@@ -1196,7 +1263,7 @@ cmd_doctor() {
     step "正在检查……" "Checking..."
     {
         echo "Easy SillyTavern $EST_VERSION diagnostics  $(date '+%Y-%m-%d %H:%M:%S')"
-        echo "$SYS_DESC  platform=$PLATFORM  arch=$ARCH  rosetta=$ROSETTA  clt=$HAS_CLT  free=${FREE_MB}MB  lang=$EST_LANG"
+        echo "$SYS_DESC  platform=$PLATFORM  arch=$ARCH  rosetta=$ROSETTA  clt=$HAS_CLT  free=${FREE_MB:-?}MB  df=${DF_BIN:-none}  lang=$EST_LANG"
         echo "home=${EST_HOME/#$HOME/~}  installed=$(is_installed && echo yes || echo no)"
         echo "node=$([ -x "$NODE" ] && "$NODE" -v || echo none)  want_major=$NODE_MAJOR"
         echo "sillytavern=$(st_version)  prev=$([ -d "$APP_DIR.prev" ] && echo yes || echo no)"
@@ -1344,8 +1411,13 @@ EOF
     fi
     [ "$NODE_MAJOR" = 20 ] && warn "系统比较旧，只能用 Node.js 20（已停止维护），建议升级 macOS。" \
         "Old macOS: falling back to Node.js 20, which is end-of-life."
-    [ "$FREE_MB" -ge 1500 ] || die "硬盘空间不够，至少需要 1.5 GB，现在只剩 ${FREE_MB} MB。" \
-        "Not enough disk space: need 1.5 GB, have ${FREE_MB} MB."
+    [ "$PLATFORM" = termux ] && termux_source_hint
+    if [ -z "$FREE_MB" ]; then
+        warn "查不到还剩多少空间，先接着装（至少要 1.5 GB）。" "Could not read free disk space; continuing (1.5 GB is needed)."
+    elif [ "$FREE_MB" -lt 1500 ]; then
+        die "硬盘空间不够，至少需要 1.5 GB，现在只剩 ${FREE_MB} MB。" \
+            "Not enough disk space: need 1.5 GB, have ${FREE_MB} MB."
+    fi
     if is_installed; then
         st_running_port >/dev/null && die "酒馆正在运行。请先关掉酒馆的窗口，再来安装。" "SillyTavern is running. Close it first."
         ok "之前已经装过（$(st_version)），这次会检查更新并修复" "Already installed ($(st_version)); updating and repairing"
@@ -1398,6 +1470,7 @@ EOF
 
 main() {
     local cmd="${1:-}"
+    trap on_exit EXIT
     if [ -z "$cmd" ]; then
         # 装到一半被打断的，再运行一次要接着装，不能直接进工具箱（桌面图标还没放呢）
         if setup_done && [ -f "$SELF" ]; then cmd=menu; else cmd=install; fi

@@ -28,4 +28,8 @@ body:
     id: report
     attributes:
       label: 诊断报告 · Diagnostic report
-      description: 工具箱选 7「诊断」，把生成的文件拖进来。还没装好就没有报告，空着就行。Toolbox → 7. Leave this empty if the install never finished.
+      description: |
+        工具箱选 7「诊断」，把生成的文件拖进来。
+        **安卓手机装不上时**，Termux 里会打出一段「诊断信息」（两条虚线中间），长按选中、复制，贴在这里。手机截图常常截不全，这段比截图有用。电脑上还没装好的话空着就行。
+        Toolbox → 7, then drag the file here.
+        **Android install failed?** Termux prints a "Diagnostics" block between two dashed lines; long-press to copy it and paste it here. On a computer, leave this empty if the install never finished.

@@ -222,6 +222,8 @@ bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-S
 | 想用手机访问电脑上的酒馆 | 暂时不支持。安卓手机可以[直接装在手机上](#-安卓手机安装) |
 | Windows：提示找不到 `curl.exe` | 系统太旧了，先装 Windows 更新，或者用上面的 ZIP 方式 |
 | Windows：「Windows 已保护你的电脑」 | 点「更多信息」→「仍要运行」 |
+| 手机：安装中途停下，屏幕上有红字 | 先再粘贴一次那一行命令。还不行的话，往上翻到两条虚线中间那段「诊断信息」，长按选中、复制，[发到 Issues](https://github.com/Horace-Maxwell/Easy-SillyTavern/issues)（比截图有用，截图常常截不全） |
+| 手机：提示「你装的是 Google Play 上的 Termux」 | Play 上的是实验版，缺功能，经常装不上。卸掉它，从 [F-Droid](https://f-droid.org/packages/com.termux/) 或 [GitHub](https://github.com/termux/termux-app/releases) 重新装 Termux，再粘贴安装命令 |
 | 手机：酒馆突然退出，显示 `signal 9` | 安卓 12 以上会杀后台进程。到**设置 → 开发者选项**，打开「停用子进程限制」（各家手机名字略有不同），再把 Termux 的电池优化关掉 |
 | 手机：要把备份拿到 Termux 外面 | 运行一次 `termux-setup-storage` 并允许，以后备份时手机的「下载」文件夹里也会放一份 |
 | 别的问题 | 工具箱选 **7 诊断**，把桌面上的「酒馆诊断报告」[发到 Issues](https://github.com/Horace-Maxwell/Easy-SillyTavern/issues)，或者发给帮你的人。报告里没有你的密钥和聊天内容 |
