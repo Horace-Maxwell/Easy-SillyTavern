@@ -53,7 +53,7 @@ EOF
 
 python3 "$here/open_on_command.py" "$here/install-mac$suffix.cast"
 
-agg --text-font-family "Menlo,PingFang SC" --font-size 22 --theme github-dark --speed 1.4 \
+agg --rows 20 --text-font-family "Menlo,PingFang SC" --font-size 22 --theme github-dark --speed 1.4 \
     --idle-time-limit 1.5 --last-frame-duration 4 "$here/install-mac$suffix.cast" "$assets/install-mac$suffix.gif"
 
 # 画面里不该有的东西
