@@ -51,6 +51,8 @@ for line in lines[1:]:
 open(sys.argv[2], 'w').write('\n'.join(out) + '\n')
 EOF
 
+python3 "$here/open_on_command.py" "$here/install-mac$suffix.cast"
+
 agg --text-font-family "Menlo,PingFang SC" --font-size 22 --theme github-dark --speed 1.4 \
     --idle-time-limit 1.5 --last-frame-duration 4 "$here/install-mac$suffix.cast" "$assets/install-mac$suffix.gif"
 

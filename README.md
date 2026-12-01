@@ -8,7 +8,7 @@
 
 ### 不会命令行也能装酒馆：复制一行，几分钟装好 SillyTavern
 
-给从没装过软件的人准备的 [SillyTavern（酒馆）](https://github.com/SillyTavern/SillyTavern) 安装器。复制一行字、按一下回车，剩下的它自己看着办。
+没用过命令行也没关系：复制一行命令按回车，几分钟装好官方版酒馆，不用自己折腾 Git、Node.js 和管理员权限。
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Horace-Maxwell/Easy-SillyTavern/check.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/Horace-Maxwell/Easy-SillyTavern/actions/workflows/check.yml)
 [![License](https://img.shields.io/badge/license-MIT-e0841c?style=for-the-badge)](LICENSE)

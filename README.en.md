@@ -8,7 +8,7 @@
 
 ### Install SillyTavern by pasting one line, even if you have never used a terminal
 
-A [SillyTavern](https://github.com/SillyTavern/SillyTavern) installer for people who have never installed software. Paste one line, press Enter, and it takes care of the rest.
+Never used a terminal? That's fine: paste one line, press Enter, and the official SillyTavern is installed in a few minutes, with no Git, Node.js or admin rights to deal with.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Horace-Maxwell/Easy-SillyTavern/check.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/Horace-Maxwell/Easy-SillyTavern/actions/workflows/check.yml)
 [![License](https://img.shields.io/badge/license-MIT-e0841c?style=for-the-badge)](LICENSE)
