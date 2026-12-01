@@ -19,7 +19,7 @@
 
 set -u
 
-EST_VERSION="0.2.0"
+EST_VERSION="0.2.1"
 EST_REPO="${EST_REPO:-Horace-Maxwell/Easy-SillyTavern}"
 EST_BRANCH="${EST_BRANCH:-main}"
 

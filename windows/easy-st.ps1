@@ -30,7 +30,7 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
 # 不关掉进度条的话 Invoke-WebRequest、Expand-Archive 会慢几十倍
 $ProgressPreference = 'SilentlyContinue'
 
-$EST_VERSION = '0.2.0'
+$EST_VERSION = '0.2.1'
 
 function env_or([string]$name, [string]$default) {
     $v = [Environment]::GetEnvironmentVariable($name)
