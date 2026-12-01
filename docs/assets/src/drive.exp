@@ -1,0 +1,23 @@
+# 录屏用：像真人一样在 bash 里敲安装命令，回答「现在就启动吗」，等酒馆起来后按 Ctrl+C 退出。
+# expect drive.exp <安装命令> <rcfile> <「现在启动」提示里的字> <「按回车」提示里的字>
+set timeout 900
+lassign $argv cmd rcfile ask_start ask_enter
+spawn -noecho /bin/bash --noprofile --rcfile $rcfile -i
+expect "$ "
+sleep 0.8
+foreach ch [split $cmd ""] { send -- $ch; after 12 }
+sleep 0.6
+send "\r"
+expect $ask_start
+sleep 1.5
+send "\r"
+expect "Go to: http"
+sleep 4
+send "\003"
+expect $ask_enter
+sleep 1
+send "\r"
+expect "$ "
+sleep 0.5
+send "exit\r"
+expect eof

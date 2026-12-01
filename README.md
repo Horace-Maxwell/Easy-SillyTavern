@@ -22,8 +22,12 @@
 <br>
 
 <div align="center">
-<img src="docs/assets/demo.svg" alt="安装过程演示" width="760">
+<img src="docs/assets/install-mac.gif" alt="真实录屏：在 Mac 上粘贴一行命令，装完自动启动酒馆" width="760">
+<br><sub>真实录屏：一台 Mac 上从粘贴命令到酒馆启动（1.4 倍速，网速不同用时会不一样）</sub>
 </div>
+
+> [!IMPORTANT]
+> 这是**非官方**项目，和 SillyTavern 开发团队没有关系，装的是 SillyTavern 官方发布的版本。安装器的问题请到[本仓库的 Issues](https://github.com/Horace-Maxwell/Easy-SillyTavern/issues) 反馈，不要去打扰官方。
 
 ## ✨ 它会自己帮你做什么
 
@@ -184,6 +188,8 @@ bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-S
 
 **① 打开后先弹出一个欢迎窗口**：选语言，起个名字，点 **确定**。
 
+<img src="docs/assets/first-run-zh.png" alt="第一次打开酒馆时的欢迎窗口" width="640">
+
 **② 连上 AI。** 酒馆只是聊天界面，回话的 AI 要另外连。一般需要一把「钥匙」（API 密钥），在 AI 服务商的网站注册、充值后创建，比如 DeepSeek 开放平台。
 
 1. 点页面最上面一排图标里的**第 2 个（插头 🔌）**
@@ -228,8 +234,7 @@ bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-S
 | 手机：要把备份拿到 Termux 外面 | 运行一次 `termux-setup-storage` 并允许，以后备份时手机的「下载」文件夹里也会放一份 |
 | 别的问题 | 工具箱选 **7 诊断**，把桌面上的「酒馆诊断报告」[发到 Issues](https://github.com/Horace-Maxwell/Easy-SillyTavern/issues)，或者发给帮你的人。报告里没有你的密钥和聊天内容 |
 
-> [!IMPORTANT]
-> 这是**非官方**项目，和 SillyTavern 开发团队没有关系。安装器的问题请到[本仓库的 Issues](https://github.com/Horace-Maxwell/Easy-SillyTavern/issues) 反馈，不要去打扰官方。
+安装器的问题请发到本仓库，不要去 SillyTavern 官方那边问。
 
 ---
 
@@ -274,6 +279,13 @@ SillyTavern-Easy/
 </details>
 
 **想帮忙？** 欢迎提 Issue 和 PR。改脚本前先看一眼 [docs/DESIGN.md](docs/DESIGN.md)，各个系统上的行为要保持一致。
+
+## 🙏 致谢
+
+- [SillyTavern](https://github.com/SillyTavern/SillyTavern) 团队和所有贡献者：酒馆本身是他们做的，这个仓库只负责帮你把它装好
+- [Node.js](https://nodejs.org/)：酒馆的运行环境
+- [npmmirror](https://npmmirror.com/) 和 [jsDelivr](https://www.jsdelivr.com/)：国内能顺利下载，靠的是这两个镜像
+- [Termux](https://termux.dev/)：让安卓手机也能跑酒馆
 
 ## 📄 许可
 

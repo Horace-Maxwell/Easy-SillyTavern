@@ -22,11 +22,12 @@
 <br>
 
 <div align="center">
-<img src="docs/assets/demo-en.svg" alt="Installer demo" width="760">
+<img src="docs/assets/install-mac-en.gif" alt="Real recording: paste one line on a Mac, SillyTavern installs and starts" width="760">
+<br><sub>Real recording on a Mac, from pasting the command to SillyTavern running (1.4x speed; time depends on your connection)</sub>
 </div>
 
 > [!IMPORTANT]
-> This is an **unofficial** project and is not affiliated with the SillyTavern team. Please report installer problems [here](https://github.com/Horace-Maxwell/Easy-SillyTavern/issues), not to the official channels.
+> This is an **unofficial** project and is not affiliated with the SillyTavern team. It installs the official SillyTavern release. Please report installer problems [here](https://github.com/Horace-Maxwell/Easy-SillyTavern/issues), not to the official channels.
 
 ## ✨ What it does for you
 
@@ -184,7 +185,9 @@ Two icons appear on your Desktop (also in the Start menu on Windows; in the appl
 
 ### First run
 
-**1. A welcome window appears:** pick your language, choose a name, and click **OK**.
+**1. A welcome window appears:** pick your language, choose a name, and click **Save**.
+
+<img src="docs/assets/first-run-en.png" alt="The welcome window on first launch" width="640">
 
 **2. Connect an AI.** SillyTavern is only the chat interface; the replies come from an AI provider, which usually needs an API key from that provider's website.
 
@@ -269,6 +272,13 @@ SillyTavern-Easy/
 </details>
 
 Issues and PRs welcome. Read [docs/DESIGN.md](docs/DESIGN.md) before changing a script — every platform must behave the same.
+
+## 🙏 Acknowledgments
+
+- The [SillyTavern](https://github.com/SillyTavern/SillyTavern) team and contributors: they build SillyTavern; this repository only installs it for you
+- [Node.js](https://nodejs.org/), which SillyTavern runs on
+- [npmmirror](https://npmmirror.com/) and [jsDelivr](https://www.jsdelivr.com/), whose mirrors make downloads work from mainland China
+- [Termux](https://termux.dev/), which lets SillyTavern run on Android phones
 
 ## 📄 License
 
