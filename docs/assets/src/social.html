@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- GitHub 社交预览图（1280×640）。重新渲染：bash docs/assets/src/render.sh -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<style>
+  :root { --bg1: #1c1410; --bg2: #2d1d12; --cream: #fff4e2; --amber: #f0b060; --muted: #b89c80; --beer1: #ffc35a; --beer2: #e0841c; }
+  html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    background: radial-gradient(circle at 80% 42%, rgba(240,160,64,.33), rgba(240,160,64,0) 45%), linear-gradient(135deg, var(--bg1), var(--bg2));
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    color: var(--cream);
+    position: relative;
+  }
+  .text { position: absolute; left: 88px; top: 92px; width: 760px; }
+  h1 { margin: 0; font-size: 84px; font-weight: 800; letter-spacing: -1px; }
+  .zh { margin: 22px 0 0; font-size: 42px; font-weight: 700; line-height: 1.35; color: var(--amber); }
+  .en { margin: 14px 0 0; font-size: 26px; color: var(--muted); }
+  .cmd {
+    margin-top: 36px; display: inline-block; padding: 16px 26px; border-radius: 14px;
+    background: #0e0a08; border: 2px solid #4a3322;
+    font: 26px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--cream);
+  }
+  .cmd b { color: #8a7a6a; font-weight: 400; margin-right: 14px; }
+  .foot { position: absolute; left: 88px; bottom: 56px; font-size: 24px; color: var(--muted); }
+  .mug { position: absolute; right: 120px; top: 150px; }
+</style>
+<body>
+  <div class="text">
+    <h1>Easy SillyTavern</h1>
+    <p class="zh">不会命令行也能装酒馆<br>复制一行，几分钟装好</p>
+    <p class="en">Install SillyTavern by pasting one line</p>
+    <div class="cmd"><b>$</b>bash -c "$(curl -fsSL …/easy-st.sh)"</div>
+  </div>
+  <div class="foot">Mac · Windows · Linux · 安卓 &nbsp;|&nbsp; 不要管理员密码 &nbsp;|&nbsp; 非官方开源项目</div>
+  <svg class="mug" width="300" height="300" viewBox="-10 -20 260 280" aria-hidden="true">
+    <defs><linearGradient id="beer" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc35a"/><stop offset="1" stop-color="#e0841c"/></linearGradient></defs>
+    <rect x="0" y="40" width="170" height="190" rx="18" fill="url(#beer)"/>
+    <path d="M170 85 h28 a32 32 0 0 1 32 32 v40 a32 32 0 0 1 -32 32 h-28" fill="none" stroke="#e0841c" stroke-width="20"/>
+    <circle cx="25" cy="40" r="30" fill="#fff7e8"/><circle cx="70" cy="30" r="36" fill="#fff7e8"/>
+    <circle cx="118" cy="34" r="32" fill="#fff7e8"/><circle cx="152" cy="46" r="24" fill="#fff7e8"/>
+    <rect x="0" y="40" width="170" height="22" fill="#fff7e8"/>
+    <rect x="34" y="88" width="14" height="118" rx="7" fill="#fff" opacity="0.25"/>
+    <rect x="78" y="88" width="14" height="118" rx="7" fill="#fff" opacity="0.18"/>
+    <rect x="122" y="88" width="14" height="118" rx="7" fill="#fff" opacity="0.12"/>
+  </svg>
+</body>
+</html>

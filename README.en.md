@@ -1,25 +1,35 @@
+<a name="readme-top"></a>
+
+[简体中文](README.md) · **English**
+
 <div align="center">
 
 <img src="docs/assets/banner-en.svg" alt="Easy SillyTavern" width="100%">
 
-<p>
-  <a href="https://github.com/Horace-Maxwell/Easy-SillyTavern/actions/workflows/check.yml"><img src="https://github.com/Horace-Maxwell/Easy-SillyTavern/actions/workflows/check.yml/badge.svg" alt="check"></a>
-  <img src="https://img.shields.io/badge/macOS-10.15%2B-111?logo=apple&logoColor=white" alt="macOS 10.15+">
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white" alt="Windows 10 | 11">
-  <img src="https://img.shields.io/badge/Linux-glibc%202.28%2B-333?logo=linux&logoColor=white" alt="Linux">
-  <img src="https://img.shields.io/badge/Android-Termux-3DDC84?logo=android&logoColor=white" alt="Android (Termux)">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-e0841c" alt="MIT"></a>
-</p>
+### Install SillyTavern by pasting one line, even if you have never used a terminal
 
-**A [SillyTavern](https://github.com/SillyTavern/SillyTavern) installer for people who have never used a terminal.<br>Paste one line, press Enter, and it takes care of the rest.**
+A [SillyTavern](https://github.com/SillyTavern/SillyTavern) installer for people who have never installed software. Paste one line, press Enter, and it takes care of the rest.
 
-[简体中文](README.md) · **English**
+[![CI](https://img.shields.io/github/actions/workflow/status/Horace-Maxwell/Easy-SillyTavern/check.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/Horace-Maxwell/Easy-SillyTavern/actions/workflows/check.yml)
+[![License](https://img.shields.io/badge/license-MIT-e0841c?style=for-the-badge)](LICENSE)
+[![Mac · Windows · Linux · Android](https://img.shields.io/badge/Mac%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Android-3a2a1e?style=for-the-badge)](#-mac)
+[![no admin password](https://img.shields.io/badge/no%20admin%20password-2f7a46?style=for-the-badge)](#-what-it-does-for-you)
 
-[Mac](#-mac) · [Windows](#-windows) · [Linux](#-linux) · [Android](#-android) · [After installing](#-after-installing) · [Troubleshooting](#-troubleshooting) · [For developers](#-for-developers)
+[![Release](https://img.shields.io/github/v/release/Horace-Maxwell/Easy-SillyTavern?style=flat-square&color=f0a040)](https://github.com/Horace-Maxwell/Easy-SillyTavern/releases)
+![macOS 10.15+](https://img.shields.io/badge/macOS-10.15%2B-111?style=flat-square&logo=apple&logoColor=white)
+![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-glibc%202.28%2B-333?style=flat-square&logo=linux&logoColor=white)
+![Android (Termux)](https://img.shields.io/badge/Android-Termux-3DDC84?style=flat-square&logo=android&logoColor=white)
+
+**[🍎 Mac](#-mac)** · **[🪟 Windows](#-windows)** · [🐧 Linux](#-linux) · [📱 Android](#-android) · [🍻 After installing](#-after-installing) · [🧯 Troubleshooting](#-troubleshooting) · [🔧 For developers](#-for-developers)
 
 </div>
 
-<br>
+**Mac, Linux, Android**: paste this line into a terminal and press Enter (Windows uses a different command, see [Windows](#-windows))
+
+```bash
+bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/mac/easy-st.sh || curl -fsSL -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/mac/easy-st.sh)"
+```
 
 <div align="center">
 <img src="docs/assets/install-mac-en.gif" alt="Real recording: paste one line on a Mac, SillyTavern installs and starts" width="760">
@@ -63,6 +73,8 @@
 
 ---
 
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
+
 ## 🍎 Mac
 
 **1. Open Terminal**
@@ -98,6 +110,8 @@ macOS blocks it the first time: click "Done", then go to **System Settings → P
 
 ---
 
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
+
 ## 🪟 Windows
 
 **1. Open PowerShell**
@@ -126,6 +140,8 @@ If you see "Windows protected your PC", click **More info → Run anyway**. If y
 
 ---
 
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
+
 ## 🐧 Linux
 
 Open a terminal, paste this line and press Enter. It is the same line as on Mac, and it needs no `sudo`:
@@ -139,6 +155,8 @@ Afterwards, find **SillyTavern** and **SillyTavern Toolbox** in your application
 If `curl` is missing, run `sudo apt install curl` first (`sudo dnf install curl` on Fedora, `sudo pacman -S curl` on Arch).
 
 ---
+
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
 
 ## 📱 Android
 
@@ -164,6 +182,8 @@ A phone needs a few more downloads, usually 5–15 minutes. **Don't swipe Termux
 Open Termux, type `tavern` and press Enter; your browser opens SillyTavern. The toolbox is `tavern-tools`. When you're done, go back to Termux and tap `CTRL`, then `C`.
 
 ---
+
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
 
 ## 🍻 After installing
 
@@ -211,6 +231,8 @@ New computer: install, then Toolbox → **6 Restore** and pick the file. Backups
 
 ---
 
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
+
 ## 🧯 Troubleshooting
 
 | Problem | Fix |
@@ -233,6 +255,8 @@ New computer: install, then Toolbox → **6 Restore** and pick the file. Backups
 
 ---
 
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
+
 ## 📦 What gets installed
 
 Everything lives in one folder; nothing system-wide is touched:
@@ -251,6 +275,8 @@ SillyTavern-Easy/
 ├── logs/            last 5 run logs
 └── easy-st.sh       the toolbox itself (easy-st.ps1 on Windows)
 ```
+
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
 
 ## 🔧 For developers
 
@@ -273,12 +299,37 @@ SillyTavern-Easy/
 
 Issues and PRs welcome. Read [docs/DESIGN.md](docs/DESIGN.md) before changing a script — every platform must behave the same.
 
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
+
+## 👥 Contributors
+
+<a href="https://github.com/Horace-Maxwell/Easy-SillyTavern/graphs/contributors"><img src="https://contrib.rocks/image?repo=Horace-Maxwell/Easy-SillyTavern" alt="contributors"></a>
+
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
+
+## ⭐ Star history
+
+<a href="https://star-history.com/#Horace-Maxwell/Easy-SillyTavern&Date"><img src="https://api.star-history.com/svg?repos=Horace-Maxwell/Easy-SillyTavern&type=Date" alt="Star history" width="600"></a>
+
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
+
+## 🧭 More from the author
+
+- **[FactPack](https://github.com/Horace-Maxwell/factpack)**: a personal daily news briefing agent
+- **[Horosa Skill](https://github.com/Horace-Maxwell/horosa-skill)**: an agent skill for Chinese divination (星阙术数)
+- **Horosa workstation (星阙)**: [Windows](https://github.com/Horace-Maxwell/Horosa-Web-App-comprehensively-improved-Windows) · [Mac](https://github.com/Horace-Maxwell/Horosa-Web-App-comprehensively-improved-MacOS)
+- **[UI-Evaluator](https://github.com/Horace-Maxwell/UI-Evaluator)**: an agent skill that reviews web interfaces
+
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
+
 ## 🙏 Acknowledgments
 
 - The [SillyTavern](https://github.com/SillyTavern/SillyTavern) team and contributors: they build SillyTavern; this repository only installs it for you
 - [Node.js](https://nodejs.org/), which SillyTavern runs on
 - [npmmirror](https://npmmirror.com/) and [jsDelivr](https://www.jsdelivr.com/), whose mirrors make downloads work from mainland China
 - [Termux](https://termux.dev/), which lets SillyTavern run on Android phones
+
+<p align="right"><a href="#readme-top">⬆ back to top</a></p>
 
 ## 📄 License
 
