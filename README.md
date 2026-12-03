@@ -325,7 +325,7 @@ SillyTavern-Easy/
 - **[FactPack](https://github.com/Horace-Maxwell/factpack)**：个人每日新闻简报助手
 - **[Horosa Skill](https://github.com/Horace-Maxwell/horosa-skill)**：星阙术数 Skill
 - **星阙 Horosa 工作站**：[Windows](https://github.com/Horace-Maxwell/Horosa-Web-App-comprehensively-improved-Windows) · [Mac](https://github.com/Horace-Maxwell/Horosa-Web-App-comprehensively-improved-MacOS)
-- **[UI-Evaluator](https://github.com/Horace-Maxwell/UI-Evaluator)**：网页界面审查 Agent Skill
+- **[UI-Studio](https://github.com/Horace-Maxwell/UI-Studio)**：从调研到交付的完整界面设计流程
 
 <p align="right"><a href="#readme-top">⬆ 回到顶部</a></p>
 

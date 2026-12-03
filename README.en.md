@@ -318,7 +318,7 @@ Issues and PRs welcome. Read [docs/DESIGN.md](docs/DESIGN.md) before changing a 
 - **[FactPack](https://github.com/Horace-Maxwell/factpack)**: a personal daily news briefing agent
 - **[Horosa Skill](https://github.com/Horace-Maxwell/horosa-skill)**: an agent skill for Chinese divination (星阙术数)
 - **Horosa workstation (星阙)**: [Windows](https://github.com/Horace-Maxwell/Horosa-Web-App-comprehensively-improved-Windows) · [Mac](https://github.com/Horace-Maxwell/Horosa-Web-App-comprehensively-improved-MacOS)
-- **[UI-Evaluator](https://github.com/Horace-Maxwell/UI-Evaluator)**: an agent skill that reviews web interfaces
+- **[UI-Studio](https://github.com/Horace-Maxwell/UI-Studio)**: the whole UI and UX process for coding agents, with checks you can verify
 
 <p align="right"><a href="#readme-top">⬆ back to top</a></p>
 
