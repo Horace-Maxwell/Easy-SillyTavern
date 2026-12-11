@@ -1,0 +1,129 @@
+// End to end in a real SillyTavern with a fake model: install the extension the way a user would
+// (a copy in data/default-user/extensions), fill the Story Bible, write, save, run the health check,
+// and check that nothing is left behind.
+//
+//   ST_DIR=/path/to/SillyTavern node test/e2e.mjs
+//
+// ST_DIR must be an installed SillyTavern (npm ci done). Its data goes into a fresh temp folder.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright';
+
+const ST_DIR = process.env.ST_DIR;
+if (!ST_DIR) { console.error('Set ST_DIR to an installed SillyTavern.'); process.exit(2); }
+const ST_PORT = Number(process.env.ST_PORT || 8140);
+const MOCK_PORT = Number(process.env.MOCK_PORT || 8141);
+const here = path.dirname(new URL(import.meta.url).pathname);
+const repo = path.resolve(here, '..');
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cardsmith-e2e-'));
+const dataRoot = path.join(work, 'data');
+const procs = [];
+let failed = 0;
+const ok = (what, cond, extra = '') => { console.log(`${cond ? 'ok  ' : 'FAIL'}  ${what}${extra && !cond ? `: ${extra}` : ''}`); if (!cond) failed++; };
+
+function start(cmd, args, opts, ready) {
+    const p = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
+    procs.push(p);
+    return new Promise((res, rej) => {
+        const t = setTimeout(() => rej(new Error(`${cmd} did not start`)), 90000);
+        const look = (d) => { if (String(d).includes(ready)) { clearTimeout(t); res(p); } };
+        p.stdout.on('data', look); p.stderr.on('data', look);
+        p.on('exit', (code) => rej(new Error(`${cmd} exited with ${code}`)));
+    });
+}
+
+// The extension as a user gets it: the files listed in files.txt, copied (not linked).
+const ext = path.join(dataRoot, 'default-user', 'extensions', 'SillyTavern-Cardsmith'); // the folder name both install routes use
+fs.mkdirSync(ext, { recursive: true });
+for (const f of fs.readFileSync(path.join(repo, 'files.txt'), 'utf8').split('\n').map(s => s.trim()).filter(Boolean)) {
+    fs.copyFileSync(path.join(repo, f), path.join(ext, f));
+}
+
+let browser;
+try {
+    await start('node', [path.join(here, 'mock-llm.mjs'), String(MOCK_PORT), path.join(work, 'requests.jsonl')], { env: { ...process.env, MOCK_DELAY: '50' } }, 'mock LLM on');
+    await start('node', ['server.js', '--port', String(ST_PORT), '--dataRoot', dataRoot, '--listen', 'false', '--browserLaunchEnabled', 'false'], { cwd: ST_DIR }, 'SillyTavern is listening');
+
+    browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error' && /cardsmith/i.test(m.text())) errors.push(m.text()); });
+    await page.goto(`http://127.0.0.1:${ST_PORT}/`);
+    await page.waitForFunction(() => window.SillyTavern?.getContext?.()?.characters !== undefined && document.querySelector('#cardsmith_open'), null, { timeout: 60000 });
+    ok('the extension loads in a fresh SillyTavern', true);
+
+    // First run: SillyTavern asks for a persona name; it blocks settings saves until answered.
+    const welcome = page.locator('dialog.popup[open] .popup-button-ok');
+    if (await welcome.count()) { await welcome.first().click(); await page.waitForTimeout(500); }
+
+    // Connect to the fake model the way a user would in API Connections.
+    await page.evaluate(({ port }) => {
+        $('#main_api').val('openai').trigger('change');
+        $('#chat_completion_source').val('custom').trigger('change');
+        $('#custom_api_url_text').val(`http://127.0.0.1:${port}/v1`).trigger('input');
+        $('#custom_model_id').val('mock-model').trigger('input');
+        $('#stream_toggle').prop('checked', true).trigger('input');
+    }, { port: MOCK_PORT });
+    await page.evaluate(() => $('#api_button_openai').trigger('click')); // the API panel is closed, so click it from code
+    await page.waitForFunction(() => window.SillyTavern.getContext().onlineStatus && window.SillyTavern.getContext().onlineStatus !== 'no_connection', null, { timeout: 30000 });
+    ok('connected to the model', true);
+
+    // Story Bible: a name and one idea, then "Fill every blank".
+    await page.click('#extensionsMenuButton'); // the magic wand next to the message box
+    await page.click('#cardsmith_open');
+    await page.fill('.cs-root [data-act="name"]', 'Elias Vane');
+    await page.fill('.cs-root textarea[data-act="answer"]', 'A lighthouse keeper on a fog island lights a lamp for the drowned. The player brings a letter from his dead brother.');
+    await page.click('.cs-root [data-act="fill-all"]');
+    await page.waitForFunction(() => !document.querySelector('.cs-root [data-act="fill-all"]')?.disabled && /Filled \d+ answers/.test(document.querySelector('.cs-root')?.innerText || ''), null, { timeout: 120000 });
+    const filled = await page.evaluate(() => Object.values(SillyTavern.getContext().extensionSettings.cardsmith.draft.answers).filter(Boolean).length);
+    ok('"Fill every blank" fills the Bible', filled >= 30, `${filled} answers`);
+
+    // Card step: brief, write, save.
+    // Wide layout has a "Card" tab; the narrow one steps through with ›.
+    if (await page.locator('.cs-root .cs-card-tab').count()) await page.locator('.cs-root .cs-card-tab').click();
+    else while (await page.locator('.cs-root [data-act="next"][aria-label="Next"]:not([disabled])').count()) await page.locator('.cs-root [data-act="next"][aria-label="Next"]').click();
+    const step = (sel) => page.locator(`.cs-root ${sel}`);
+    const idle = () => page.waitForFunction(() => !document.querySelector('.cs-root .cs-loading'), null, { timeout: 120000 });
+    await step('[data-cact="brief"]').click(); await idle();
+    if (await step('[data-cact="limits-ok"]').count()) await step('[data-cact="limits-ok"]').click();
+    await step('[data-cact="write"]').click(); await idle();
+    ok('writes the card', await step('[data-cfield="first_mes"]').count() > 0);
+    // The fake opening acts for the player: the checker must catch it and the writer must rewrite it.
+    ok('the checker catches the opening that acts for the player, and it is rewritten', /Fixed automatically after the checks: first message/.test(await page.locator('.cs-root').innerText()));
+    await step('[data-cact="save"]').first().click(); await idle();
+    const saved = await page.evaluate(() => SillyTavern.getContext().extensionSettings.cardsmith.draft.card.saved);
+    ok('saves the character and its lorebook', !!saved?.avatar && !!saved?.book, JSON.stringify(saved));
+    const charCount = await page.evaluate(() => SillyTavern.getContext().characters.length);
+
+    // Health check, then everything must be as it was.
+    const before = await page.evaluate(() => ({ persona: SillyTavern.getContext().name1, chatId: SillyTavern.getContext().getCurrentChatId?.() ?? null }));
+    await step('[data-cact="health"]').click();
+    await page.waitForFunction(() => !document.getElementById('cardsmith_lock') && document.querySelector('.cs-root .cs-report'), null, { timeout: 240000 });
+    const report = await page.locator('.cs-root .cs-report').innerText();
+    ok('the health check runs and reports the quiet-player failure', /Moves the story on/.test(report), report.slice(0, 300));
+    const after = await page.evaluate(async ({ avatar }) => {
+        const c = SillyTavern.getContext();
+        const chats = await (await fetch('/api/characters/chats', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ avatar_url: avatar }) })).json();
+        return { persona: c.name1, recovery: !!c.extensionSettings.cardsmith.recovery, chats: Object.keys(chats).length, characters: c.characters.length };
+    }, { avatar: saved?.avatar });
+    ok('the persona is put back', after.persona === before.persona, `${after.persona} vs ${before.persona}`);
+    ok('the recovery log is cleared', !after.recovery);
+    ok('no playtest chats are left behind', after.chats <= 1, `${after.chats} chats`);
+    ok('no extra characters are left behind', after.characters === charCount);
+
+    // Apply a fix to the saved card.
+    const apply = step('[data-cact="apply"]').first();
+    if (await apply.count()) { await apply.click(); await idle(); ok('"Apply a fix" updates the saved card', /Fix applied/.test(await page.locator('.cs-root .cs-report').innerText())); }
+    ok('no errors in the page', errors.length === 0, errors.join(' | '));
+} catch (e) {
+    ok('the run finished', false, e.stack || e.message);
+} finally {
+    await browser?.close();
+    for (const p of procs) p.kill();
+    fs.rmSync(work, { recursive: true, force: true });
+}
+console.log(failed ? `\n${failed} failed` : '\nall passed');
+process.exit(failed ? 1 : 0);

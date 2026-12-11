@@ -1,0 +1,34 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 1' # every Monday: catches SillyTavern changes that break the extension
+  workflow_dispatch:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sillytavern: ['1.19.0', 'release'] # the oldest supported version and the newest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npx playwright install --with-deps chromium
+      - name: Install SillyTavern ${{ matrix.sillytavern }}
+        run: |
+          git clone --depth 1 --branch ${{ matrix.sillytavern }} https://github.com/SillyTavern/SillyTavern "$RUNNER_TEMP/st"
+          cd "$RUNNER_TEMP/st" && npm ci --no-audit --no-fund
+      - run: ST_DIR="$RUNNER_TEMP/st" npm run e2e
