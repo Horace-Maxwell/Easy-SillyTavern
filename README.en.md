@@ -200,7 +200,8 @@ Two icons appear on your Desktop (also in the Start menu on Windows; in the appl
 <tr><td align="center">2</td><td>Check for updates (backs up first)</td><td align="center">7</td><td>Diagnose (creates a report on the Desktop)</td></tr>
 <tr><td align="center">3</td><td>Back up data</td><td align="center">8</td><td>Roll back to the previous version</td></tr>
 <tr><td align="center">4</td><td>Open the data folder</td><td align="center">9</td><td>Uninstall (backs up to the Desktop first)</td></tr>
-<tr><td align="center">5</td><td>Import data from another SillyTavern</td><td align="center">0</td><td>Quit</td></tr>
+<tr><td align="center">5</td><td>Import data from another SillyTavern</td><td align="center">10</td><td>Install or update <a href="https://github.com/Horace-Maxwell/SillyTavern-Cardsmith">Cardsmith</a>, a card-writing helper</td></tr>
+<tr><td></td><td></td><td align="center">0</td><td>Quit</td></tr>
 </table>
 
 ### First run

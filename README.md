@@ -201,7 +201,8 @@ bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-S
 <tr><td align="center">2</td><td>检查更新（会先自动备份）</td><td align="center">7</td><td>诊断（出问题时用，在桌面生成报告）</td></tr>
 <tr><td align="center">3</td><td>备份聊天记录和设置</td><td align="center">8</td><td>退回上一个版本（更新后出问题时用）</td></tr>
 <tr><td align="center">4</td><td>打开数据文件夹（角色卡、聊天记录在这里）</td><td align="center">9</td><td>卸载（会先把聊天记录备份到桌面）</td></tr>
-<tr><td align="center">5</td><td>从别的酒馆导入聊天记录</td><td align="center">0</td><td>退出</td></tr>
+<tr><td align="center">5</td><td>从别的酒馆导入聊天记录</td><td align="center">10</td><td>安装或更新写卡助手 <a href="https://github.com/Horace-Maxwell/SillyTavern-Cardsmith">Cardsmith</a></td></tr>
+<tr><td></td><td></td><td align="center">0</td><td>退出</td></tr>
 </table>
 
 ### 第一次用
