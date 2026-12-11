@@ -167,6 +167,18 @@ check "走完后记下了" grep -q '^SETUP=done' "$EST_HOME/state.env"
 run update > "$work/update.log" 2>&1
 check "检查更新" grep -q '更新完成' "$work/update.log"
 
+# 工具箱 10：装写卡助手 Cardsmith（从 GitHub 下载，要等它的仓库公开以后才过得了）
+cs_ext="$EST_HOME/data/default-user/extensions/SillyTavern-Cardsmith"
+run cardsmith > "$work/cardsmith.log" 2>&1
+check "装上写卡助手" test -s "$cs_ext/manifest.json"
+check "写卡助手的文件齐全" test -s "$cs_ext/compat.js"
+run cardsmith > "$work/cardsmith2.log" 2>&1
+check "再装一次就是更新，不留旧文件夹" test ! -e "$cs_ext.old"
+mkdir -p "$cs_ext/.git"
+run cardsmith > "$work/cardsmith3.log" 2>&1
+check "在酒馆里装的不去覆盖它" grep -q 'Manage extensions' "$work/cardsmith3.log"
+rm -rf "$cs_ext/.git"
+
 # ------------------------------------------------------ 锁、自动修复 ---
 
 # 另一个安装还在跑的时候（这里拿测试自己的进程号冒充），再来一个要被挡住

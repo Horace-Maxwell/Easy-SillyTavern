@@ -153,6 +153,14 @@ require('http').createServer((q, r) => {
 
     check '检查更新' ((run 'update' @('update')) -eq 0)
 
+    # 工具箱 10：装写卡助手 Cardsmith（从 GitHub 下载，要等它的仓库公开以后才过得了）
+    $csExt = "$env:EST_HOME\data\default-user\extensions\SillyTavern-Cardsmith"
+    [void](run 'cardsmith' @('cardsmith'))
+    check '装上写卡助手' (Test-Path -LiteralPath "$csExt\manifest.json")
+    check '写卡助手的文件齐全' (Test-Path -LiteralPath "$csExt\compat.js")
+    [void](run 'cardsmith2' @('cardsmith'))
+    check '再装一次就是更新，不留旧文件夹' (-not (Test-Path -LiteralPath "$csExt.old"))
+
     # -------------------------------------------- 锁、自动修复 ---
     # 另一个安装还在跑的时候（这里拿测试自己的进程号冒充），再来一个要被挡住
     [IO.File]::WriteAllText("$env:EST_HOME\.lock", "$PID")

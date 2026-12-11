@@ -19,7 +19,7 @@
 
 set -u
 
-EST_VERSION="0.2.1"
+EST_VERSION="0.3.0"
 EST_REPO="${EST_REPO:-Horace-Maxwell/Easy-SillyTavern}"
 EST_BRANCH="${EST_BRANCH:-main}"
 
@@ -1334,6 +1334,51 @@ cmd_uninstall() {
     exit 0
 }
 
+# ------------------------------------------------------ 写卡助手 ---
+
+# Cardsmith：写角色卡、试玩体检的扩展。按仓库里 files.txt 的清单逐个下载，走和工具箱自更新一样的镜像，
+# 国内不用翻墙。装在 default-user 的扩展文件夹里，文件夹名和酒馆自己「Install extension」装的一样
+CARDSMITH_REPO="Horace-Maxwell/SillyTavern-Cardsmith"
+cmd_cardsmith() {
+    is_installed || die "酒馆还没装好，请重新运行安装命令。" "SillyTavern is not installed yet."
+    local ext="$DATA_DIR/default-user/extensions" dest tmp f
+    dest="$ext/SillyTavern-Cardsmith"
+    if [ -d "$dest/.git" ]; then
+        info "Cardsmith 是在酒馆里用「Install extension」装的。请在酒馆的扩展面板里点「Manage extensions」更新它。" \
+             "Cardsmith was installed from inside SillyTavern. Update it there: Extensions, Manage extensions."
+        return 0
+    fi
+    detect_system
+    choose_sources
+    step "下载写卡助手 Cardsmith" "Downloading Cardsmith"
+    tmp="$(mktemp -d)" || die "建不了临时文件夹。" "Could not create a temporary folder."
+    if ! fetch_quiet "$tmp/files.txt" $(gh_urls "$CARDSMITH_REPO" main files.txt); then
+        rm -rf "$tmp"
+        die "下载失败，请检查网络后再试一次。" "Download failed. Check the network and try again."
+    fi
+    mkdir -p "$tmp/new"
+    while IFS= read -r f || [ -n "$f" ]; do
+        f="$(printf '%s' "$f" | tr -d '\r')"
+        case "$f" in ''|*..*|/*) continue ;; esac
+        mkdir -p "$tmp/new/$(dirname "$f")"
+        if ! fetch_quiet "$tmp/new/$f" $(gh_urls "$CARDSMITH_REPO" main "$f"); then
+            rm -rf "$tmp"
+            die "下载 $f 失败，请检查网络后再试一次。" "Could not download $f. Check the network and try again."
+        fi
+    done < "$tmp/files.txt"
+    [ -s "$tmp/new/manifest.json" ] || { rm -rf "$tmp"; die "下载的文件不完整，请再试一次。" "The download is incomplete. Try again."; }
+    mkdir -p "$ext"
+    rm -rf "$dest.old"
+    [ -d "$dest" ] && mv "$dest" "$dest.old"
+    mv "$tmp/new" "$dest" || { [ -d "$dest.old" ] && mv "$dest.old" "$dest"; rm -rf "$tmp"; die "装不进扩展文件夹。" "Could not write to the extensions folder."; }
+    rm -rf "$dest.old" "$tmp"
+    local v
+    v="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$dest/manifest.json" | head -n 1)"
+    ok "写卡助手 Cardsmith $v 已装好" "Cardsmith $v is installed"
+    info "酒馆开着的话，刷新一下网页。然后点输入框旁边的魔法棒，选「Cardsmith: Story Bible」。" \
+         "If SillyTavern is open, refresh the page. Then click the magic wand next to the message box and choose \"Cardsmith: Story Bible\"."
+}
+
 # ------------------------------------------------------------- 菜单 ---
 
 cmd_menu() {
@@ -1354,6 +1399,7 @@ cmd_menu() {
    7) $(t "诊断（出问题时用，生成报告）" "Diagnose (creates a report)")
    8) $(t "退回上一个版本" "Roll back to the previous version")
    9) $(t "卸载" "Uninstall")
+  10) $(t "安装或更新写卡助手 Cardsmith" "Install or update Cardsmith (card-writing helper)")
    0) $(t "退出" "Quit")
 
 EOF
@@ -1377,6 +1423,7 @@ EOF
             7) cmd_doctor; pause ;;
             8) cmd_rollback; pause ;;
             9) cmd_uninstall; pause ;;
+            10) cmd_cardsmith; pause ;;
             0|q|Q) exit 0 ;;
         esac
     done
@@ -1464,7 +1511,7 @@ EOF
 usage() {
     cat <<EOF
 Easy SillyTavern $EST_VERSION ($PLATFORM)
-usage: easy-st.sh [install|start|menu|update|backup|restore|import|doctor|rollback|repair|uninstall]
+usage: easy-st.sh [install|start|menu|update|backup|restore|import|doctor|rollback|repair|uninstall|cardsmith]
 EOF
 }
 
@@ -1487,6 +1534,7 @@ main() {
         rollback)  cmd_rollback ;;
         repair)    cmd_repair ;;
         uninstall) cmd_uninstall ;;
+        cardsmith) cmd_cardsmith ;;
         version|-v|--version) echo "$EST_VERSION" ;;
         *) usage; exit 2 ;;
     esac

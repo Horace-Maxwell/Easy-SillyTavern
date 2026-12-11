@@ -30,7 +30,7 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
 # 不关掉进度条的话 Invoke-WebRequest、Expand-Archive 会慢几十倍
 $ProgressPreference = 'SilentlyContinue'
 
-$EST_VERSION = '0.2.1'
+$EST_VERSION = '0.3.0'
 
 function env_or([string]$name, [string]$default) {
     $v = [Environment]::GetEnvironmentVariable($name)
@@ -1467,6 +1467,57 @@ function cmd_uninstall {
     exit 0
 }
 
+# ------------------------------------------------------ 写卡助手 ---
+
+# Cardsmith：写角色卡、试玩体检的扩展。按仓库里 files.txt 的清单逐个下载，走和工具箱自更新一样的镜像，
+# 国内不用翻墙。装在 default-user 的扩展文件夹里，文件夹名和酒馆自己「Install extension」装的一样
+$CARDSMITH_REPO = 'Horace-Maxwell/SillyTavern-Cardsmith'
+function cmd_cardsmith {
+    if (-not (is_installed)) { die '酒馆还没装好，请重新运行安装命令。' 'SillyTavern is not installed yet.' }
+    $ext = "$DATA_DIR\default-user\extensions"
+    $dest = "$ext\SillyTavern-Cardsmith"
+    if (Test-Path -LiteralPath "$dest\.git") {
+        info 'Cardsmith 是在酒馆里用「Install extension」装的。请在酒馆的扩展面板里点「Manage extensions」更新它。' 'Cardsmith was installed from inside SillyTavern. Update it there: Extensions, Manage extensions.'
+        return
+    }
+    detect_system
+    choose_sources
+    step '下载写卡助手 Cardsmith' 'Downloading Cardsmith'
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("cardsmith-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    ensure_dir "$tmp\new"
+    if (-not (fetch "$tmp\files.txt" (gh_urls $CARDSMITH_REPO 'main' 'files.txt') -Quiet)) {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        die '下载失败，请检查网络后再试一次。' 'Download failed. Check the network and try again.'
+    }
+    foreach ($line in [IO.File]::ReadAllLines("$tmp\files.txt")) {
+        $f = $line.Trim()
+        if (-not $f -or $f.Contains('..') -or $f.StartsWith('/')) { continue }
+        $target = Join-Path "$tmp\new" ($f -replace '/', '\')
+        ensure_dir (Split-Path -Parent $target)
+        if (-not (fetch $target (gh_urls $CARDSMITH_REPO 'main' $f) -Quiet)) {
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+            die "下载 $f 失败，请检查网络后再试一次。" "Could not download $f. Check the network and try again."
+        }
+    }
+    if (-not (Test-Path -LiteralPath "$tmp\new\manifest.json")) {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        die '下载的文件不完整，请再试一次。' 'The download is incomplete. Try again.'
+    }
+    ensure_dir $ext
+    Remove-Item -LiteralPath "$dest.old" -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $dest) { Move-Item -LiteralPath $dest -Destination "$dest.old" }
+    try { Move-Item -LiteralPath "$tmp\new" -Destination $dest -ErrorAction Stop }
+    catch {
+        if (Test-Path -LiteralPath "$dest.old") { Move-Item -LiteralPath "$dest.old" -Destination $dest }
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        die '装不进扩展文件夹。' 'Could not write to the extensions folder.'
+    }
+    Remove-Item -LiteralPath "$dest.old", $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    $v = ((Get-Content -LiteralPath "$dest\manifest.json" -Raw -Encoding UTF8) | ConvertFrom-Json).version
+    ok "写卡助手 Cardsmith $v 已装好" "Cardsmith $v is installed"
+    info '酒馆开着的话，刷新一下网页。然后点输入框旁边的魔法棒，选「Cardsmith: Story Bible」。' 'If SillyTavern is open, refresh the page. Then click the magic wand next to the message box and choose "Cardsmith: Story Bible".'
+}
+
 # ------------------------------------------------------------- 菜单 ---
 
 function cmd_menu {
@@ -1486,6 +1537,7 @@ function cmd_menu {
         Write-Host "   7) $(t '诊断（出问题时用，生成报告）' 'Diagnose (creates a report)')"
         Write-Host "   8) $(t '退回上一个版本' 'Roll back to the previous version')"
         Write-Host "   9) $(t '卸载' 'Uninstall')"
+        Write-Host "  10) $(t '安装或更新写卡助手 Cardsmith' 'Install or update Cardsmith (card-writing helper)')"
         Write-Host "   0) $(t '退出' 'Quit')"
         Write-Host ''
         Write-Host "  $(t '输入数字后按回车：' 'Choose:') " -NoNewline
@@ -1501,6 +1553,7 @@ function cmd_menu {
             '7' { cmd_doctor; pause }
             '8' { cmd_rollback; pause }
             '9' { cmd_uninstall; pause }
+            '10' { cmd_cardsmith; pause }
             '0' { exit 0 }
             'q' { exit 0 }
         }
@@ -1592,6 +1645,7 @@ switch ($cmd) {
     'rollback' { cmd_rollback }
     'repair' { cmd_repair }
     'uninstall' { cmd_uninstall }
+    'cardsmith' { cmd_cardsmith }
     'version' { Write-Output $EST_VERSION }
     default { usage; exit 2 }
 }
