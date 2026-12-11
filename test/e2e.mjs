@@ -108,7 +108,7 @@ try {
     const before = await page.evaluate(() => ({ persona: SillyTavern.getContext().name1, chatId: SillyTavern.getContext().getCurrentChatId?.() ?? null }));
     await step('[data-cact="health"]').click();
     await page.waitForFunction(() => !document.getElementById('cardsmith_lock') && document.querySelector('.cs-root .cs-report'), null, { timeout: 240000 });
-    const report = await page.locator('.cs-root .cs-report').innerText();
+    const report = await page.locator('.cs-root #cs-step-5').innerText();
     ok('the health check runs and reports the quiet-player failure', /Moves the story on/.test(report), report.slice(0, 300));
     const after = await page.evaluate(async ({ avatar }) => {
         const c = SillyTavern.getContext();

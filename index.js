@@ -47,11 +47,11 @@ class StoryBible {
                 </div>
             </div>
             <div class="cs-progress"></div>
+            <div class="cs-status" role="status"></div>
             <div class="cs-body">
                 <div class="cs-chapter"></div>
                 <aside class="cs-margin" aria-live="polite"></aside>
-            </div>
-            <div class="cs-status" role="status"></div>`;
+            </div>`;
         this.root.classList.toggle('cs-nocn', !this.s.showCn);
         // One margin element for the life of the panel. On narrow screens it is moved under the
         // active question, inside the chapter, so it must survive the chapter being re-rendered.
@@ -68,7 +68,7 @@ class StoryBible {
         this.renderChapter();
     }
 
-    get wide() { return this.root.clientWidth >= 760; }
+    get wide() { return this.root.clientWidth >= 900; } // 11 tabs need about 80px each
 
     layout() {
         const wide = this.wide;
@@ -90,6 +90,8 @@ class StoryBible {
         });
         const totalCore = stats.reduce((a, x) => a + x.core, 0);
         const doneCore = stats.reduce((a, x) => a + x.done, 0);
+        // Once there is something to build on, "Fill every blank" is the next thing to press.
+        this.root.querySelector('[data-act="fill-all"]')?.classList.toggle('cs-primary', doneCore >= 1 && doneCore < totalCore && !d.card?.brief);
         if (this.wide) {
             el.innerHTML = `<div class="cs-tabs" role="tablist">${CHAPTERS.map((c, i) => {
                 const st = stats[i];
@@ -101,7 +103,7 @@ class StoryBible {
                     <span class="cs-tab-count">${st.done}/${st.core}</span>
                 </button>`;
             }).join('')}<button role="tab" class="cs-tab cs-card-tab ${d.chapter === CARD ? 'cs-on' : ''}" data-act="chapter" data-i="${CARD}" aria-selected="${d.chapter === CARD}" title="Turn the Story Bible into a card">
-                    <span class="cs-tab-name">Card<small class="cs-cn">出卡</small></span>
+                    <span class="cs-tab-name">Card &rarr;<small class="cs-cn">出卡</small></span>
                     <span class="cs-bar"><i style="width:${d.card?.saved ? 100 : d.card?.fields?.description ? 66 : d.card?.brief ? 33 : 0}%"></i></span>
                     <span class="cs-tab-count">${d.card?.saved ? 'saved' : d.card?.fields?.description ? 'written' : d.card?.brief ? 'brief' : 'last step'}</span>
                 </button></div>
@@ -117,6 +119,7 @@ class StoryBible {
                     </div>
                     <button class="menu_button cs-icon" data-act="next" ${d.chapter === CARD ? 'disabled' : ''} aria-label="Next">&rsaquo;</button>
                 </div>
+                ${doneCore && d.chapter !== CARD ? `<button class="cs-link cs-jump" data-act="chapter" data-i="${CARD}">Skip to writing the card &rarr;</button>` : ''}
                 <div class="cs-segs" aria-hidden="true">${stats.map((x, i) => `<button tabindex="-1" class="cs-seg ${i === d.chapter ? 'cs-on' : ''}" data-act="chapter" data-i="${i}" title="${esc(CHAPTERS[i].name)}: ${x.done}/${x.core}"><i style="width:${Math.round(100 * x.done / x.core)}%"></i></button>`).join('')}</div>
                 <div class="cs-legend">Each bar is one chapter, filled by how many of its questions you have answered. Whole bible: ${doneCore} of ${totalCore}.</div>`;
         }
@@ -136,7 +139,13 @@ class StoryBible {
         if (!c.questions.some(q => q.key === d.active)) d.active = c.questions[0].key;
         const core = c.questions.filter(q => !q.advanced); const adv = c.questions.filter(q => q.advanced);
         const advOpen = adv.some(q => filled(d, q) || q.key === d.active);
+        const fresh = !Object.values(d.answers).some(v => v?.trim());
         this.root.querySelector('.cs-chapter').innerHTML = `
+            ${fresh ? `<div class="cs-callout cs-start">
+                <b>Start small.</b> Write one sentence in <i>The idea</i> below (or press <i>Inspire me</i> for options), then press <i>Fill every blank</i> at the top.
+                You don't have to answer all ten chapters yourself: the model fills the rest, and you change whatever you like.
+                ${ctx().onlineStatus === 'no_connection' ? '<br><span class="cs-error">No model is connected yet. Connect one with the plug icon at the top of SillyTavern first.</span>' : ''}
+            </div>` : ''}
             <header class="cs-ch-head">
                 <h3>${d.chapter + 1}. ${esc(c.name)} <small class="cs-cn">${esc(c.cn)}</small></h3>
                 <p>${esc(c.sub)}. <span class="cs-dim">Goes into the card as ${esc(c.out)}.</span></p>
@@ -284,7 +293,7 @@ class StoryBible {
         try {
             for (const i of chapters) {
                 if (signal.aborted) break;
-                this.status(`Filling ${all ? `chapter ${i + 1} of 10 (${CHAPTERS[i].name})` : 'this chapter'}… <button class="cs-link" data-act="stop-fill">Stop</button>`);
+                this.status(`<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Filling ${all ? `chapter ${i + 1} of 10 (${CHAPTERS[i].name})` : 'this chapter'}… <button class="cs-link" data-act="stop-fill">Stop</button>`);
                 n += await this.fillChapter(i, signal);
                 if (i === this.d.chapter) this.renderChapter(); else this.renderProgress();
             }

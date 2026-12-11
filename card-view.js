@@ -6,6 +6,7 @@ import { saveCard, runPlaytest, updateSavedCard, updateSavedLore, entryTemplate 
 import { scriptsPrompt, readScripts, pickLoreEntry, codeFindings, judgePrompt, readJudge, judgeFindings, buildReport, langOf, playerName, keysPrompt, readKeys } from './playtest.js';
 
 const ctx = () => SillyTavern.getContext();
+const slug = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 
 export const FIELDS = [
@@ -24,7 +25,9 @@ export class CardStep {
         this.b = bible;
         this.ctl = null;
         this.working = '';   // text of the running step, '' when idle
+        this.workingStep = 0; // which of the 5 steps is running, so its spinner shows where the user is looking
         this.notice = '';
+        this.open = {};      // which folded parts the user opened, kept across re-renders
         this.tokens = {};
     }
     get d() { return this.b.d; }
@@ -37,6 +40,10 @@ export class CardStep {
     // ---------- render ----------
     render(el) {
         this.el = el ?? this.el;
+        if (!this.el._csToggle) { // <details> toggles don't bubble: listen in the capture phase, once
+            this.el._csToggle = true;
+            this.el.addEventListener('toggle', e => { const k = e.target.dataset?.fold; if (k) this.open[k] = e.target.open; }, true);
+        }
         // Re-rendering replaces the text boxes; keep the cursor where the writer left it.
         const f = document.activeElement; const keep = f && this.el.contains(f) && f.id ? { id: f.id, s: f.selectionStart, e: f.selectionEnd, top: f.scrollTop } : null;
         this.paint();
@@ -53,15 +60,26 @@ export class CardStep {
         const problems = hasCard ? this.problems() : [];
         const busy = Boolean(this.working);
         const empty = !Object.values(a).some(v => v?.trim());
+        const errors = problems.filter(p => p.level === 'error').length;
+        // The one step that needs the user next; everything before it is done.
+        const next = !c.brief ? 1 : !hasCard ? 2 : !c.saved ? 4 : !c.health ? 5 : 0;
+        const steps = [['Brief', c.brief ? 'done' : 'todo'], ['Card', hasCard ? 'done' : 'todo'],
+            ['Check', !hasCard ? 'todo' : problems.length ? 'warn' : 'done'], ['Save', c.saved ? 'done' : 'todo'],
+            ['Health check', c.health ? (c.health.report.cardProblems ? 'warn' : 'done') : 'todo']];
+        const cur = (n) => (n === next ? 'cs-current' : '');
         this.el.innerHTML = `
             <header class="cs-ch-head">
                 <h3>Write the card <small class="cs-cn">出卡</small></h3>
                 <p>Turns your Story Bible into a character card you can chat with. <span class="cs-dim">About 6 to 8 model calls.</span></p>
             </header>
+            <ol class="cs-steps" aria-label="Steps">${steps.map(([name, st], i) => `<li class="cs-st-${st} ${i + 1 === next ? 'cs-st-next' : ''}">
+                <button type="button" class="cs-st-btn" data-cact="goto" data-n="${i + 1}" ${i + 1 === next ? 'aria-current="step"' : ''}>
+                <span class="cs-st-mark" aria-hidden="true">${st === 'done' ? '✓' : st === 'warn' ? '!' : i + 1}</span>${name}<span class="cs-sr">${st === 'done' ? ', done' : st === 'warn' ? ', needs a look' : i + 1 === next ? ', next' : ''}</span></button></li>`).join('')}</ol>
             ${empty ? '<p class="cs-error">The Story Bible is empty. Answer at least the first chapter, or use "Fill every blank".</p>' : ''}
 
-            <section class="cs-step">
-                <h4>1. Brief</h4>
+            ${hasCard ? `<details class="cs-step cs-fold" id="cs-step-1" data-fold="brief" ${this.open.brief ? 'open' : ''}>
+                <summary><h4>1. Brief</h4> <span class="cs-dim">done. Open it to read or change the plan</span></summary>` : `<section class="cs-step ${cur(1)}" id="cs-step-1">
+                <h4>1. Brief</h4>`}
                 <p class="cs-dim">A short plan the writer follows. Read it and change anything that is wrong before writing the card.</p>
                 ${aiLimits ? `<div class="cs-callout">
                     <b>Check your content limits.</b> The model filled these in for you, and they are your call:
@@ -73,28 +91,29 @@ export class CardStep {
                 <div class="cs-row">
                     <button class="menu_button ${c.brief ? '' : 'cs-primary'}" data-cact="brief" ${busy || empty ? 'disabled' : ''}>${c.brief ? 'Redraft the brief' : 'Draft the brief'}</button>
                 </div>
-            </section>
+                ${this.loadingHtml(1)}
+            ${hasCard ? '</details>' : '</section>'}
 
-            <section class="cs-step">
+            <section class="cs-step ${cur(2)}" id="cs-step-2">
                 <h4>2. Card</h4>
                 <div class="cs-row">
                     <button class="menu_button ${c.brief && !hasCard ? 'cs-primary' : ''}" data-cact="write" ${busy || !c.brief || aiLimits ? 'disabled' : ''}
                         title="${aiLimits ? 'Confirm the content limits first' : ''}">${hasCard ? 'Write it again' : 'Write the card'}</button>
                     ${!c.brief ? '<span class="cs-dim">Draft the brief first.</span>' : aiLimits ? '<span class="cs-dim">Confirm the content limits first.</span>' : ''}
                 </div>
-                ${busy ? `<div class="cs-loading"><i class="fa-solid fa-spinner fa-spin"></i> ${esc(this.working)} <button class="cs-link" data-cact="stop">Stop</button></div>` : ''}
-                ${this.notice ? `<p class="cs-notice">${this.notice}</p>` : ''}
+                ${this.loadingHtml(2)}
+                ${this.notice ? `<p class="cs-notice" role="alert">${this.notice}</p>` : ''}
                 ${hasCard ? this.fieldsHtml(problems) : ''}
             </section>
 
-            ${hasCard ? `<section class="cs-step">
+            ${hasCard ? `<section class="cs-step ${errors ? 'cs-current' : ''}" id="cs-step-3">
                 <h4>3. Check</h4>
                 ${problems.length ? `<ul class="cs-problems">${problems.map(p => `<li class="cs-${p.level}"><b>${p.level === 'error' ? 'Fix' : 'Look'}</b> ${esc(labelOf(p.field))}: ${esc(p.text)}</li>`).join('')}</ul>`
                     : '<p class="cs-good">No problems found by the checks.</p>'}
                 <p class="cs-dim">These checks are rules in code. They catch format mistakes, not whether the story is good; that is what the health check in step 5 is for.</p>
             </section>
 
-            <section class="cs-step">
+            <section class="cs-step ${cur(4)}" id="cs-step-4">
                 <h4>4. Save</h4>
                 ${this.lengthTip()}
                 ${c.saved ? `<p class="cs-good">Saved as <b>${esc(c.saved.name)}</b>, with the lorebook <b>${esc(c.saved.book)}</b> attached.</p>
@@ -103,13 +122,15 @@ export class CardStep {
                     <button class="menu_button" data-cact="save" ${busy ? 'disabled' : ''}>Save another copy</button></div>`
                 : `<div class="cs-row"><button class="menu_button cs-primary" data-cact="save" ${busy ? 'disabled' : ''}>Save to SillyTavern</button>
                     ${problems.some(p => p.level === 'error') ? '<span class="cs-dim">There are still problems marked "Fix". You can save anyway.</span>' : ''}</div>`}
+                ${this.loadingHtml(4)}
             </section>
 
-            <section class="cs-step">
+            <section class="cs-step ${cur(5)}" id="cs-step-5">
                 <h4>5. Health check <small class="cs-cn">试玩体检</small></h4>
                 <p class="cs-dim">Cardsmith plays four short scenes with the saved card in temporary chats, using your own model and preset, then checks the replies. About 20 model calls, one to three minutes. Your chats, persona and lorebooks are put back afterwards.</p>
                 <div class="cs-row"><button class="menu_button ${c.saved && !c.health ? 'cs-primary' : ''}" data-cact="health" ${busy || !c.saved ? 'disabled' : ''}>${c.health ? 'Run the playtest again' : 'Run the playtest'}</button>
                     ${!c.saved ? '<span class="cs-dim">Save the card first.</span>' : ''}</div>
+                ${this.loadingHtml(5)}
                 ${c.health ? this.reportHtml() : ''}
             </section>` : ''}`;
         if (hasCard) this.countTokens();
@@ -118,18 +139,41 @@ export class CardStep {
     reportHtml() {
         const h = this.c.health; const r = h.report;
         const fails = r.items.filter(f => !f.ok);
-        const head = !fails.length ? '<p class="cs-good">No problems showed up in these 4 scenes. Models vary from run to run, so a rerun can turn up something new.</p>'
-            : `<p><b>${r.cardProblems}</b> problem${r.cardProblems === 1 ? '' : 's'} with the card, <b>${r.failed - r.cardProblems}</b> from the model or settings${r.items.some(f => !f.ok && f.advisory) ? ', plus notes for reference' : ''}.</p>`;
-        return `${head}
-            <ul class="cs-report">${r.items.map(f => `<li class="${f.ok ? 'cs-pass' : f.advisory ? 'cs-adv' : 'cs-fail'}">
-                <b>${f.ok ? '✓' : f.advisory ? '·' : '✗'} ${esc(f.title)}</b>${f.ok ? '' : `<span class="cs-cause">${f.advisory ? 'for reference' : f.cause === 'card' ? 'card' : f.cause === 'settings' ? 'settings' : 'model or preset'}</span>`}
-                ${!f.ok && f.quote ? `<q>${esc(f.quote.slice(0, 220))}</q>` : ''}
-                ${!f.ok ? `<div class="cs-dim">${f.script ? `${esc(f.script)}${f.turn ? `, turn ${f.turn}` : ''}. ` : ''}${esc(f.extra || '')}</div><div>${esc(f.fix)}</div>` : ''}
-                ${!f.ok && !f.advisory && f.cause === 'card' && f.fields?.length && !f.applied && this.c.saved ? `<div class="cs-row"><button class="menu_button" data-cact="apply" data-id="${f.id}" ${this.working ? 'disabled' : ''}>Apply a fix to ${esc(f.fields.map(x => x === 'lore_keys' ? `the keywords of "${f.extra}"` : labelOf(x).toLowerCase()).join(' and '))}</button></div>` : ''}
+        const card = fails.filter(f => !f.advisory && f.cause === 'card');
+        const outside = fails.filter(f => !f.advisory && f.cause !== 'card');
+        const notes = fails.filter(f => f.advisory);
+        const passed = r.items.filter(f => f.ok);
+        const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+        // One line a beginner can read at a glance: what to fix, where, and how much passed.
+        const summary = !fails.length
+            ? '<p class="cs-sum cs-good" role="status"><b>✓ All clear.</b> No problems showed up in these 4 scenes. Models vary from run to run, so a rerun can turn up something new.</p>'
+            : `<p class="cs-sum" role="status">${[card.length ? `<b class="cs-n-fail">${plural(card.length, 'problem')} in the card</b>` : '',
+                outside.length ? `<b class="cs-n-out">${outside.length} from the model or settings</b>` : '',
+                `<span class="cs-good">${passed.length} passed</span>`, notes.length ? `<span class="cs-dim">${plural(notes.length, 'note')}</span>` : ''].filter(Boolean).join(' · ')}</p>`;
+        const where = (f) => f.script ? `<button type="button" class="cs-link" data-cact="tx" data-t="${slug(f.script)}${f.turn ? `-${f.turn}` : ''}">${esc(f.script)}${f.turn ? `, turn ${f.turn}` : ''}</button>` : '';
+        const item = (f) => `<li class="${f.advisory ? 'cs-adv' : f.cause === 'card' ? 'cs-fail' : 'cs-out'}">
+                <b>${esc(f.title)}</b>${f.advisory ? '' : `<span class="cs-cause">${f.cause === 'card' ? 'card' : f.cause === 'settings' ? 'settings' : 'model or preset'}</span>`}
+                ${f.quote ? `<q>${esc(f.quote.slice(0, 220))}</q>` : ''}
+                <div class="cs-dim">${where(f)}${f.script && f.extra ? ' · ' : ''}${esc(f.extra || '')}</div><div>${esc(f.fix)}</div>
+                ${!f.advisory && f.cause === 'card' && f.fields?.length && !f.applied && this.c.saved ? `<div class="cs-row"><button class="menu_button cs-primary" data-cact="apply" data-id="${f.id}" ${this.working ? 'disabled' : ''}>Apply a fix to ${esc(f.fields.map(x => x === 'lore_keys' ? `the keywords of "${f.extra}"` : labelOf(x).toLowerCase()).join(' and '))}</button></div>` : ''}
                 ${f.applied ? `<div class="cs-good">Fix applied to the saved card. ${f.extra2 ? esc(f.extra2) + ' ' : ''}Run the playtest again to check it.</div>` : ''}
-            </li>`).join('')}</ul>
-            <p class="cs-dim">The yes/no checks are made by your model reading the transcript; treat them as a second opinion, not a score. A clean playtest shows how the card behaves with your current model and preset; problems marked "Fix" in step 3 can still show up with other models.</p>
-            <details><summary>Show the playtest transcripts</summary>${h.transcripts.map(t => `<h5>${esc(t.title)}</h5><div class="cs-transcript">${t.turns.map(x => `You: ${esc(x.user)}\n${esc(this.d.name)}: ${esc(x.reply)}${x.fired.length ? `\n[lorebook: ${esc(x.fired.join(', '))}]` : ''}`).join('\n\n')}</div>`).join('')}</details>`;
+            </li>`;
+        const group = (title, help, list) => list.length ? `<h5 class="cs-group">${title} <span class="cs-dim">${help}</span></h5><ul class="cs-report">${list.map(item).join('')}</ul>` : '';
+        return `${summary}
+            ${group('Fix in your card', 'These come from the card itself.', card)}
+            ${group('Outside the card', 'Check your model, preset or SillyTavern settings; rewriting the card won\'t help.', outside)}
+            ${group('Notes for reference', 'Worth a look, not necessarily a problem.', notes)}
+            ${passed.length ? `<details class="cs-passed" data-fold="passed" ${this.open.passed ? 'open' : ''}><summary><span class="cs-good">✓ ${passed.length} checks passed</span> <span class="cs-dim">${passed.slice(0, 3).map(f => esc(f.title)).join(' · ')}${passed.length > 3 ? ' …' : ''}</span></summary>
+                <ul class="cs-report">${passed.map(f => `<li class="cs-pass"><b>✓ ${esc(f.title)}</b></li>`).join('')}</ul></details>` : ''}
+            <p class="cs-dim">Your model reads the transcripts and answers each check; treat it as a second opinion, not a score. A clean playtest shows how the card behaves with your current model and preset.</p>
+            <details data-fold="tx" ${this.open.tx ? 'open' : ''}><summary>Show the playtest transcripts</summary>${h.transcripts.map(t => `<section id="cs-tx-${slug(t.title)}"><h5>${esc(t.title)}</h5><div class="cs-transcript">${t.turns.map((x, i) => `<span class="cs-turn" id="cs-tx-${slug(t.title)}-${i + 1}">Turn ${i + 1}</span>\nYou: ${esc(x.user)}\n${esc(this.d.name)}: ${esc(x.reply)}${x.fired.length ? `\n<span class="cs-fired">[lorebook: ${esc(x.fired.join(', '))}]</span>` : ''}`).join('\n\n')}</div></section>`).join('')}</details>`;
+    }
+
+    /** Spinner, what is happening, seconds so far, and Stop: shown inside the step that is running. */
+    loadingHtml(n) {
+        if (!this.working || this.workingStep !== n) return '';
+        const s = Math.round((Date.now() - this.startedAt) / 1000);
+        return `<div class="cs-loading" role="status"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <span>${esc(this.working)}</span> <span class="cs-elapsed cs-dim">${s}s</span> <button class="cs-link" data-cact="stop">Stop</button></div>`;
     }
 
     health() {
@@ -156,7 +200,7 @@ export class CardStep {
             }
             if (signal.aborted) throw new Error('Stopped.');
             c.health = { at: Date.now(), report: buildReport(findings), transcripts };
-        });
+        }, 5);
     }
 
     applyFix(id) {
@@ -187,7 +231,7 @@ export class CardStep {
                 }
             }
             f.applied = true;
-        });
+        }, 5);
     }
 
     /** The Contract's reply length vs the user's response length setting; cut-off replies look like a broken card. */
@@ -215,8 +259,8 @@ export class CardStep {
                     ${probs.length ? `<div class="cs-row"><span class="cs-dim">${probs.length} problem${probs.length > 1 ? 's' : ''} below.</span> <button class="menu_button" data-cact="fix" data-f="${k}" ${this.working ? 'disabled' : ''}>Fix with AI</button></div>` : ''}
                 </div>`;
             }).join('')}
-            <div class="cs-field">
-                <b>Lorebook</b> <span class="cs-dim">Facts that are only sent when one of their keywords comes up in the chat.</span>
+            <details class="cs-field cs-fold" data-fold="lore" ${this.open.lore || byField('lore').length ? 'open' : ''}>
+                <summary><b>Lorebook</b> <span class="cs-dim">${c.lore.length} ${c.lore.length === 1 ? 'entry' : 'entries'}. Facts that are only sent when one of their keywords comes up in the chat.</span></summary>
                 ${c.lore.map((e, i) => `<div class="cs-lore">
                     <input class="text_pole" id="cs-l-${i}-comment" data-lore="${i}" data-part="comment" value="${esc(e.comment)}" aria-label="Entry title">
                     <input class="text_pole" id="cs-l-${i}-keys" data-lore="${i}" data-part="keys" value="${esc(e.keys.join(', '))}" aria-label="Keywords, separated by commas" title="Keywords, separated by commas">
@@ -225,7 +269,7 @@ export class CardStep {
                 </div>`).join('')}
                 <div class="cs-row"><button class="menu_button" data-cact="lore-add">Add an entry</button>
                 ${byField('lore').length ? `<button class="menu_button" data-cact="fix" data-f="lore" ${this.working ? 'disabled' : ''}>Fix with AI</button> <span class="cs-dim">${byField('lore').length} problem${byField('lore').length > 1 ? 's' : ''} below.</span>` : ''}</div>
-            </div>`;
+            </details>`;
     }
 
     problems() {
@@ -246,20 +290,27 @@ export class CardStep {
     }
 
     // ---------- model steps ----------
-    async run(label, fn) {
+    async run(label, fn, stepNo = 2) {
         if (this.working) return;
         this.ctl = new AbortController();
-        this.notice = '';
+        this.notice = ''; this.workingStep = stepNo; this.startedAt = Date.now();
+        // Model calls can take a minute without streaming: count the seconds so it never looks frozen.
+        const tick = setInterval(() => { const el = this.el?.querySelector('.cs-elapsed'); if (el) el.textContent = `${Math.round((Date.now() - this.startedAt) / 1000)}s`; }, 1000);
         try { await fn(this.ctl.signal, (t) => { this.working = `${label}: ${t}`; this.render(); }); }
         catch (e) { this.notice = `<span class="cs-error">${esc(this.ctl.signal.aborted ? 'Stopped.' : `Could not finish: ${e.message || e}`)}</span>`; }
-        finally { this.working = ''; this.save(); this.render(); }
+        finally {
+            clearInterval(tick); this.working = ''; this.save(); this.render();
+            // Bring the result into view: the step that just finished, or the next one.
+            const next = this.el?.querySelector('.cs-current, .cs-notice');
+            if (next && stepNo !== 5) next.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
     }
 
     draftBrief() {
         return this.run('Brief', async (signal, step) => {
             step('drafting…');
             this.c.brief = await askJson(ctx(), briefPrompt({ answers: this.d.answers, name: this.d.name }), readBrief, signal);
-        });
+        }, 1);
     }
 
     write() {
@@ -315,7 +366,7 @@ export class CardStep {
             });
             c.saved = res;
             this.notice = '';
-        });
+        }, 4);
     }
 
     // ---------- events ----------
@@ -338,7 +389,12 @@ export class CardStep {
             await ctx().getCharacters?.();
             const i = ctx().characters.findIndex(ch => ch.avatar === c.saved.avatar);
             if (i >= 0) { await ctx().selectCharacterById(i); document.querySelector('dialog.popup[open] .popup-button-close')?.click(); }
-        });
+        }, 4);
+        else if (act === 'goto') this.el.querySelector(`#cs-step-${btn.dataset.n}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        else if (act === 'tx') {
+            const d = this.el.querySelector('[data-fold="tx"]'); if (d) { d.open = true; this.open.tx = true; }
+            (this.el.querySelector(`#cs-tx-${CSS.escape(btn.dataset.t)}`) ?? this.el.querySelector(`#cs-tx-${CSS.escape(btn.dataset.t.replace(/-\d+$/, ''))}`))?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
     }
 
     onInput(t) {

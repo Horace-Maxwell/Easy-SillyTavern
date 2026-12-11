@@ -18,7 +18,12 @@
 .cs-dim { color: var(--cs-dim); }
 .cs-cn { color: var(--cs-dim); font-weight: normal; margin-left: 6px; font-size: 0.85em; }
 .cs-nocn .cs-cn { display: none; }
-.cs-link { background: none; border: 0; padding: 0 2px; color: var(--cs-acc); text-decoration: underline; cursor: pointer; font: inherit; }
+.cs-link { background: none; border: 0; padding: 4px 6px; min-height: 32px; display: inline-flex; align-items: center; color: var(--cs-acc); text-decoration: underline; cursor: pointer; font: inherit; }
+/* Keyboard users can always see where they are. */
+.cs-root :is(button, input, textarea, select, summary, a):focus-visible,
+#cardsmith_lock button:focus-visible { outline: 2px solid var(--cs-acc, var(--SmartThemeQuoteColor, rgb(225, 138, 36))); outline-offset: 2px; }
+.cs-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .cs-root .fa-spin { animation: none; } }
 .cs-grow { flex: 1; }
 
 .cs-head { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; }
@@ -49,7 +54,9 @@
 .cs-where-text span { color: var(--cs-dim); font-size: 0.9em; }
 .cs-icon { width: 44px; min-height: 44px; font-size: 1.4em; justify-content: center; }
 .cs-segs { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; margin-top: 8px; }
-.cs-seg { height: 8px; border: 0; padding: 0; cursor: pointer; }
+.cs-seg { height: 28px; border: 0; padding: 10px 0; cursor: pointer; background: rgba(255, 255, 255, 0.1) content-box; }
+.cs-seg i { inset: 10px auto 10px 0; }
+.cs-jump { margin-top: 2px; }
 .cs-seg.cs-on { outline: 1px solid var(--cs-acc); outline-offset: 1px; }
 
 /* body */
@@ -87,7 +94,29 @@
 
 /* stage 2: the Card step */
 .cs-wide .cs-tabs { grid-template-columns: repeat(11, minmax(0, 1fr)); }
-.cs-card-tab { border-style: dashed; }
+.cs-card-tab { border-color: color-mix(in srgb, var(--cs-acc) 50%, var(--cs-border)); }
+.cs-start { margin: 0 0 10px; }
+.cs-status:empty { display: none; }
+.cs-status { padding: 6px 8px; border-left: 3px solid var(--cs-acc); background: var(--cs-box); border-radius: 5px; color: var(--cs-text); }
+.cs-status.cs-error { border-left-color: var(--warning, rgb(230, 120, 100)); }
+
+/* Card page: where you are in the five steps */
+.cs-steps { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; padding: 0; }
+.cs-steps li { flex: 1 1 0; min-width: 96px; }
+.cs-st-btn { width: 100%; display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 8px; cursor: pointer; font: inherit; font-size: 0.9em;
+    background: var(--cs-box); color: var(--cs-dim); border: 1px solid var(--cs-border); border-radius: 5px; text-align: left; }
+.cs-st-mark { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; border-radius: 50%; border: 1px solid currentColor; font-size: 0.8em; }
+.cs-st-done .cs-st-btn { color: var(--cs-text); }
+.cs-st-done .cs-st-mark { color: rgb(143, 191, 143); }
+.cs-st-warn .cs-st-btn { color: var(--cs-text); }
+.cs-st-warn .cs-st-mark { color: var(--cs-acc); }
+.cs-st-next .cs-st-btn { color: var(--cs-text); border-color: var(--cs-acc); background: var(--cs-acc-bg); }
+.cs-st-next .cs-st-mark { color: var(--cs-acc); }
+.cs-step.cs-current { border-left: 3px solid var(--cs-acc); padding-left: 10px; }
+.cs-fold > summary { cursor: pointer; list-style: revert; padding: 4px 0; min-height: 32px; }
+.cs-fold > summary h4 { display: inline; margin: 0; }
+details.cs-field > summary { cursor: pointer; padding: 4px 0; }
+.cs-elapsed { font-variant-numeric: tabular-nums; }
 .cs-step { border-top: 1px solid var(--cs-border); padding: 10px 0 4px; }
 .cs-step h4 { margin: 0 0 4px; }
 .cs-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
@@ -122,6 +151,16 @@
 .cs-report li.cs-pass { border-left-color: rgb(143, 191, 143); }
 .cs-report li.cs-fail { border-left-color: var(--warning, rgb(230, 120, 100)); }
 .cs-report li.cs-adv { border-left-color: var(--cs-acc); }
-.cs-report q { display: block; margin: 4px 0; color: var(--cs-dim); font-style: italic; }
+.cs-report q { quotes: none; display: block; margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--cs-border); color: var(--cs-text); font-style: normal; }
+.cs-sum { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--cs-border); border-radius: 5px; background: var(--cs-box); }
+.cs-n-fail { color: var(--warning, rgb(230, 120, 100)); }
+.cs-n-out { color: var(--cs-acc); }
+.cs-group { margin: 12px 0 2px; }
+.cs-passed { margin: 8px 0; }
+.cs-passed > summary { cursor: pointer; padding: 6px 0; }
+.cs-turn { color: var(--cs-acc); font-size: 0.85em; }
+.cs-fired { color: rgb(143, 191, 143); }
 .cs-cause { font-size: 0.8em; padding: 0 5px; border: 1px solid var(--cs-border); border-radius: 3px; color: var(--cs-dim); margin-left: 6px; }
-.cs-transcript { font-size: 0.9em; white-space: pre-wrap; color: var(--cs-dim); }
+.cs-transcript { font-size: 0.9em; white-space: pre-wrap; color: var(--cs-text); }
+.cs-report .cs-link { padding-left: 0; }
+.cs-report li.cs-out { border-left-color: var(--cs-acc); }

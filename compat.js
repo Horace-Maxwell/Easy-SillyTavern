@@ -90,13 +90,20 @@ function lockScreen(text) {
     let el = document.getElementById('cardsmith_lock');
     if (!el) {
         el = document.createElement('div'); el.id = 'cardsmith_lock';
-        el.innerHTML = '<div class="cs-lock-box"><i class="fa-solid fa-spinner fa-spin"></i> <span></span><p>Cardsmith is playtesting in a temporary chat. Your own chats, persona and lorebooks are put back when it finishes.</p><button class="menu_button">Stop</button></div>';
+        el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Cardsmith playtest');
+        el.innerHTML = '<div class="cs-lock-box"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <span role="status"></span><p>Cardsmith is playtesting in a temporary chat. Your own chats, persona and lorebooks are put back when it finishes.</p><button class="menu_button">Stop</button></div>';
+        el._returnFocus = document.activeElement;
         document.body.appendChild(el);
+        el.querySelector('button').focus();
     }
     el.querySelector('span').textContent = text;
     return el;
 }
-const unlockScreen = () => document.getElementById('cardsmith_lock')?.remove();
+const unlockScreen = () => {
+    const el = document.getElementById('cardsmith_lock'); if (!el) return;
+    const back = el._returnFocus; el.remove();
+    if (back?.isConnected) back.focus({ preventScroll: true });
+};
 
 /** Resolves when SillyTavern reports this generation finished (or stopped). Register before calling generate; always cancel. */
 function generationDone(timeoutMs = 180000) {

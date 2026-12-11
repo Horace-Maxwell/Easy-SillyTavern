@@ -2,62 +2,102 @@
 
 # Cardsmith
 
-A SillyTavern extension for writing your first character card. You answer a few questions about your story, the model you already use fills in the rest, and Cardsmith writes the card, checks it, saves it, and then playtests it for you.
+**Write a character card from one sentence, then watch it get playtested before you ever chat with it.**
+
+A SillyTavern extension. You answer a few questions about your story, the model you already use drafts the rest, and Cardsmith writes the card, checks it, saves it, and plays four test scenes with it. Then it tells you exactly what broke and fixes it with one click.
 
 [![CI](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/actions/workflows/ci.yml/badge.svg)](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-e0841c)](LICENSE)
+[![Release](https://img.shields.io/github/v/tag/Horace-Maxwell/SillyTavern-Cardsmith?label=release&color=e0841c)](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/tags)
 ![SillyTavern 1.19.0+](https://img.shields.io/badge/SillyTavern-1.19.0%2B-3a2a1e)
+[![License: MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
-## What it does
+![The whole flow, from one sentence to a playtested card (sped up)](docs/demo.gif)
 
-1. **Story Bible.** Ten short chapters, including Spark, Contract, World, Moment, Characters, Voice and Opening. Answer what you like. **Fill every blank** asks your model to draft the rest, and **Inspire me** gives you 3 to 10 variations of any answer. Answers the model wrote are tagged "AI draft" until you edit them.
-2. **Brief.** A one-page plan for the card. Read it and fix anything that is wrong before the card is written.
-3. **Card.** The description, personality, scenario, character's note, first message, example dialogue and a lorebook, in the language you wrote the Bible in.
-4. **Checks.** Rules in code catch common mistakes. Most come with a one-click fix:
-   - an opening that acts for the player;
-   - a description of the player;
-   - lorebook keywords nobody would type;
-   - a first message far longer than the reply length you asked for.
-5. **Save.** The character goes into SillyTavern with its lorebook attached.
-6. **Health check.** Cardsmith plays four short scenes with the saved card, using your own model and preset: everyday talk, conflict, questions about the world, and a quiet player. It then checks the replies and tells you whether each problem comes from the card, from the model or preset, or from a setting. Card problems have an **Apply a fix** button. It takes one to three minutes. Your chat, persona and lorebooks are put back afterwards, even if the page is closed mid-run.
+> **Private by design.** Cardsmith only talks to the model you connected in SillyTavern. No accounts, no servers, no telemetry.
 
-It uses the model you have connected in SillyTavern, and nothing is sent anywhere else.
+## Install in 30 seconds
 
-## Install
-
-**In SillyTavern:** open Extensions (the blocks icon), click **Install extension**, paste this address and press Install:
+In SillyTavern, open **Extensions** (the blocks icon) → **Install extension**, paste this and press Install:
 
 ```
 https://github.com/Horace-Maxwell/SillyTavern-Cardsmith
 ```
 
-**With [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern):** open the toolbox and choose **10, Install or update Cardsmith**. This also works in mainland China. If there is no item 10, choose **2, Check for updates** first, then close the toolbox and open it again.
+Refresh the page. Cardsmith is in the magic-wand menu next to the message box.
 
-Then refresh the SillyTavern page and open the extensions menu (the magic wand next to the message box). Cardsmith is listed there.
+Using [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern)? Open the toolbox and pick **10, Install or update Cardsmith**. It works in mainland China too. No item 10? Choose **2, Check for updates** first, then reopen the toolbox.
+
+## Why not just write the card by hand?
+
+| | By hand | With Cardsmith |
+|---|---|---|
+| Where to start | A blank description box | Ten short chapters of questions; answer only what you care about |
+| Filling the gaps | You write every field | **Fill every blank** drafts the rest from your own answers |
+| Classic mistakes (the opening speaks for you, the description describes *you*, lorebook keys nobody types) | Found after an hour of chatting | Caught by rules in code before you save, most with a one-click fix |
+| Does it actually play well? | Chat with it and hope | Four automatic test scenes with **your** model and preset, then a report |
+| Repeated catchphrases, cut-off replies, lore that never fires | Hard to notice, harder to trace | Named, quoted, linked to the exact turn, and labelled *card* or *settings* |
+| Your chats and lorebooks during testing | n/a | Put back afterwards, even if you close the page mid-run |
+
+## How it works
+
+### 1. Story Bible: answer what you like, let the model fill the rest
+
+![The Story Bible with Inspire me suggestions](docs/1-story-bible.png)
+
+Ten chapters: Spark, Contract, World, Moment, Backstory, Character, Voice, Bonds, Hooks and Opening. Type one sentence and press **Fill every blank**, or press **Inspire me** on any question for 3 to 10 different takes on it. Anything the model wrote is tagged *AI draft* until you edit it. The **中文** box at the top adds Chinese names to the chapters and questions.
+
+### 2. Brief, card and checks
+
+![The card page: five steps, the written card, and a problem the checks flagged](docs/2-card-and-checks.png)
+
+Cardsmith first writes a one-page **brief** you can correct, then the **card**: description, personality, scenario, character's note, first message, example dialogue and a lorebook, in the language you wrote the Bible in. Rules in code then **check** it. In this example the first draft of the opening acted for the player, so it was rewritten automatically before you even saw it.
+
+### 3. Save, then the health check
+
+![The health check report: problems grouped by cause, each with a fix](docs/3-health-check.png)
+
+The card is saved to SillyTavern with its lorebook attached. Then Cardsmith plays four short scenes with it in temporary chats: **everyday talk, conflict, questions about the world, and a quiet player**. A judge reads every reply and the report sorts what it found:
+
+- **Fix in your card.** Problems the card causes, each with an **Apply a fix** button.
+- **Outside the card.** Problems from the model, preset or a setting, with the exact setting to change. Rewriting the card would not help, so Cardsmith does not pretend it would.
+- Passed checks fold away, so a clean card reads as clean.
+
+### 4. Read the evidence
+
+![The playtest transcripts, with the lorebook entries that fired on each turn](docs/4-transcript.png)
+
+Every finding links to the turn it came from. The transcripts show what you said, what the character replied, and which lorebook entries fired, so you can judge for yourself.
+
+## FAQ
+
+**Which models work?** Any model connected under Chat Completion that can answer in JSON. It is tested with DeepSeek. Smaller local models have not been tested yet; reports are welcome.
+
+**How much does it cost?** Writing a card takes about 6 to 8 model calls. The health check takes about 20 and one to three minutes.
+
+**Will it mess up my chats or settings?** No. The health check runs in temporary chats under a neutral persona and turns off your global lorebooks while it runs. Everything is put back afterwards, even if the page is closed mid-run. The Stop button gives it all back immediately.
+
+**Does a clean report mean the card is perfect?** It means these four scenes went fine with your current model and preset. Models vary between runs, so a rerun can still find something.
+
+**Can I edit the card afterwards?** Yes. Every field is a normal text box, and the card is an ordinary SillyTavern character. Your Story Bible answers are stored inside it (`extensions.cardsmith`), so they travel with the card if you share it.
+
+**Can I write a second card?** Press **New card** at the top. Cards you already saved stay in SillyTavern.
 
 ## Requirements
 
 - SillyTavern 1.19.0 or newer.
-- A model connected under Chat Completion. It was tested with DeepSeek. Any model that can answer in JSON should work, but smaller models were not tested yet.
-- Text Completion APIs can write cards, but the health check has not been tested with them.
-
-## Good to know
-
-- A clean health check means no problems showed up in these four scenes with your current model and preset. Models vary from run to run, so a rerun can turn up something new.
-- The check plays the card in temporary chats under a neutral persona and turns off your global lorebooks while it runs. Use the Stop button on the screen if you need it back sooner.
-- **New card** (at the top) clears the Story Bible for your next character. Cards you already saved stay in SillyTavern.
-- Your Story Bible answers are also stored inside the saved card (`extensions.cardsmith`), so they travel with it if you share the card.
+- A model connected under Chat Completion. Text Completion can write cards, but the health check has not been tested with it.
 
 ## For developers
 
 ```bash
 npm test                                   # unit tests
-ST_DIR=/path/to/SillyTavern npm run e2e    # end to end in a real SillyTavern with a fake model
+ST_DIR=/path/to/SillyTavern npm run e2e    # the whole flow in a real SillyTavern with a fake model
+ST_DIR=/path/to/SillyTavern node test/shots.mjs   # regenerate the screenshots in docs/
 ```
 
-The end-to-end test installs the extension the way the toolbox does (the files in `files.txt`), connects SillyTavern to `test/mock-llm.mjs`, and clicks through the whole flow. CI runs it on every push and weekly against SillyTavern 1.19.0 and the latest release.
+The end-to-end test installs the extension the way users get it (the files in `files.txt`), connects SillyTavern to `test/mock-llm.mjs`, and clicks through everything. CI runs it on every push and weekly against SillyTavern 1.19.0 and the latest release. The screenshots use `test/demo-llm.mjs`, a fake model with hand-written replies.
 
-`compat.js` is the only file that touches SillyTavern internals. If a SillyTavern update removes any of them, the health check stops with a message that names what is missing, and card writing keeps working.
+`compat.js` is the only file that touches SillyTavern internals. If an update removes one of them, the health check stops with a message naming what is missing, and card writing keeps working.
 
 ## License
 
