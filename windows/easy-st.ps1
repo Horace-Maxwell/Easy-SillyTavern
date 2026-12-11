@@ -1306,7 +1306,7 @@ function self_update {
         # 先检查能不能解析，下坏了或者被网页替换了都不会覆盖
         if ($newVer -and ([version]$newVer -gt [version]$EST_VERSION) -and (script_ok "$tmp\easy-st.ps1")) {
             Copy-Item -LiteralPath "$tmp\easy-st.ps1" -Destination $SELF -Force
-            ok "工具箱已更新到 $newVer" "Toolbox updated to $newVer"
+            ok "工具箱已更新到 $newVer。关掉工具箱再打开，才能看到新功能。" "Toolbox updated to $newVer. Close the toolbox and open it again to see what is new."
         }
     }
     remove_dir $tmp
@@ -1483,10 +1483,20 @@ function cmd_cardsmith {
     detect_system
     choose_sources
     step '下载写卡助手 Cardsmith' 'Downloading Cardsmith'
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("cardsmith-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    # 放在工具箱自己的 tmp 里：和扩展文件夹在同一个盘，才能直接挪过去
+    $tmp = new_tmp
     ensure_dir "$tmp\new"
-    if (-not (fetch "$tmp\files.txt" (gh_urls $CARDSMITH_REPO 'main' 'files.txt') -Quiet)) {
-        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    # 用最新发布的版本号（v1.2.3），这样所有文件都来自同一个版本；jsDelivr 对 @main 会缓存好几个小时，
+    # 新旧文件混在一起扩展就打不开。查不到版本号才退回 main。
+    $ref = 'main'
+    if (fetch "$tmp\versions.json" @("https://data.jsdelivr.com/v1/package/gh/$CARDSMITH_REPO") -Quiet) {
+        try {
+            $vers = @((Get-Content -LiteralPath "$tmp\versions.json" -Raw -Encoding UTF8 | ConvertFrom-Json).versions)
+            if ($vers.Count -gt 0 -and $vers[0] -match '^[0-9][0-9.]*$') { $ref = "v$($vers[0])" }
+        } catch { }
+    }
+    if (-not (fetch "$tmp\files.txt" (gh_urls $CARDSMITH_REPO $ref 'files.txt') -Quiet)) {
+        remove_dir $tmp
         die '下载失败，请检查网络后再试一次。' 'Download failed. Check the network and try again.'
     }
     foreach ($line in [IO.File]::ReadAllLines("$tmp\files.txt")) {
@@ -1494,25 +1504,29 @@ function cmd_cardsmith {
         if (-not $f -or $f.Contains('..') -or $f.StartsWith('/')) { continue }
         $target = Join-Path "$tmp\new" ($f -replace '/', '\')
         ensure_dir (Split-Path -Parent $target)
-        if (-not (fetch $target (gh_urls $CARDSMITH_REPO 'main' $f) -Quiet)) {
-            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not (fetch $target (gh_urls $CARDSMITH_REPO $ref $f) -Quiet)) {
+            remove_dir $tmp
             die "下载 $f 失败，请检查网络后再试一次。" "Could not download $f. Check the network and try again."
         }
     }
     if (-not (Test-Path -LiteralPath "$tmp\new\manifest.json")) {
-        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        remove_dir $tmp
         die '下载的文件不完整，请再试一次。' 'The download is incomplete. Try again.'
     }
     ensure_dir $ext
-    Remove-Item -LiteralPath "$dest.old" -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $dest) { Move-Item -LiteralPath $dest -Destination "$dest.old" }
-    try { Move-Item -LiteralPath "$tmp\new" -Destination $dest -ErrorAction Stop }
-    catch {
-        if (Test-Path -LiteralPath "$dest.old") { Move-Item -LiteralPath "$dest.old" -Destination $dest }
-        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    remove_dir "$dest.old"
+    # 杀毒软件或打开着的资源管理器会短暂占住文件夹：挪不动就停下，绝不把新文件塞进旧文件夹里
+    if ((Test-Path -LiteralPath $dest) -and -not (move_dir $dest "$dest.old")) {
+        remove_dir $tmp
+        die '扩展文件夹正被别的程序占用。关掉打开着它的窗口，再试一次。' 'The extension folder is in use by another program. Close any window showing it and try again.'
+    }
+    if (-not (move_dir "$tmp\new" $dest)) {
+        if (Test-Path -LiteralPath "$dest.old") { [void](move_dir "$dest.old" $dest) }
+        remove_dir $tmp
         die '装不进扩展文件夹。' 'Could not write to the extensions folder.'
     }
-    Remove-Item -LiteralPath "$dest.old", $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    remove_dir "$dest.old"
+    remove_dir $tmp
     $v = ((Get-Content -LiteralPath "$dest\manifest.json" -Raw -Encoding UTF8) | ConvertFrom-Json).version
     ok "写卡助手 Cardsmith $v 已装好" "Cardsmith $v is installed"
     info '酒馆开着的话，刷新一下网页。然后点输入框旁边的魔法棒，选「Cardsmith: Story Bible」。' 'If SillyTavern is open, refresh the page. Then click the magic wand next to the message box and choose "Cardsmith: Story Bible".'
@@ -1616,7 +1630,7 @@ function cmd_install {
 
 function usage {
     Write-Host "Easy SillyTavern $EST_VERSION (Windows)"
-    Write-Host 'usage: easy-st.ps1 [install|start|menu|update|backup|restore|import|doctor|rollback|repair|uninstall]'
+    Write-Host 'usage: easy-st.ps1 [install|start|menu|update|backup|restore|import|doctor|rollback|repair|uninstall|cardsmith]'
 }
 
 # 没料到的错误也给一句人话，并且停住窗口，不要一闪就没了

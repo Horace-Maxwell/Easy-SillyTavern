@@ -1164,7 +1164,7 @@ self_update() {
         if [ -n "$new_ver" ] && version_gt "$new_ver" "$EST_VERSION" && "$BASH_BIN" -n "$tmp/easy-st.sh" 2>/dev/null; then
             # 用 mv 换成新文件，不能直接覆盖：bash 是边读边跑的，脚本被改写后会读到错位的内容
             chmod +x "$tmp/easy-st.sh" && mv "$tmp/easy-st.sh" "$SELF"
-            ok "工具箱已更新到 $new_ver" "Toolbox updated to $new_ver"
+            ok "工具箱已更新到 $new_ver。关掉工具箱再打开，才能看到新功能。" "Toolbox updated to $new_ver. Close the toolbox and open it again to see what is new."
         fi
     fi
     rm -rf "$tmp"
@@ -1352,7 +1352,15 @@ cmd_cardsmith() {
     choose_sources
     step "下载写卡助手 Cardsmith" "Downloading Cardsmith"
     tmp="$(mktemp -d)" || die "建不了临时文件夹。" "Could not create a temporary folder."
-    if ! fetch_quiet "$tmp/files.txt" $(gh_urls "$CARDSMITH_REPO" main files.txt); then
+    # 用最新发布的版本号（v1.2.3），这样所有文件都来自同一个版本；jsDelivr 对 @main 会缓存好几个小时，
+    # 新旧文件混在一起扩展就打不开。查不到版本号才退回 main。
+    local ref=main ver=""
+    if fetch_quiet "$tmp/versions.json" "https://data.jsdelivr.com/v1/package/gh/$CARDSMITH_REPO"; then
+        ver="$(tr -d ' \t\r\n' < "$tmp/versions.json" | sed -n 's/.*"versions":\["\([0-9][0-9.]*\)".*/\1/p')"
+        [ -n "$ver" ] && ref="v$ver"
+    fi
+    # shellcheck disable=SC2046
+    if ! fetch_quiet "$tmp/files.txt" $(gh_urls "$CARDSMITH_REPO" "$ref" files.txt); then
         rm -rf "$tmp"
         die "下载失败，请检查网络后再试一次。" "Download failed. Check the network and try again."
     fi
@@ -1361,7 +1369,8 @@ cmd_cardsmith() {
         f="$(printf '%s' "$f" | tr -d '\r')"
         case "$f" in ''|*..*|/*) continue ;; esac
         mkdir -p "$tmp/new/$(dirname "$f")"
-        if ! fetch_quiet "$tmp/new/$f" $(gh_urls "$CARDSMITH_REPO" main "$f"); then
+        # shellcheck disable=SC2046
+        if ! fetch_quiet "$tmp/new/$f" $(gh_urls "$CARDSMITH_REPO" "$ref" "$f"); then
             rm -rf "$tmp"
             die "下载 $f 失败，请检查网络后再试一次。" "Could not download $f. Check the network and try again."
         fi
