@@ -10,7 +10,7 @@ const CARD = 10; // the step after the 10 chapters
 const ID = 'cardsmith';
 const ctx = () => SillyTavern.getContext();
 const COUNTS = [3, 5, 8, 10];
-const DEFAULTS = { draft: { name: '', answers: {}, ai: {}, chapter: 0, active: 'spark.idea' }, showCn: true, inspireCount: 5 };
+const DEFAULTS = { draft: { name: '', answers: {}, ai: {}, chapter: 0, active: 'spark.idea' }, showCn: /^zh/i.test(navigator.language || ''), inspireCount: 5 };
 
 function settings() {
     const all = ctx().extensionSettings;
@@ -42,6 +42,7 @@ class StoryBible {
                 <div class="cs-head-btns">
                     <button class="menu_button" data-act="fill-all" title="Ask the model to answer every empty question, chapter by chapter">Fill every blank</button>
                     <button class="menu_button" data-act="copy" title="Copy the whole Story Bible as text">Copy as text</button>
+                    <button class="menu_button" data-act="new" title="Start a new character with an empty Story Bible">New card</button>
                     <label class="cs-toggle" title="Show the Chinese names of chapters and questions"><input type="checkbox" data-act="cn" ${this.s.showCn ? 'checked' : ''}> 中文</label>
                 </div>
             </div>
@@ -305,6 +306,23 @@ class StoryBible {
         el.innerHTML = html; el.classList.toggle('cs-error', isError);
     }
 
+    /** Start over with an empty Story Bible. A card already saved to SillyTavern stays there. */
+    newCard() {
+        if (this.filling || this.busy || this.cardStep.working) { this.status('Wait for the model to finish, or press Stop first.', true); return; }
+        const d = this.d; const started = Object.values(d.answers).some(v => v?.trim());
+        if (started) {
+            const saved = d.card?.saved;
+            const msg = saved
+                ? `Start a new card? "${saved.name}" stays saved in SillyTavern. This Story Bible will be cleared; copy it first with "Copy as text" if you want to keep it.`
+                : 'Start a new card? This Story Bible has not been saved as a card yet, and it will be cleared.';
+            if (!window.confirm(msg)) return;
+        }
+        this.s.draft = structuredClone(DEFAULTS.draft); this.d = this.s.draft; this.undo = {};
+        this.margin = { key: null, mode: null, items: [], loading: false, error: '' };
+        this.root.querySelector('[data-act="name"]').value = '';
+        save(); this.status(''); this.renderChapter();
+    }
+
     // ----- events -----
     /** Jump to a chapter and question, e.g. from the Card step's "Change them". */
     goTo(chapter, key) {
@@ -331,6 +349,7 @@ class StoryBible {
         }
         else if (act === 'fill') this.runFill(false);
         else if (act === 'fill-all') this.runFill(true);
+        else if (act === 'new') this.newCard();
         else if (act === 'copy') navigator.clipboard.writeText(asText(d)).then(() => this.status('Copied the Story Bible to the clipboard.'), () => this.status('Could not reach the clipboard.', true));
     }
 

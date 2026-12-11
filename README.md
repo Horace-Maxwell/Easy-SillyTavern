@@ -13,7 +13,7 @@ A SillyTavern extension for writing your first character card. You answer a few 
 1. **Story Bible.** Ten short chapters, including Spark, Contract, World, Moment, Characters, Voice and Opening. Answer what you like. **Fill every blank** asks your model to draft the rest, and **Inspire me** gives you 3 to 10 variations of any answer. Answers the model wrote are tagged "AI draft" until you edit them.
 2. **Brief.** A one-page plan for the card. Read it and fix anything that is wrong before the card is written.
 3. **Card.** The description, personality, scenario, character's note, first message, example dialogue and a lorebook, in the language you wrote the Bible in.
-4. **Checks.** Rules in code catch common mistakes and come with a one-click fix:
+4. **Checks.** Rules in code catch common mistakes. Most come with a one-click fix:
    - an opening that acts for the player;
    - a description of the player;
    - lorebook keywords nobody would type;
@@ -31,7 +31,7 @@ It uses the model you have connected in SillyTavern, and nothing is sent anywher
 https://github.com/Horace-Maxwell/SillyTavern-Cardsmith
 ```
 
-**With [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern):** open the toolbox and choose **Install or update Cardsmith**. This also works in mainland China without a proxy.
+**With [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern):** open the toolbox and choose **10, Install or update Cardsmith**. This also works in mainland China. If there is no item 10, choose **2, Check for updates** first, then close the toolbox and open it again.
 
 Then refresh the SillyTavern page and open the extensions menu (the magic wand next to the message box). Cardsmith is listed there.
 
@@ -45,7 +45,8 @@ Then refresh the SillyTavern page and open the extensions menu (the magic wand n
 
 - A clean health check means no problems showed up in these four scenes with your current model and preset. Models vary from run to run, so a rerun can turn up something new.
 - The check plays the card in temporary chats under a neutral persona and turns off your global lorebooks while it runs. Use the Stop button on the screen if you need it back sooner.
-- Your Story Bible answers are saved inside the card (`extensions.cardsmith`), so you can come back to them later.
+- **New card** (at the top) clears the Story Bible for your next character. Cards you already saved stay in SillyTavern.
+- Your Story Bible answers are also stored inside the saved card (`extensions.cardsmith`), so they travel with it if you share the card.
 
 ## For developers
 

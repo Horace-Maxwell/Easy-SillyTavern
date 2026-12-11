@@ -55,8 +55,10 @@ try {
     await page.waitForFunction(() => window.SillyTavern?.getContext?.()?.characters !== undefined && document.querySelector('#cardsmith_open'), null, { timeout: 60000 });
     ok('the extension loads in a fresh SillyTavern', true);
 
-    // First run: SillyTavern asks for a persona name; it blocks settings saves until answered.
+    // First run: SillyTavern may ask for a persona name once the app is ready; it blocks settings saves until answered.
+    await page.waitForFunction(() => !document.getElementById('preloader'), null, { timeout: 60000 });
     const welcome = page.locator('dialog.popup[open] .popup-button-ok');
+    await welcome.first().waitFor({ timeout: 5000 }).catch(() => {});
     if (await welcome.count()) { await welcome.first().click(); await page.waitForTimeout(500); }
 
     // Connect to the fake model the way a user would in API Connections.
@@ -82,9 +84,13 @@ try {
     ok('"Fill every blank" fills the Bible', filled >= 30, `${filled} answers`);
 
     // Card step: brief, write, save.
-    // Wide layout has a "Card" tab; the narrow one steps through with ›.
-    if (await page.locator('.cs-root .cs-card-tab').count()) await page.locator('.cs-root .cs-card-tab').click();
-    else while (await page.locator('.cs-root [data-act="next"][aria-label="Next"]:not([disabled])').count()) await page.locator('.cs-root [data-act="next"][aria-label="Next"]').click();
+    // Narrow layout (a phone): step through the chapters with ›, then back to a wide window.
+    await page.setViewportSize({ width: 420, height: 800 });
+    await page.waitForSelector('.cs-root [data-act="next"][aria-label="Next"]', { timeout: 10000 });
+    let steps = 0;
+    while (await page.locator('.cs-root [data-act="next"][aria-label="Next"]:not([disabled])').count() && steps++ < 12) await page.locator('.cs-root [data-act="next"][aria-label="Next"]').click();
+    ok('the narrow layout steps through to the card page', /Brief/.test(await page.locator('.cs-root .cs-chapter').innerText()));
+    await page.setViewportSize({ width: 1280, height: 900 });
     const step = (sel) => page.locator(`.cs-root ${sel}`);
     const idle = () => page.waitForFunction(() => !document.querySelector('.cs-root .cs-loading'), null, { timeout: 120000 });
     await step('[data-cact="brief"]').click(); await idle();
@@ -114,9 +120,36 @@ try {
     ok('no playtest chats are left behind', after.chats <= 1, `${after.chats} chats`);
     ok('no extra characters are left behind', after.characters === charCount);
 
-    // Apply a fix to the saved card.
-    const apply = step('[data-cact="apply"]').first();
-    if (await apply.count()) { await apply.click(); await idle(); ok('"Apply a fix" updates the saved card', /Fix applied/.test(await page.locator('.cs-root .cs-report').innerText())); }
+    // The fake judge says the character is passive: "Apply a fix" must rewrite the saved card's description.
+    const apply = step('[data-cact="apply"][data-id="proactive"]');
+    ok('the passive-character problem has a fix button', await apply.count() === 1);
+    if (await apply.count()) {
+        await apply.click(); await idle();
+        const desc = await page.evaluate(async ({ avatar }) => { const c = SillyTavern.getContext(); await c.getCharacters(); return c.characters.find(x => x.avatar === avatar)?.description ?? ''; }, { avatar: saved?.avatar });
+        ok('"Apply a fix" rewrites the saved character', /fixed by mock/.test(desc), desc.slice(0, 120));
+    }
+
+    // Closing the page in the middle of a playtest: the next load must put everything back.
+    await step('[data-cact="health"]').click();
+    await page.waitForSelector('#cardsmith_lock', { timeout: 30000 });
+    await page.waitForFunction(() => /turn 2 of/.test(document.getElementById('cardsmith_lock')?.innerText || ''), null, { timeout: 60000 });
+    await page.reload();
+    await page.waitForFunction(() => window.SillyTavern?.getContext?.()?.characters !== undefined && !document.getElementById('preloader'), null, { timeout: 60000 });
+    await page.waitForFunction(() => !SillyTavern.getContext().extensionSettings.cardsmith?.recovery, null, { timeout: 60000 }).catch(() => {});
+    const back = await page.evaluate(async ({ avatar }) => {
+        const c = SillyTavern.getContext();
+        const chats = await (await fetch('/api/characters/chats', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ avatar_url: avatar }) })).json();
+        return { persona: c.name1, recovery: !!c.extensionSettings.cardsmith.recovery, chats: Object.keys(chats).length };
+    }, { avatar: saved?.avatar });
+    ok('after a reload mid-playtest, the recovery log is used and cleared', !back.recovery);
+    ok('after a reload mid-playtest, the persona is put back', back.persona === before.persona, `${back.persona} vs ${before.persona}`);
+    ok('after a reload mid-playtest, no playtest chats are left', back.chats <= 1, `${back.chats} chats`);
+    // "New card" clears the Bible; the saved character stays.
+    await page.click('#extensionsMenuButton'); await page.click('#cardsmith_open'); // the reload closed the panel
+    page.once('dialog', d => d.accept());
+    await page.locator('.cs-root [data-act="new"]').click();
+    const fresh = await page.evaluate(({ avatar }) => { const c = SillyTavern.getContext(); return { answers: Object.keys(c.extensionSettings.cardsmith.draft.answers).length, kept: c.characters.some(x => x.avatar === avatar) }; }, { avatar: saved?.avatar });
+    ok('"New card" starts an empty Story Bible and keeps the saved character', fresh.answers === 0 && fresh.kept, JSON.stringify(fresh));
     ok('no errors in the page', errors.length === 0, errors.join(' | '));
 } catch (e) {
     ok('the run finished', false, e.stack || e.message);

@@ -98,6 +98,7 @@ export class CardStep {
                 <h4>4. Save</h4>
                 ${this.lengthTip()}
                 ${c.saved ? `<p class="cs-good">Saved as <b>${esc(c.saved.name)}</b>, with the lorebook <b>${esc(c.saved.book)}</b> attached.</p>
+                    <p class="cs-dim">To give the character a picture, open it in SillyTavern's character list and click its avatar.</p>
                     <div class="cs-row"><button class="menu_button cs-primary" data-cact="open">Open the chat</button>
                     <button class="menu_button" data-cact="save" ${busy ? 'disabled' : ''}>Save another copy</button></div>`
                 : `<div class="cs-row"><button class="menu_button cs-primary" data-cact="save" ${busy ? 'disabled' : ''}>Save to SillyTavern</button>
