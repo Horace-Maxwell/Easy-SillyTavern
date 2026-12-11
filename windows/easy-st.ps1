@@ -1306,7 +1306,7 @@ function self_update {
         # 先检查能不能解析，下坏了或者被网页替换了都不会覆盖
         if ($newVer -and ([version]$newVer -gt [version]$EST_VERSION) -and (script_ok "$tmp\easy-st.ps1")) {
             Copy-Item -LiteralPath "$tmp\easy-st.ps1" -Destination $SELF -Force
-            ok "工具箱已更新到 $newVer。关掉工具箱再打开，才能看到新功能。" "Toolbox updated to $newVer. Close the toolbox and open it again to see what is new."
+            ok "工具箱已更新到 ${newVer}。关掉工具箱再打开，才能看到新功能。" "Toolbox updated to $newVer. Close the toolbox and open it again to see what is new."
         }
     }
     remove_dir $tmp

@@ -1164,7 +1164,7 @@ self_update() {
         if [ -n "$new_ver" ] && version_gt "$new_ver" "$EST_VERSION" && "$BASH_BIN" -n "$tmp/easy-st.sh" 2>/dev/null; then
             # 用 mv 换成新文件，不能直接覆盖：bash 是边读边跑的，脚本被改写后会读到错位的内容
             chmod +x "$tmp/easy-st.sh" && mv "$tmp/easy-st.sh" "$SELF"
-            ok "工具箱已更新到 $new_ver。关掉工具箱再打开，才能看到新功能。" "Toolbox updated to $new_ver. Close the toolbox and open it again to see what is new."
+            ok "工具箱已更新到 ${new_ver}。关掉工具箱再打开，才能看到新功能。" "Toolbox updated to $new_ver. Close the toolbox and open it again to see what is new."
         fi
     fi
     rm -rf "$tmp"
