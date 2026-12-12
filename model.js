@@ -144,6 +144,7 @@ export function readAnswers(raw, keys) {
  * Text completion: generateRaw, which applies the user's instruct template; samplers follow their preset.
  */
 export async function callModel(ctx, { system, user, maxTokens, temperature }, signal) {
+    if (ctx.cardsmithCall) return await ctx.cardsmithCall({ system, user, maxTokens, temperature }, signal); // standalone
     if (ctx.mainApi === 'openai') {
         const s = ctx.chatCompletionSettings;
         const res = await ctx.ChatCompletionService.processRequest({

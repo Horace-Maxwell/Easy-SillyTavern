@@ -33,3 +33,13 @@ jobs:
           git clone --depth 1 --branch ${{ matrix.sillytavern }} https://github.com/SillyTavern/SillyTavern "$RUNNER_TEMP/st"
           cd "$RUNNER_TEMP/st" && npm ci --no-audit --no-fund
       - run: ST_DIR="$RUNNER_TEMP/st" npm run e2e
+
+  standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm ci && npx playwright install --with-deps chromium
+      - run: npm run e2e:standalone

@@ -8,3 +8,4 @@ compat.js
 model.js
 playtest.js
 style.css
+export.js

@@ -4,7 +4,7 @@
 
 **一句话写出一张角色卡，而且在你开聊之前，它已经替你试玩过了。**
 
-这是一个酒馆（SillyTavern）扩展。你回答几个关于故事的问题，剩下的交给你正在用的模型补全。之后 Cardsmith 会写卡、检查、存进酒馆，再拿这张卡演 4 段测试戏，最后告诉你哪里出了问题，点一下就能修。
+这是一个酒馆（SillyTavern）扩展，也可以脱离酒馆单独使用。你回答几个关于故事的问题，剩下的交给你正在用的模型补全。之后 Cardsmith 会写卡、检查、存进酒馆，再拿这张卡演 4 段测试戏，最后告诉你哪里出了问题，点一下就能修。
 
 [![CI](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/actions/workflows/ci.yml/badge.svg)](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/tag/Horace-Maxwell/SillyTavern-Cardsmith?label=release&color=e0841c)](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/tags)
@@ -13,7 +13,7 @@
 
 ![完整流程：从一句话到一张试玩过的卡（已加速）](docs/demo.gif)
 
-> **内容只留在你这里。** Cardsmith 只和你在酒馆里连好的那个模型通信。不用注册，没有服务器，也不收集任何数据。
+> **内容只留在你这里。** Cardsmith 只和你连好的那个模型通信。不用注册，没有服务器，也不收集任何数据。
 
 ## 30 秒装好
 
@@ -26,6 +26,18 @@ https://github.com/Horace-Maxwell/SillyTavern-Cardsmith
 刷新页面，在输入框旁边的魔法棒菜单里就能找到 Cardsmith。
 
 用 [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern) 的话更简单：打开酒馆工具箱，选 **10「安装或更新写卡助手 Cardsmith」**，国内网络也能直接装。菜单里没有第 10 项，就先选 **2 检查更新**，再重新打开工具箱。
+
+### 也可以单独用
+
+不开酒馆也能用：Cardsmith 可以作为一个网页在你自己电脑上运行。需要 [Node.js](https://nodejs.org) 18 或更新版本（酒馆本身也要它，所以你多半已经装了）。
+
+1. 下载这个仓库（**Code → Download ZIP**，然后解压），或者用 `git clone`。
+2. Mac 双击 **Start Cardsmith.command**，Windows 双击 **Start Cardsmith.bat**，或者在文件夹里运行 `npm start`。浏览器会自动打开 Cardsmith。
+3. 点顶部的 **Connect a model**。选 DeepSeek、OpenRouter、Ollama、LM Studio，或者填任何通用格式（`/v1/chat/completions`）的接口地址，粘贴密钥，点 **Connect and test**。
+
+用法完全一样，只有第 4 步不同：不是存进酒馆，而是**下载一张 PNG 角色卡**，世界书也打包在里面。在酒馆的角色列表里导入它；第一次打开这个角色时，酒馆会问要不要导入它的世界书，点「是」。这张 PNG 在其他支持角色卡的软件里也能用。密钥只保存在你的浏览器里，只发给你填的那个地址。
+
+Mac 可能提示 .command 文件「来自身份不明的开发者」：右键点它，选「打开」就行。
 
 ## 为什么不自己手写？
 
@@ -82,9 +94,13 @@ Cardsmith 先写一页**简报**，你可以先改；再写**卡**：描述、�
 
 **想写第二张卡？** 点顶部的「New card」。已经存好的卡还留在酒馆里。
 
+**能把卡分享出去或者用在别处吗？** 存好之后点「Download as PNG」，会得到一张标准角色卡（V2 格式），世界书也在里面。
+
+**单独用和在酒馆里用有什么区别？** 单独用时，试玩体检按酒馆默认的提示词结构来演，看不到你自己在酒馆里的预设。在酒馆里用，体检用的是你实际在用的预设。
+
 ## 需要什么
 
-- 酒馆 1.19.0 或更新的版本。
+- 酒馆 1.19.0 或更新的版本；单独使用则需要 Node.js 18 以上。
 - 在 Chat Completion 下连好一个模型。用 Text Completion 接口也能写卡，但试玩体检还没在这类接口上测过。
 
 ## 开发
@@ -93,9 +109,11 @@ Cardsmith 先写一页**简报**，你可以先改；再写**卡**：描述、�
 npm test                                   # 单元测试
 ST_DIR=/path/to/SillyTavern npm run e2e    # 在真的酒馆里接假模型，把全流程点一遍
 ST_DIR=/path/to/SillyTavern node test/shots.mjs   # 重新生成 docs/ 里的截图
+npm start                                  # 单独运行
+npm run e2e:standalone                     # 单独运行版的全流程测试（假模型）
 ```
 
-`compat.js` 是唯一碰酒馆内部接口的文件。酒馆更新后如果少了哪个接口，体检会停下并说明缺了什么，写卡功能照常可用。
+`compat.js` 是唯一碰酒馆内部接口的文件。单独运行时由 `standalone/host.js` 接管同样的调用：设置存在浏览器里，模型请求经过 `standalone/serve.mjs`（一个没有任何依赖的本地小服务器，所以任何接口都不会被浏览器跨域拦下），保存变成下载 PNG（`export.js`），试玩用一份照着酒馆结构拼的提示词（`standalone/chat.js`）。酒馆更新后如果少了哪个接口，体检会停下并说明缺了什么，写卡功能照常可用。
 
 ## 许可
 

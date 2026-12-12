@@ -4,7 +4,7 @@
 
 **Write a character card from one sentence, then watch it get playtested before you ever chat with it.**
 
-A SillyTavern extension. You answer a few questions about your story, the model you already use drafts the rest, and Cardsmith writes the card, checks it, saves it, and plays four test scenes with it. Then it tells you exactly what broke and fixes it with one click.
+A SillyTavern extension that also runs on its own. You answer a few questions about your story, the model you already use drafts the rest, and Cardsmith writes the card, checks it, saves it, and plays four test scenes with it. Then it tells you exactly what broke and fixes it with one click.
 
 [![CI](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/actions/workflows/ci.yml/badge.svg)](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/tag/Horace-Maxwell/SillyTavern-Cardsmith?label=release&color=e0841c)](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/tags)
@@ -13,7 +13,7 @@ A SillyTavern extension. You answer a few questions about your story, the model 
 
 ![The whole flow, from one sentence to a playtested card (sped up)](docs/demo.gif)
 
-> **Private by design.** Cardsmith only talks to the model you connected in SillyTavern. No accounts, no servers, no telemetry.
+> **Private by design.** Cardsmith only talks to the model you connected. No accounts, no servers, no telemetry.
 
 ## Install in 30 seconds
 
@@ -26,6 +26,18 @@ https://github.com/Horace-Maxwell/SillyTavern-Cardsmith
 Refresh the page. Cardsmith is in the magic-wand menu next to the message box.
 
 Using [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern)? Open the toolbox and pick **10, Install or update Cardsmith**. It works in mainland China too. No item 10? Choose **2, Check for updates** first, then reopen the toolbox.
+
+### Or run it on its own
+
+Cardsmith also works without SillyTavern open, as a page on your own computer. It needs [Node.js](https://nodejs.org) 18 or newer (SillyTavern needs it too, so you probably have it).
+
+1. Download this repository (**Code → Download ZIP**, then unzip) or `git clone` it.
+2. Double-click **Start Cardsmith.command** on macOS or **Start Cardsmith.bat** on Windows, or run `npm start` in the folder. Your browser opens Cardsmith.
+3. Press **Connect a model** at the top. Pick DeepSeek, OpenRouter, OpenAI, Ollama, LM Studio or any OpenAI-compatible address, paste your key and press **Connect and test**.
+
+Everything works the same, except that step 4 **downloads a PNG character card** with the lorebook inside instead of saving it. Import it in SillyTavern's character list; the first time you open the character, say Yes when it offers to import the lorebook. The PNG also works in other apps that read character cards. The key stays in your browser and goes only to the address you entered.
+
+macOS may say the .command file is from an unidentified developer. Right-click it and choose **Open**.
 
 ## Why not just write the card by hand?
 
@@ -82,9 +94,13 @@ Every finding links to the turn it came from. The transcripts show what you said
 
 **Can I write a second card?** Press **New card** at the top. Cards you already saved stay in SillyTavern.
 
+**Can I share the card or use it elsewhere?** Press **Download as PNG** after saving. You get a standard character card (V2) with the lorebook inside.
+
+**What's different when it runs on its own?** The health check plays the scenes with SillyTavern's default prompt layout, so it does not see your own SillyTavern preset. Inside SillyTavern it tests with the preset you actually use.
+
 ## Requirements
 
-- SillyTavern 1.19.0 or newer.
+- SillyTavern 1.19.0 or newer, or Node.js 18+ to run it on its own.
 - A model connected under Chat Completion. Text Completion can write cards, but the health check has not been tested with it.
 
 ## For developers
@@ -93,11 +109,13 @@ Every finding links to the turn it came from. The transcripts show what you said
 npm test                                   # unit tests
 ST_DIR=/path/to/SillyTavern npm run e2e    # the whole flow in a real SillyTavern with a fake model
 ST_DIR=/path/to/SillyTavern node test/shots.mjs   # regenerate the screenshots in docs/
+npm start                                  # run it on its own
+npm run e2e:standalone                     # the whole standalone flow with a fake model
 ```
 
 The end-to-end test installs the extension the way users get it (the files in `files.txt`), connects SillyTavern to `test/mock-llm.mjs`, and clicks through everything. CI runs it on every push and weekly against SillyTavern 1.19.0 and the latest release. The screenshots use `test/demo-llm.mjs`, a fake model with hand-written replies.
 
-`compat.js` is the only file that touches SillyTavern internals. If an update removes one of them, the health check stops with a message naming what is missing, and card writing keeps working.
+`compat.js` is the only file that touches SillyTavern internals. On its own, `standalone/host.js` answers the same calls instead: settings in the browser, the model through `standalone/serve.mjs` (a small local server with no dependencies, so any API works without CORS trouble), saving as a PNG (`export.js`), and the playtest with a prompt built like SillyTavern's (`standalone/chat.js`). If an update removes one of them, the health check stops with a message naming what is missing, and card writing keeps working.
 
 ## License
 

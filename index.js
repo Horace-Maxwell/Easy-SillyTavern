@@ -144,7 +144,7 @@ class StoryBible {
             ${fresh ? `<div class="cs-callout cs-start">
                 <b>Start small.</b> Write one sentence in <i>The idea</i> below (or press <i>Inspire me</i> for options), then press <i>Fill every blank</i> at the top.
                 You don't have to answer all ten chapters yourself: the model fills the rest, and you change whatever you like.
-                ${ctx().onlineStatus === 'no_connection' ? '<br><span class="cs-error">No model is connected yet. Connect one with the plug icon at the top of SillyTavern first.</span>' : ''}
+                ${ctx().onlineStatus === 'no_connection' ? `<br><span class="cs-error">No model is connected yet. ${ctx().standalone ? 'Press <i>Model</i> at the top of the page to connect one.' : 'Connect one with the plug icon at the top of SillyTavern first.'}</span>` : ''}
             </div>` : ''}
             <header class="cs-ch-head">
                 <h3>${d.chapter + 1}. ${esc(c.name)} <small class="cs-cn">${esc(c.cn)}</small></h3>
@@ -322,7 +322,7 @@ class StoryBible {
         if (started) {
             const saved = d.card?.saved;
             const msg = saved
-                ? `Start a new card? "${saved.name}" stays saved in SillyTavern. This Story Bible will be cleared; copy it first with "Copy as text" if you want to keep it.`
+                ? `Start a new card? "${saved.name}" stays saved ${ctx().standalone ? 'in the file you downloaded' : 'in SillyTavern'}. This Story Bible will be cleared; copy it first with "Copy as text" if you want to keep it.`
                 : 'Start a new card? This Story Bible has not been saved as a card yet, and it will be cleared.';
             if (!window.confirm(msg)) return;
         }
@@ -389,7 +389,7 @@ function questionOf(key) { return QUESTIONS.find(q => q.key === key); }
 function friendly(e) {
     const m = String(e?.message || e);
     if (/not reply with JSON|no usable|filled none/.test(m)) return `${m} Some small models struggle with this; try again or use a larger model.`;
-    if (/status 4\d\d|401|403|API key/i.test(m)) return `The connection refused the request (${m}). Check the API connection in SillyTavern.`;
+    if (/status 4\d\d|401|403|API key/i.test(m)) return `The connection refused the request (${m}). Check the API connection${ctx().standalone ? ' (Model, at the top of the page)' : ' in SillyTavern'}.`;
     return m;
 }
 
@@ -413,7 +413,8 @@ export async function openStoryBible() {
     await c.callGenericPopup(view.root, c.POPUP_TYPE.DISPLAY, '', { large: true, wide: true, allowVerticalScrolling: true, onClose: () => { view.busy?.abort(); view.fillCtl?.abort(); view.cardStep.ctl?.abort(); } });
 }
 
-jQuery(() => {
+// Inside SillyTavern: add the menu item. On its own, standalone/host.js opens the panel instead.
+if (!globalThis.SillyTavern?.getContext?.().standalone) jQuery(() => {
     settings();
     // A playtest that was interrupted (tab closed, crash) left a recovery log: put the user's things back first.
     const c = ctx();

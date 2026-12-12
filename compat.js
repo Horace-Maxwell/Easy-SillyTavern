@@ -3,6 +3,8 @@
 // Verified against SillyTavern 1.19.0.
 
 const ctx = () => SillyTavern.getContext();
+// Running on its own (standalone/host.js): the same calls, answered without SillyTavern.
+const alone = () => ctx().standalone;
 
 // Copy of SillyTavern 1.19's lorebook entry defaults, used only if its own template cannot be loaded.
 const FALLBACK_ENTRY = {
@@ -15,6 +17,7 @@ const FALLBACK_ENTRY = {
 };
 
 export async function entryTemplate() {
+    if (alone()) return FALLBACK_ENTRY;
     try {
         const wi = await import('/scripts/world-info.js');
         if (wi.newWorldInfoEntryTemplate && typeof wi.newWorldInfoEntryTemplate === 'object') return wi.newWorldInfoEntryTemplate;
@@ -33,6 +36,7 @@ function uniqueBookName(base) {
  * @returns {Promise<{name: string, avatar: string, book: string}>}
  */
 export async function saveCard({ name, fields, creatorNotes, lore, cardsmith }) {
+    if (alone()) return alone().saveCard({ name, fields, creatorNotes, lore, cardsmith });
     const c = ctx();
     const book = uniqueBookName(`${name} (Cardsmith)`);
     await c.saveWorldInfo(book, lore(await entryTemplate()), true);
@@ -72,6 +76,7 @@ const NEEDS = {
 let mods = null;
 /** @returns {Promise<string[]>} names of missing functions; empty when the playtest can run */
 export async function playtestMissing() {
+    if (alone()) return [];
     const missing = []; const got = {};
     for (const [path, names] of Object.entries(NEEDS)) {
         let m = {}; try { m = await import(path); } catch { /* counted below */ }
@@ -148,6 +153,7 @@ async function replySettled(before, signal) {
 
 /** Put everything back from the recovery log. Safe to call twice. */
 export async function restoreFromLog() {
+    if (alone()) return false;
     const log = settingsOf()?.recovery;
     if (!log) return false;
     if (!mods && (await playtestMissing()).length) return false;
@@ -198,7 +204,8 @@ export async function restoreFromLog() {
  * @param {{avatar:string, scripts:Array, signal:AbortSignal, onProgress:(t:string)=>void}} o
  * @returns {Promise<Array>} transcripts: [{...script, turns:[{user, reply, fired}]}]
  */
-export async function runPlaytest({ avatar, scripts, signal, personaName = 'Traveler', onProgress, onStop }) {
+export async function runPlaytest({ avatar, scripts, signal, personaName = 'Traveler', onProgress, onStop, card }) {
+    if (alone()) return alone().runPlaytest({ scripts, signal, personaName, onProgress, card });
     const missing = await playtestMissing();
     if (missing.length) throw new Error(`This SillyTavern version is missing what the playtest needs (${missing.join(', ')}).`);
     const c = ctx(); const { sc, per, wi } = mods;
@@ -272,6 +279,7 @@ export async function runPlaytest({ avatar, scripts, signal, personaName = 'Trav
 
 /** Update fields of a saved character in place (used by "Apply fix" after a playtest). */
 export async function updateSavedCard(avatar, fields) {
+    if (alone() || !avatar) return;
     const c = ctx();
     const data = { data: {} };
     for (const k of ['description', 'personality', 'scenario', 'first_mes', 'mes_example']) if (fields[k] != null) { data[k] = fields[k]; data.data[k] = fields[k]; }
@@ -283,5 +291,6 @@ export async function updateSavedCard(avatar, fields) {
 
 /** Replace the entries of a saved lorebook. */
 export async function updateSavedLore(book, data) {
+    if (alone() || !book) return;
     await ctx().saveWorldInfo(book, data, true);
 }

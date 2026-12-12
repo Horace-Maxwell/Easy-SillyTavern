@@ -3,9 +3,11 @@ import { askJson } from './model.js';
 import { briefPrompt, corePrompt, openingPrompt, examplesPrompt, lorePrompt, fixPrompt, readBrief, readCore, readOpening, readExamples, readLore, readFix, creatorNotes, loreEntries, hasCjk } from './card.js';
 import { checkCard, maxParagraphs, tokensForParagraphs } from './checks.js';
 import { saveCard, runPlaytest, updateSavedCard, updateSavedLore, entryTemplate } from './compat.js';
+import { cardJson, characterBook, cardPng, downloadFile, fileName } from './export.js';
 import { scriptsPrompt, readScripts, pickLoreEntry, codeFindings, judgePrompt, readJudge, judgeFindings, buildReport, langOf, playerName, keysPrompt, readKeys } from './playtest.js';
 
 const ctx = () => SillyTavern.getContext();
+const alone = () => Boolean(ctx().standalone); // running outside SillyTavern: saving downloads a PNG card file
 const slug = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 
@@ -64,9 +66,10 @@ export class CardStep {
         // The one step that needs the user next; everything before it is done.
         const next = !c.brief ? 1 : !hasCard ? 2 : !c.saved ? 4 : !c.health ? 5 : 0;
         const steps = [['Brief', c.brief ? 'done' : 'todo'], ['Card', hasCard ? 'done' : 'todo'],
-            ['Check', !hasCard ? 'todo' : problems.length ? 'warn' : 'done'], ['Save', c.saved ? 'done' : 'todo'],
+            ['Check', !hasCard ? 'todo' : problems.length ? 'warn' : 'done'], [alone() ? 'Download' : 'Save', c.saved ? 'done' : 'todo'],
             ['Health check', c.health ? (c.health.report.cardProblems ? 'warn' : 'done') : 'todo']];
         const cur = (n) => (n === next ? 'cs-current' : '');
+        const solo = alone(); const canTest = Boolean(c.saved) || solo;
         this.el.innerHTML = `
             <header class="cs-ch-head">
                 <h3>Write the card <small class="cs-cn">出卡</small></h3>
@@ -114,11 +117,18 @@ export class CardStep {
             </section>
 
             <section class="cs-step ${cur(4)}" id="cs-step-4">
-                <h4>4. Save</h4>
+                <h4>4. ${solo ? 'Download' : 'Save'}</h4>
                 ${this.lengthTip()}
-                ${c.saved ? `<p class="cs-good">Saved as <b>${esc(c.saved.name)}</b>, with the lorebook <b>${esc(c.saved.book)}</b> attached.</p>
+                ${solo ? (c.saved ? `<p class="cs-good">Downloaded <b>${esc(c.saved.file)}</b>, with the lorebook <b>${esc(c.saved.book)}</b> inside it.</p>
+                    <p class="cs-dim">In SillyTavern, open the character list, press <i>Import character from file</i> and choose this PNG. The first time you open the character, SillyTavern asks whether to import its lorebook: say Yes. Changed something here? Download it again.</p>
+                    <div class="cs-row"><button class="menu_button" data-cact="save" ${busy ? 'disabled' : ''}>Download again</button></div>`
+                : `<p class="cs-dim">A PNG character card with its lorebook inside, ready to import into SillyTavern or any app that reads character cards.</p>
+                    <div class="cs-row"><button class="menu_button cs-primary" data-cact="save" ${busy ? 'disabled' : ''}>Download the card (PNG)</button>
+                    ${problems.some(p => p.level === 'error') ? '<span class="cs-dim">There are still problems marked "Fix". You can download anyway.</span>' : ''}</div>`)
+                : c.saved ? `<p class="cs-good">Saved as <b>${esc(c.saved.name)}</b>, with the lorebook <b>${esc(c.saved.book)}</b> attached.</p>
                     <p class="cs-dim">To give the character a picture, open it in SillyTavern's character list and click its avatar.</p>
                     <div class="cs-row"><button class="menu_button cs-primary" data-cact="open">Open the chat</button>
+                    <button class="menu_button" data-cact="png" ${busy ? 'disabled' : ''} title="A PNG character card with the lorebook inside, to share or keep">Download as PNG</button>
                     <button class="menu_button" data-cact="save" ${busy ? 'disabled' : ''}>Save another copy</button></div>`
                 : `<div class="cs-row"><button class="menu_button cs-primary" data-cact="save" ${busy ? 'disabled' : ''}>Save to SillyTavern</button>
                     ${problems.some(p => p.level === 'error') ? '<span class="cs-dim">There are still problems marked "Fix". You can save anyway.</span>' : ''}</div>`}
@@ -127,9 +137,10 @@ export class CardStep {
 
             <section class="cs-step ${cur(5)}" id="cs-step-5">
                 <h4>5. Health check <small class="cs-cn">试玩体检</small></h4>
-                <p class="cs-dim">Cardsmith plays four short scenes with the saved card in temporary chats, using your own model and preset, then checks the replies. About 20 model calls, one to three minutes. Your chats, persona and lorebooks are put back afterwards.</p>
-                <div class="cs-row"><button class="menu_button ${c.saved && !c.health ? 'cs-primary' : ''}" data-cact="health" ${busy || !c.saved ? 'disabled' : ''}>${c.health ? 'Run the playtest again' : 'Run the playtest'}</button>
-                    ${!c.saved ? '<span class="cs-dim">Save the card first.</span>' : ''}</div>
+                <p class="cs-dim">${solo ? 'Cardsmith plays four short scenes with the card, using the model you connected, then checks the replies. About 20 model calls, one to three minutes. In SillyTavern your own preset can change how the card behaves; the extension version tests with that.'
+                    : 'Cardsmith plays four short scenes with the saved card in temporary chats, using your own model and preset, then checks the replies. About 20 model calls, one to three minutes. Your chats, persona and lorebooks are put back afterwards.'}</p>
+                <div class="cs-row"><button class="menu_button ${canTest && !c.health ? 'cs-primary' : ''}" data-cact="health" ${busy || !canTest ? 'disabled' : ''}>${c.health ? 'Run the playtest again' : 'Run the playtest'}</button>
+                    ${!canTest ? '<span class="cs-dim">Save the card first.</span>' : ''}</div>
                 ${this.loadingHtml(5)}
                 ${c.health ? this.reportHtml() : ''}
             </section>` : ''}`;
@@ -155,8 +166,8 @@ export class CardStep {
                 <b>${esc(f.title)}</b>${f.advisory ? '' : `<span class="cs-cause">${f.cause === 'card' ? 'card' : f.cause === 'settings' ? 'settings' : 'model or preset'}</span>`}
                 ${f.quote ? `<q>${esc(f.quote.slice(0, 220))}</q>` : ''}
                 <div class="cs-dim">${where(f)}${f.script && f.extra ? ' · ' : ''}${esc(f.extra || '')}</div><div>${esc(f.fix)}</div>
-                ${!f.advisory && f.cause === 'card' && f.fields?.length && !f.applied && this.c.saved ? `<div class="cs-row"><button class="menu_button cs-primary" data-cact="apply" data-id="${f.id}" ${this.working ? 'disabled' : ''}>Apply a fix to ${esc(f.fields.map(x => x === 'lore_keys' ? `the keywords of "${f.extra}"` : labelOf(x).toLowerCase()).join(' and '))}</button></div>` : ''}
-                ${f.applied ? `<div class="cs-good">Fix applied to the saved card. ${f.extra2 ? esc(f.extra2) + ' ' : ''}Run the playtest again to check it.</div>` : ''}
+                ${!f.advisory && f.cause === 'card' && f.fields?.length && !f.applied && (this.c.saved || alone()) ? `<div class="cs-row"><button class="menu_button cs-primary" data-cact="apply" data-id="${f.id}" ${this.working ? 'disabled' : ''}>Apply a fix to ${esc(f.fields.map(x => x === 'lore_keys' ? `the keywords of "${f.extra}"` : labelOf(x).toLowerCase()).join(' and '))}</button></div>` : ''}
+                ${f.applied ? `<div class="cs-good">${alone() ? 'Fix applied. Download the card again to keep it.' : 'Fix applied to the saved card.'} ${f.extra2 ? esc(f.extra2) + ' ' : ''}Run the playtest again to check it.</div>` : ''}
             </li>`;
         const group = (title, help, list) => list.length ? `<h5 class="cs-group">${title} <span class="cs-dim">${help}</span></h5><ul class="cs-report">${list.map(item).join('')}</ul>` : '';
         return `${summary}
@@ -183,11 +194,13 @@ export class CardStep {
             const lang = langOf(`${c.fields.description} ${c.fields.first_mes}`); const name = playerName(lang);
             // Test what is on screen: edits made after saving go into the saved card first.
             step('updating the saved card with your edits…');
-            await updateSavedCard(c.saved.avatar, c.fields);
-            await updateSavedLore(c.saved.book, loreEntries(c.lore, await entryTemplate(), { cjk: hasCjk(Object.values(this.d.answers).join(' ')) }));
+            if (c.saved && !alone()) {
+                await updateSavedCard(c.saved.avatar, c.fields);
+                await updateSavedLore(c.saved.book, loreEntries(c.lore, await entryTemplate(), { cjk: hasCjk(Object.values(this.d.answers).join(' ')) }));
+            }
             step('writing the test lines…');
             const scripts = await askJson(ctx(), scriptsPrompt({ brief: c.brief, fields: c.fields, entry, lang }), raw => readScripts(raw, entry, lang), signal);
-            const transcripts = await runPlaytest({ avatar: c.saved.avatar, scripts, signal, personaName: name, onProgress: step, onStop: () => this.ctl.abort() });
+            const transcripts = await runPlaytest({ avatar: c.saved?.avatar, scripts, signal, personaName: name, onProgress: step, onStop: () => this.ctl.abort(), card: { name: this.d.name, fields: c.fields, lore: c.lore } });
             if (signal.aborted) throw new Error('Stopped.'); // a half-run playtest must not replace the last report
             const findings = codeFindings(transcripts, this.d.answers, { name, charName: this.d.name?.trim() || '', cardText: `${c.fields.description}\n${c.fields.note}` });
             for (const [i, t] of transcripts.entries()) {
@@ -223,11 +236,11 @@ export class CardStep {
                     }
                     // No word a player would type is specific to it: it is a core idea, so send it every time.
                     if (!got.keys.length) { e.constant = true; f.extra2 = 'No specific keyword exists for this entry, so it is now always on (it is sent with every message).'; } else e.keys = got.keys;
-                    await updateSavedLore(c.saved.book, loreEntries(c.lore, await entryTemplate(), { cjk: hasCjk(Object.values(this.d.answers).join(' ')) }));
+                    await updateSavedLore(c.saved?.book, loreEntries(c.lore, await entryTemplate(), { cjk: hasCjk(Object.values(this.d.answers).join(' ')) }));
                 } else {
                     step(`${labelOf(field).toLowerCase()}…`);
                     c.fields[field] = await askJson(ctx(), fixPrompt({ ...base, field, text: c.fields[field], problems: [problem] }), readFix, signal);
-                    await updateSavedCard(c.saved.avatar, { [field]: c.fields[field] });
+                    await updateSavedCard(c.saved?.avatar, { [field]: c.fields[field] });
                 }
             }
             f.applied = true;
@@ -354,7 +367,7 @@ export class CardStep {
 
     saveToTavern() {
         return this.run('Saving', async (_signal, step) => {
-            step('creating the lorebook and the character…');
+            step(alone() ? 'making the PNG file…' : 'creating the lorebook and the character…');
             const c = this.c; const a = this.d.answers;
             const cjk = hasCjk(Object.values(a).join(' '));
             const res = await saveCard({
@@ -369,6 +382,16 @@ export class CardStep {
         }, 4);
     }
 
+    /** The card as a PNG file, the way SillyTavern exports characters, with the lorebook inside. */
+    downloadPng() {
+        return this.run('Downloading', async () => {
+            const c = this.c; const a = this.d.answers; const name = this.d.name?.trim() || 'Unnamed character';
+            const book = characterBook(c.saved?.book || `${name} (Cardsmith)`, loreEntries(c.lore, await entryTemplate(), { cjk: hasCjk(Object.values(a).join(' ')) }));
+            const card = cardJson({ name, fields: c.fields, creatorNotes: creatorNotes(a), book, cardsmith: { version: 1, answers: a, brief: c.brief } });
+            downloadFile(await cardPng(name, card), fileName(name, 'png'), 'image/png');
+        }, 4);
+    }
+
     // ---------- events ----------
     onClick(btn) {
         const act = btn.dataset.cact; const c = this.c;
@@ -376,6 +399,7 @@ export class CardStep {
         else if (act === 'write') this.write();
         else if (act === 'fix') this.fix(btn.dataset.f);
         else if (act === 'save') this.saveToTavern();
+        else if (act === 'png') this.downloadPng();
         else if (act === 'health') this.health();
         else if (act === 'apply') this.applyFix(btn.dataset.id);
         else if (act === 'stop') this.ctl?.abort();

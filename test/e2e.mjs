@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { cardFromPng } from '../export.js';
 
 const ST_DIR = process.env.ST_DIR;
 if (!ST_DIR) { console.error('Set ST_DIR to an installed SillyTavern.'); process.exit(2); }
@@ -47,7 +48,7 @@ try {
     await start('node', ['server.js', '--port', String(ST_PORT), '--dataRoot', dataRoot, '--listen', 'false', '--browserLaunchEnabled', 'false'], { cwd: ST_DIR }, 'SillyTavern is listening');
 
     browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error' && /cardsmith/i.test(m.text())) errors.push(m.text()); });
@@ -102,6 +103,10 @@ try {
     await step('[data-cact="save"]').first().click(); await idle();
     const saved = await page.evaluate(() => SillyTavern.getContext().extensionSettings.cardsmith.draft.card.saved);
     ok('saves the character and its lorebook', !!saved?.avatar && !!saved?.book, JSON.stringify(saved));
+    const [dl] = await Promise.all([page.waitForEvent('download'), step('[data-cact="png"]').click()]);
+    const png = cardFromPng(fs.readFileSync(await dl.path()));
+    ok('"Download as PNG" gives a V2 card with its lorebook', png?.spec === 'chara_card_v2' && png.data.character_book?.entries?.length > 0);
+    await idle();
     const charCount = await page.evaluate(() => SillyTavern.getContext().characters.length);
 
     // Health check, then everything must be as it was.

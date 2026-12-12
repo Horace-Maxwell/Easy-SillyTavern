@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardsmith</title>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="sa-top">
+    <b class="sa-brand">Cardsmith</b>
+    <span class="sa-tag">Write a character card for SillyTavern. <span class="sa-dim">为 SillyTavern 写角色卡</span></span>
+    <span class="sa-grow"></span>
+    <button class="menu_button" id="sa-conn-btn" aria-expanded="false" aria-controls="sa-conn"><span class="sa-dot" aria-hidden="true"></span> <span id="sa-conn-label">Model</span></button>
+</header>
+<section id="sa-conn" class="sa-conn" hidden aria-label="Model connection">
+    <p class="sa-dim">Any OpenAI-compatible API works. Your key is kept in this browser only and is sent only to the address below. <span lang="zh">任何兼容 OpenAI 格式的接口都可以；密钥只保存在这个浏览器里。</span></p>
+    <div class="sa-grid">
+        <label>Service
+            <select class="text_pole" id="sa-preset">
+                <option value="deepseek">DeepSeek</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="openai">OpenAI</option>
+                <option value="ollama">Ollama (on this computer)</option>
+                <option value="lmstudio">LM Studio (on this computer)</option>
+                <option value="custom">Other (enter the address)</option>
+            </select>
+        </label>
+        <label>API address
+            <input class="text_pole" id="sa-url" placeholder="https://…/v1" autocomplete="off" spellcheck="false">
+        </label>
+        <label>API key
+            <input class="text_pole" id="sa-key" type="password" placeholder="Not needed for Ollama or LM Studio" autocomplete="off" spellcheck="false">
+        </label>
+        <label>Model
+            <span class="sa-row"><input class="text_pole" id="sa-model" list="sa-models" autocomplete="off" spellcheck="false"><datalist id="sa-models"></datalist>
+            <button class="menu_button" id="sa-list" type="button">List models</button></span>
+        </label>
+    </div>
+    <div class="sa-row">
+        <button class="menu_button cs-primary" id="sa-test" type="button">Connect and test</button>
+        <span id="sa-msg" role="status" class="sa-dim"></span>
+    </div>
+</section>
+<main id="sa-app"></main>
+<script type="module" src="page.js"></script>
+</body>
+</html>
