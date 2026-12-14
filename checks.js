@@ -100,13 +100,15 @@ export function checkCard({ fields, lore = [], answers = {}, tokens = null }) {
 }
 
 /** Macro slips in one text: {{Char}}, {{nme}}, {user}. report(level, key, vars). */
-export function checkMacros(v, report) {
+export function checkMacros(v, report, { skip = [] } = {}) {
     for (const m of String(v ?? '').matchAll(/{{\s*([^}]+?)\s*}}/g)) {
         const name = m[1].split(/[:\s]/)[0];
+        if (skip.includes(name.toLowerCase())) continue;
         if (name !== name.toLowerCase() && KNOWN_MACROS.has(name.toLowerCase())) report('error', 'chk.macroCase', { m: m[0], n: name.toLowerCase() });
         else if (!KNOWN_MACROS.has(name.toLowerCase())) report('warn', 'chk.macroUnknown', { m: m[0] });
     }
-    if (/(^|[^{]){(char|user)}(?!})/i.test(v)) report('error', 'chk.singleBrace');
+    const single = String(v ?? '').match(/(?:^|[^{]){(char|user)}(?!})/i);
+    if (single && !skip.includes(single[1].toLowerCase())) report('error', 'chk.singleBrace');
 }
 
 /**
@@ -126,11 +128,13 @@ export function roughTokens(s) {
 }
 
 /** Keyword and content checks for lorebook entries, shared by character cards and worlds. Always-on entries need no keywords. */
-export function checkLore(lore, add, field = 'lore') {
+export function checkLore(lore, add, field = 'lore', { skipMacros = [] } = {}) {
     const seen = new Map();
     lore.forEach((e, i) => {
         const name = e.comment || { t: 'chk.entryN', v: { n: i + 1 } };
         const label = e.comment || `Entry ${i + 1}`;
+        // Macro slips, said with the entry's name: a lorebook can have twenty entries.
+        checkMacros(e.content, (level, key, vars) => add(field, level, key.replace('chk.', 'lore.'), { ...vars, name }), { skip: skipMacros });
         if (!e.content?.trim()) add(field, 'error', 'lore.empty', { name });
         // Each triggered entry costs its whole length every time it fires.
         else if (!e.constant && roughTokens(e.content) > 250) add(field, 'warn', 'lore.long', { name, n: roughTokens(e.content) });
@@ -150,16 +154,21 @@ export function checkLore(lore, add, field = 'lore') {
     });
     // A keyword inside another entry's keyword ("灰沼" in "灰沼车站", "Teodor" in "Teodor's house") fires both entries
     // whenever the longer one is typed. Chinese matches inside words; other keywords only as whole words.
-    const keyed = lore.map((e, i) => ({ name: e.comment || { t: 'chk.entryN', v: { n: i + 1 } }, keys: e.constant ? [] : (e.keys || []).map(k => k.toLowerCase().trim()).filter(Boolean) }));
-    const reported = new Set();
+    // An entry with any Chinese keyword is saved without whole-word matching, so all its keywords match inside words.
+    const keyed = lore.map((e, i) => {
+        const keys = e.constant ? [] : (e.keys || []).map(k => k.toLowerCase().trim()).filter(Boolean);
+        return { name: e.comment || { t: 'chk.entryN', v: { n: i + 1 } }, keys, loose: keys.some(k => /[㐀-鿿]/.test(k)) };
+    });
+    for (const a of keyed) {
+        const short = a.loose && a.keys.find(k => /^[a-z0-9 .'-]{1,4}$/.test(k));
+        if (short) add(field, 'warn', 'lore.mixedKeys', { name: a.name, k: short });
+    }
     for (const a of keyed) for (const b of keyed) {
         if (a === b) continue;
-        for (const k of a.keys) for (const long of b.keys) {
-            if (k === long || b.keys.includes(k) || !long.includes(k)) continue;
-            const inside = /[㐀-鿿]/.test(k) || new RegExp(`(^|[^\\p{L}\\p{N}])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(long);
-            const id = `${k}|${long}`;
-            if (inside && !reported.has(id)) { reported.add(id); add(field, 'warn', 'lore.overlap', { a: a.name, name: b.name, k, long }); }
-        }
+        const hit = a.keys.flatMap(k => b.keys.filter(long => k !== long && !b.keys.includes(k) && long.includes(k)).map(long => ({ k, long })))
+            .find(({ k, long }) => a.loose || /[㐀-鿿]/.test(k) || new RegExp(`(^|[^\\p{L}\\p{N}])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(long));
+        // One warning per pair of entries is enough to send the user to them.
+        if (hit) add(field, 'warn', 'lore.overlap', { a: a.name, name: b.name, k: hit.k, long: hit.long });
     }
 }
 

@@ -1,7 +1,7 @@
 // World Bible -> a SillyTavern lorebook (World Info) file. Pure: prompts, parsing, assembly, checks.
 import { bibleText, readJson } from './model.js';
 import { answersZh, hasCjk } from './card.js';
-import { checkLore, checkMacros, describesPlayer, problemList, roughTokens } from './checks.js';
+import { checkLore, describesPlayer, problemList, roughTokens } from './checks.js';
 
 // What each kind of entry is for, and how SillyTavern should insert it.
 export const TYPES = {
@@ -124,14 +124,14 @@ export function checkWorld(list, { tokens = null } = {}) {
     if (tokens > 700) add('lore', 'warn', 'wchk.constTokens', { n: tokens });
     const triggered = list.filter(e => !e.constant).length;
     if (triggered < 6) add('lore', 'warn', 'wchk.fewTriggered', { n: triggered });
-    checkLore(list, add);
-    for (const e of list) {
-        const name = e.comment || e.type;
+    // {{char}} is wrong in a world in any spelling, so checkLore leaves it to the check below.
+    checkLore(list, add, 'lore', { skipMacros: ['char'] });
+    list.forEach((e, i) => {
+        const name = e.comment || { t: 'chk.entryN', v: { n: i + 1 } };
         // {{char}} becomes whichever character is open, and a world is shared by all of them.
-        if (/{{\s*char\s*}}/i.test(e.content)) add('lore', 'error', 'wchk.char', { name });
-        checkMacros(e.content, (level, key, vars) => add('lore', level, key, { ...vars, name }));
+        if (/{{\s*char\s*}}|(?:^|[^{]){char}(?!})/i.test(e.content)) add('lore', 'error', 'wchk.char', { name });
         if (describesPlayer(e.content)) add('lore', 'warn', 'wchk.describesPlayer', { name });
-    }
+    });
     // The title and keywords are never sent, so an entry that only says "she" or "it" leaves the model guessing.
     for (const e of list) {
         if (!['person', 'place', 'faction', 'history', 'custom'].includes(e.type) || !e.comment) continue;

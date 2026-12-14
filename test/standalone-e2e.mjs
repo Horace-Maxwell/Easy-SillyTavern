@@ -156,7 +156,7 @@ try {
     }
 
     // ---- the hosted web version: plain static files, no relay, so the browser calls the model itself ----
-    const site = fs.mkdtempSync(path.join(os.tmpdir(), 'cardsmith-site-')); copyWeb(site);
+    const site = fs.mkdtempSync(path.join(os.tmpdir(), 'cardsmith-site-')); copyWeb(site, undefined, { web: true }); // with the web CSP, as on GitHub Pages
     const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
     const web = http.createServer((req, res) => {
         const f = path.join(site, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/\/$/, '/index.html'));
@@ -164,7 +164,10 @@ try {
     }).listen(PAGE + 1, '127.0.0.1');
     try {
         const wp = await browser.newPage();
+        const blocked = []; wp.on('console', m => { if (/Content Security Policy/i.test(m.text())) blocked.push(m.text()); });
+        await wp.addInitScript(() => document.addEventListener('securitypolicyviolation', e => console.error(`Content Security Policy: ${e.violatedDirective} ${e.blockedURI}`)));
         await wp.goto(`http://127.0.0.1:${PAGE + 1}/`); await wp.waitForSelector('.cs-root');
+        check(Boolean(await wp.$('meta[http-equiv="Content-Security-Policy"]')), 'the web copy carries its CSP');
         check(wp.url().endsWith('/standalone/'), 'the site root sends you to /standalone/');
         await wp.selectOption('#sa-preset', 'custom');
         await wp.fill('#sa-url', `http://127.0.0.1:${LLM}/v1`); await wp.fill('#sa-model', 'demo-model'); await wp.locator('#sa-model').dispatchEvent('change');
@@ -172,6 +175,7 @@ try {
         // The demo model sends no CORS headers, like Zhipu: the page must say why it failed.
         await wp.waitForFunction(() => /CORS/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 });
         check(/desktop app/.test(await wp.textContent('#sa-msg')), 'a call blocked by CORS says why and points to the desktop app');
+        check(!blocked.length, `the page runs under its CSP with nothing blocked${blocked.length ? `: ${blocked.join('; ')}` : ''}`);
     } finally { web.close(); fs.rmSync(site, { recursive: true, force: true }); }
 } finally {
     await browser.close(); done();

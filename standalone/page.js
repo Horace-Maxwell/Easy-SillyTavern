@@ -2,20 +2,21 @@
 import { conn, saveConn, listModels, testConnection, start, settings, connEvents, hosted, keyInSession } from './host.js';
 import { t, setLang, onLang, isZh, errText } from '../i18n.js';
 
-// The services' own OpenAI-compatible addresses (mainland China endpoints). Model names change often, so
-// apart from DeepSeek the model is left for "List models".
+// The services' own OpenAI-compatible addresses (mainland China endpoints), each with a chat model that is
+// not a reasoning model, so a beginner can press "Connect and test" straight away. "List models" shows the rest.
 const PRESETS = {
     deepseek: { url: 'https://api.deepseek.com', model: 'deepseek-chat' },
-    siliconflow: { url: 'https://api.siliconflow.cn/v1', model: '' },
-    kimi: { url: 'https://api.moonshot.cn/v1', model: '' },
-    dashscope: { url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: '' },
-    zhipu: { url: 'https://open.bigmodel.cn/api/paas/v4', model: '' },
+    siliconflow: { url: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3' },
+    kimi: { url: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-auto' },
+    dashscope: { url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+    zhipu: { url: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
     openrouter: { url: 'https://openrouter.ai/api/v1', model: '' },
     openai: { url: 'https://api.openai.com/v1', model: '' },
     ollama: { url: 'http://127.0.0.1:11434/v1', model: '' },
     lmstudio: { url: 'http://127.0.0.1:1234/v1', model: '' },
     custom: { url: '', model: '' },
 };
+const NOT_CHAT = /embed|rerank|whisper|tts|asr|speech|audio|moderation|bge-|cosyvoice|flux|stable-diffusion|kolors|image|vision-embed/i;
 const $ = (id) => document.getElementById(id);
 const panel = $('sa-conn'); const btn = $('sa-conn-btn'); const msg = $('sa-msg');
 let said = null; // the last message, so it can be shown again in the other language
@@ -78,7 +79,9 @@ $('sa-list').addEventListener('click', async () => {
     try {
         const ids = await listModels();
         $('sa-models').replaceChildren(...ids.map(id => Object.assign(document.createElement('option'), { value: id })));
-        if (!conn.model && ids.length) { $('sa-model').value = ids[0]; read(); }
+        // Lists mix in embedding, rerank and speech models, which cannot chat: never pick one of those for the user.
+        const chatty = ids.find(id => !NOT_CHAT.test(id));
+        if (!conn.model && chatty) { $('sa-model').value = chatty; read(); }
         say(ids.length ? 'sa.models' : 'sa.noModels', { n: ids.length });
     } catch (e) { say(e, null, true); }
 });

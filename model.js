@@ -114,14 +114,19 @@ export function readJson(raw) {
 /** Turn “ ” into " only where they open or close a JSON string, never inside one. */
 function curlyQuotesOutsideStrings(s) {
     let out = ''; let open = ''; let esc = false;
-    for (const ch of s) {
+    const chars = [...s];
+    // A ” closes a “-opened JSON string only where JSON goes on (: , } ] or the end); otherwise it ends a quote in the text.
+    const closes = (i) => /^[:,}\]]?$/.test(chars.slice(i + 1).join('').match(/\S/)?.[0] ?? '');
+    chars.forEach((ch, i) => {
         if (open) {
-            if (esc) { esc = false; out += ch; continue; }
-            if (ch === '\\') { esc = true; out += ch; continue; }
-            if (ch === '"' || (open === '“' && ch === '”')) { open = ''; out += '"'; continue; }
-            out += ch;
+            if (esc) { esc = false; out += ch; return; }
+            if (ch === '\\') { esc = true; out += ch; return; }
+            if (open === '"' && ch === '"') { open = ''; out += '"'; return; }
+            if (open === '“' && ch === '”' && closes(i)) { open = ''; out += '"'; return; }
+            // Inside a curly-quoted string, a plain " would end it early.
+            out += open === '“' && ch === '"' ? '\\"' : ch;
         } else if (ch === '"' || ch === '“' || ch === '”') { open = ch === '"' ? '"' : '“'; out += '"'; } else out += ch;
-    }
+    });
     return out;
 }
 

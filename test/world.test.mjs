@@ -86,6 +86,15 @@ test('world checks: overview, always-on count, thin worlds, one-character keys, 
     // Unnamed subjects are checked for past events and customs too; overlapping keywords are flagged.
     assert.match(lines([...ok, { type: 'history', comment: 'The Long Fog', keys: ['Long Fog'], content: 'It lasted a year.', constant: false }]), /"The Long Fog" never names/);
     assert.match(lines([...ok, { type: 'place', comment: '灰沼车站', keys: ['灰沼车站'], content: '灰沼车站很冷。', constant: false }, { type: 'place', comment: '灰沼', keys: ['灰沼'], content: '灰沼是小镇。', constant: false }]), /inside "灰沼车站"/);
+    // {{Char}} in a world gets one message (don't use it), not a second one saying how to spell it.
+    const charLines = lines([...ok, { type: 'hook', comment: 'Debt', keys: ['debt'], content: 'Debt: {{Char}} owes Maren.', constant: false }]);
+    assert.match(charLines, /uses \{\{char\}\}/); assert.doesNotMatch(charLines, /lower case/);
+    // Macro slips name their entry.
+    assert.match(lines([...ok, { type: 'hook', comment: 'Odd', keys: ['the odd'], content: '{{nme}} pays.', constant: false }]), /"Odd": "\{\{nme\}\}"/);
+    // A short Latin keyword next to Chinese ones loses whole-word matching; one overlap warning per pair of entries.
+    assert.match(lines([...ok, { type: 'place', comment: '方舟', keys: ['方舟', 'Ark'], content: '方舟是船。', constant: false }]), /short keyword "ark"/);
+    const pair = checkWorld([...ok, { type: 'place', comment: '灰沼', keys: ['灰沼'], content: '灰沼是小镇。', constant: false }, { type: 'place', comment: '车站', keys: ['灰沼车站', '灰沼北站'], content: '灰沼车站很冷。', constant: false }]);
+    assert.equal(pair.filter(p => p.key === 'lore.overlap').length, 1);
     // Without a token count, the always-on size is estimated.
     assert.match(lines([...ok, { type: 'rule', comment: 'Big', keys: [], content: 'word '.repeat(700), constant: true }]), /always-on entries are about \d+ tokens/);
 });
@@ -97,6 +106,8 @@ test('JSON replies: Chinese “quotes” inside strings survive the repairs', as
     assert.equal(readJson(raw).entries[0].content, '沈砚说：“别回头。”\n他走了。');
     // Curly quotes used as JSON quotes still parse.
     assert.deepEqual(readJson('{“a”: “b”}'), { a: 'b' });
+    // …even when the text inside also quotes speech with “…”.
+    assert.deepEqual(readJson('{“content”: “沈砚说：“别回头。”他走了。”}'), { content: '沈砚说：“别回头。”他走了。' });
     // An unclosed reasoning block (cut off by the token limit) is dropped.
     assert.deepEqual(readJson('{"x":1}<think>and then'), { x: 1 });
 });

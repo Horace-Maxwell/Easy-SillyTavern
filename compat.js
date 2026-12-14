@@ -43,24 +43,26 @@ export async function saveWorld({ name, data }) {
 }
 
 /**
- * Turn one global lorebook on or off through SillyTavern's own lorebook picker, the way a click would.
+ * Turn global lorebooks on or off through SillyTavern's own lorebook picker, the way a click would, in one change.
  * Not the /world command: that one splits names on commas, and STscript reads | and {{ }} in them.
- * @returns {Promise<boolean>} whether the book is now in the state asked for
+ * The picker's options are indexes into world_names (SillyTavern 1.19); if that ever changes, nothing is touched.
+ * @returns {Promise<boolean>} whether every book is now in the state asked for
  */
-async function setGlobalWorld(name, on) {
+async function setGlobalWorlds(names, on) {
+    if (!names.length) return true;
     const wi = await import('/scripts/world-info.js');
-    const idx = (wi.world_names ?? []).indexOf(name);
-    if (idx < 0) return false;
     const sel = globalThis.$('#world_info');
+    const idx = names.map(n => (wi.world_names ?? []).indexOf(n)).filter(i => i >= 0 && sel.find(`option[value="${i}"]`).length);
+    if (idx.length !== names.length) return false;
     const val = new Set((sel.val() ?? []).map(String));
-    if (on) val.add(String(idx)); else val.delete(String(idx));
+    for (const i of idx) { if (on) val.add(String(i)); else val.delete(String(i)); }
     sel.val([...val]).trigger('change');
-    return wi.selected_world_info.includes(name) === on;
+    return names.every(n => wi.selected_world_info.includes(n) === on);
 }
 
 /** Turn a lorebook on for every chat (SillyTavern's global lorebooks). Throws if SillyTavern did not take it. */
 export async function activateWorld(book) {
-    if (!await setGlobalWorld(book, true)) throw new Error('SillyTavern did not turn the lorebook on. Turn it on in the World Info panel.');
+    if (!await setGlobalWorlds([book], true)) throw new Error('SillyTavern did not turn the lorebook on. Turn it on in the World Info panel.');
 }
 
 /**
@@ -103,7 +105,7 @@ export async function saveCard({ name, fields, creatorNotes, lore, cardsmith }) 
 const NEEDS = {
     '/script.js': ['doNewChat', 'sendMessageAsUser', 'deleteCharacterChatByName', 'setUserName', 'saveSettings'],
     '/scripts/personas.js': ['setUserAvatar'],
-    '/scripts/world-info.js': ['selected_world_info'],
+    '/scripts/world-info.js': ['selected_world_info', 'world_names'],
 };
 let mods = null;
 /** @returns {Promise<string[]>} names of missing functions; empty when the playtest can run */
@@ -202,9 +204,7 @@ export async function restoreFromLog() {
         await fetch('/api/avatars/delete', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ avatar: TEMP_AVATAR }) });
     } catch (e) { console.warn('[Cardsmith] persona restore', e); }
     // global lorebooks
-    for (const name of log.muted ?? []) {
-        try { await setGlobalWorld(name, true); } catch (e) { console.warn('[Cardsmith] lorebook restore', name, e); }
-    }
+    try { await setGlobalWorlds(log.muted ?? [], true); } catch (e) { console.warn('[Cardsmith] lorebook restore', e); }
     // back to the original character and chat, then delete the throwaway chats
     try {
         if (log.origAvatar && idxOf(log.origAvatar) >= 0) {
@@ -269,7 +269,7 @@ export async function runPlaytest({ avatar, scripts, signal, personaName = 'Trav
         pu.persona_descriptions[TEMP_AVATAR] = { description: '', position: 0 };
         await per.setUserAvatar(TEMP_AVATAR, { toastPersonaNameChange: false });
         // 3. mute global lorebooks (the card's own lorebook is bound to the character and stays on)
-        for (const name of log.muted) await setGlobalWorld(name, false);
+        if (!await setGlobalWorlds(log.muted, false)) console.warn('[Cardsmith] could not mute the global lorebooks', log.muted);
         // 4. the card
         await c.selectCharacterById(ci); await sleep(800);
         let fired = [];

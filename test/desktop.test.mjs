@@ -42,6 +42,8 @@ test('every relative import in the copy resolves inside the copy, with the same 
             }
         }
         assert.ok(imports > 20, `only ${imports} imports found`);
+        // stamp() only knows quoted specifiers; an import(`./${x}.js`) would load unstamped.
+        for (const f of webFiles().filter(f => f.endsWith('.js'))) assert.doesNotMatch(fs.readFileSync(path.join(out, f), 'utf8'), /\bimport\s*\(\s*`/, `${f} has a template-string import`);
         assert.deepEqual(fs.readFileSync(path.join(out, 'standalone/base.css')), fs.readFileSync(new URL('standalone/base.css', root)), 'other files are copied as they are');
 
         copyWeb(out, undefined, { web: true });
@@ -292,7 +294,8 @@ test('update.js: when installing fails, the button says so and the Releases page
     assert.equal(btn.title, 'timed out');
     const [where, link] = btn.siblings[0];
     assert.equal(where, 'after');
-    assert.equal(link.href, RELEASES);
+    assert.equal(String(link.tag ?? link.tagName).toUpperCase(), 'BUTTON', 'a button, so no click can navigate the app window');
+    assert.ok(link.title.endsWith(RELEASES));
     assert.match(RELEASES, /^https:\/\/github\.com\/Horace-Maxwell\/SillyTavern-Cardsmith\/releases$/);
     assert.match(link.textContent, /Releases page/);
     const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

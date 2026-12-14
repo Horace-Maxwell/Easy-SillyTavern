@@ -35,7 +35,8 @@ export async function checkForUpdate(app = globalThis.__TAURI__, doc = globalThi
  * the address instead; if copying is not allowed either, the link shows the address to type in.
  */
 function releasesLink(doc) {
-    const a = Object.assign(doc.createElement('a'), { href: RELEASES, className: 'sa-update-link', rel: 'noreferrer' });
+    // A button, not a link: a Cmd/Ctrl- or middle-click on a link would still navigate the app's only window.
+    const a = Object.assign(doc.createElement('button'), { type: 'button', className: 'cs-link sa-update-link', title: RELEASES });
     a.addEventListener('click', async (e) => {
         e.preventDefault();
         try { await globalThis.navigator.clipboard.writeText(RELEASES); a.dataset.copied = '1'; a.textContent = t('up.copied'); }

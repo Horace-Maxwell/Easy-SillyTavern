@@ -85,16 +85,24 @@ async function api(path, body, signal) {
 /** One chat completion. Takes Cardsmith's {system, user} prompts, or ready-made messages. */
 async function chat({ system, user, messages, maxTokens, temperature }, signal) {
     if (!connected()) throw new Error('No model is connected yet. Press "Connect a model" at the top.');
-    const j = await api('chat', {
-        model: conn.model, stream: false, max_tokens: maxTokens, temperature,
+    const ask = (max) => api('chat', {
+        model: conn.model, stream: false, max_tokens: max, temperature,
         messages: messages ?? [{ role: 'system', content: system }, { role: 'user', content: user }],
     }, signal);
+    let j = await ask(maxTokens);
+    // Reasoning models (deepseek-reasoner, R1, QwQ…) can spend the whole limit thinking and answer nothing:
+    // give them one more go with room to finish.
+    const cut = (r) => r.choices?.[0]?.finish_reason === 'length' && !String(r.choices?.[0]?.message?.content ?? '').trim();
+    if (cut(j) && maxTokens) j = await ask(Math.max(maxTokens * 4, 4096));
     if (!conn.ok) { conn.ok = true; saveConn(); connEvents.dispatchEvent(new Event('ok')); }
+    if (cut(j)) throw new Error('The model used all its tokens thinking and gave no answer. Pick a model that does not think first (for DeepSeek: deepseek-chat).');
     return String(j.choices?.[0]?.message?.content ?? j.choices?.[0]?.text ?? '');
 }
 
 export async function listModels() {
-    const j = await api('models');
+    let j;
+    // Some services (Zhipu) have no model list; then the name is typed by hand.
+    try { j = await api('models'); } catch (e) { if (/^status 404\b/.test(e.message)) return []; throw e; }
     return (j.data ?? j.models ?? []).map(m => m.id ?? m.name).filter(Boolean).sort();
 }
 
