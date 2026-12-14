@@ -76,7 +76,7 @@ macOS may say the .command file is from an unidentified developer. Right-click i
 
 ![The Story Bible with Inspire me suggestions](docs/1-story-bible.png)
 
-Ten chapters: Spark, Contract, World, Moment, Backstory, Character, Voice, Bonds, Hooks and Opening. Type one sentence and press **Fill every blank**, or press **Inspire me** on any question for 3 to 10 different takes on it. Anything the model wrote is tagged *AI draft* until you edit it. The **中文** box at the top adds Chinese names to the chapters and questions.
+Ten chapters: Spark, Contract, World, Moment, Backstory, Character, Voice, Bonds, Hooks and Opening. Type one sentence and press **Fill every blank**, or press **Inspire me** on any question for 3 to 10 different takes on it. Anything the model wrote is tagged *AI draft* until you edit it. The **中文** box at the top switches the whole interface to Chinese (it starts ticked when the browser's language is Chinese).
 
 ### 2. Brief, card and checks
 

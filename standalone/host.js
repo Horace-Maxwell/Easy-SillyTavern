@@ -4,10 +4,11 @@
 import { cardJson, characterBook, cardPng, downloadFile, fileName } from '../export.js';
 import { buildMessages } from './chat.js';
 import { blockedMessage, unreachableMessage } from './net.js';
+import { isZh, t, tOr } from '../i18n.js';
 
 const STORE = 'cardsmith.settings'; const CONN = 'cardsmith.connection';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-const settings = { cardsmith: read(STORE, undefined) };
+export const settings = { cardsmith: read(STORE, undefined) };
 if (!settings.cardsmith) delete settings.cardsmith;
 let saveTimer = null;
 const saveSettings = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => localStorage.setItem(STORE, JSON.stringify(settings.cardsmith ?? {})), 400); };
@@ -29,7 +30,7 @@ async function api(path, body, signal) {
     const target = `${url}/${path === 'models' ? 'models' : 'chat/completions'}`;
     const headers = { 'Content-Type': 'application/json' }; if (conn.key) headers.Authorization = `Bearer ${conn.key}`;
     const init = path === 'models' ? { headers, signal } : { method: 'POST', headers, body: JSON.stringify(body), signal };
-    const zh = /^zh/i.test(navigator.language || '');
+    const zh = isZh();
     let res;
     if (globalThis.__TAURI__?.http) {
         // The desktop app: the request is made by the app itself (Rust), so no CORS, and local models work too.
@@ -64,7 +65,7 @@ export async function listModels() {
 
 export async function testConnection() {
     const reply = await chat({ system: 'Reply with the single word OK.', user: 'Say OK.', maxTokens: 20, temperature: 0 });
-    return reply.trim() || '(an empty reply)';
+    return reply.trim();
 }
 
 // ---------- saving: a PNG card file ----------
@@ -101,7 +102,7 @@ export async function runPlaytest({ scripts, signal, personaName = 'Traveler', o
         const history = []; const turns = [];
         for (const [ti, text] of s.turns.entries()) {
             if (signal.aborted) break;
-            onProgress(`Playtest ${si + 1} of ${scripts.length} (${s.title}), turn ${ti + 1} of ${s.turns.length}…`);
+            onProgress(t('pt.progress', { i: si + 1, n: scripts.length, title: tOr(`pt.s.${s.title}`, s.title), ti: ti + 1, tn: s.turns.length }));
             history.push({ role: 'user', content: text });
             const { messages, fired } = buildMessages(card, history, personaName);
             let reply = '';

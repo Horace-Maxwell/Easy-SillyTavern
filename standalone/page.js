@@ -1,5 +1,6 @@
 // The standalone page: the model connection at the top, the Story Bible below.
-import { conn, saveConn, listModels, testConnection, start } from './host.js';
+import { conn, saveConn, listModels, testConnection, start, settings } from './host.js';
+import { t, setLang, onLang, isZh, errText } from '../i18n.js';
 
 const PRESETS = {
     deepseek: { url: 'https://api.deepseek.com', model: 'deepseek-chat' },
@@ -11,13 +12,28 @@ const PRESETS = {
 };
 const $ = (id) => document.getElementById(id);
 const panel = $('sa-conn'); const btn = $('sa-conn-btn'); const msg = $('sa-msg');
+let said = null; // the last message, so it can be shown again in the other language
+const services = [...$('sa-preset').options];
+
+/** The page's own words (index.html marks them with data-i18n) in the UI language. */
+function translate() {
+    document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+    document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+    document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+    // Services listed only in English; in Chinese their address still works under "Other".
+    const sel = $('sa-preset');
+    sel.replaceChildren(...services.filter(o => !(isZh() && o.hasAttribute('data-en-only'))));
+    sel.value = [...sel.options].some(o => o.value === conn.preset) ? conn.preset : 'custom';
+    label();
+    if (said) say(...said);
+}
 
 function show(open) { panel.hidden = !open; btn.setAttribute('aria-expanded', String(open)); if (open) $('sa-url').focus(); }
 function label() {
     const ok = Boolean(conn.url && conn.model && conn.ok);
-    $('sa-conn-label').textContent = ok ? conn.model : 'Connect a model';
+    $('sa-conn-label').textContent = ok ? conn.model : t('sa.connect');
     btn.classList.toggle('sa-ok', ok);
-    btn.title = ok ? `Connected: ${conn.url}` : 'Connect a model first';
+    btn.title = ok ? t('sa.connected', { url: conn.url }) : t('sa.connectFirst');
 }
 function fill() {
     $('sa-preset').value = conn.preset in PRESETS ? conn.preset : 'custom';
@@ -27,37 +43,45 @@ function read() {
     conn.preset = $('sa-preset').value; conn.url = $('sa-url').value.trim(); conn.key = $('sa-key').value.trim(); conn.model = $('sa-model').value.trim();
     conn.ok = false; saveConn(); label();
 }
-const say = (text, bad = false) => { msg.textContent = text; msg.className = bad ? 'cs-error' : 'sa-dim'; };
+// say(key, vars, bad) for the page's own words; say(error, null, bad) for an error message.
+function say(what, vars = null, bad = false) {
+    said = [what, vars, bad];
+    msg.textContent = what instanceof Error ? errText(what.message) : what ? t(what, vars) : '';
+    msg.className = bad ? 'cs-error' : 'sa-dim';
+}
 
 btn.addEventListener('click', () => show(panel.hidden));
 $('sa-preset').addEventListener('change', () => {
     const p = PRESETS[$('sa-preset').value];
     $('sa-url').value = p.url; if (p.model || $('sa-preset').value !== 'custom') $('sa-model').value = p.model;
-    read(); say(p.model ? '' : 'Press "List models" to pick one, or type its name.');
+    read(); say(p.model ? '' : 'sa.pick');
 });
 for (const id of ['sa-url', 'sa-key', 'sa-model']) $(id).addEventListener('change', read);
 $('sa-list').addEventListener('click', async () => {
-    read(); say('Asking the API for its models…');
+    read(); say('sa.asking');
     try {
         const ids = await listModels();
         $('sa-models').replaceChildren(...ids.map(id => Object.assign(document.createElement('option'), { value: id })));
         if (!conn.model && ids.length) { $('sa-model').value = ids[0]; read(); }
-        say(ids.length ? `${ids.length} models. Click the Model box to choose one.` : 'The API listed no models; type the name yourself.');
-    } catch (e) { say(e.message, true); }
+        say(ids.length ? 'sa.models' : 'sa.noModels', { n: ids.length });
+    } catch (e) { say(e, null, true); }
 });
 $('sa-test').addEventListener('click', async () => {
     read();
-    if (!conn.url || !conn.model) { say('Fill in the API address and the model first.', true); return; }
-    say('Sending a test message…'); $('sa-test').disabled = true;
+    if (!conn.url || !conn.model) { say('sa.fillFirst', null, true); return; }
+    say('sa.sending'); $('sa-test').disabled = true;
     try {
         const r = await testConnection();
         conn.ok = true; saveConn(); label();
-        say(`Connected. The model replied: ${r.slice(0, 60)}`);
+        say('sa.ok', { r: r ? r.slice(0, 60) : t('sa.emptyReply') });
         window.__cardsmith?.renderChapter?.();
         setTimeout(() => { if (conn.ok) show(false); }, 1200);
-    } catch (e) { say(e.message, true); } finally { $('sa-test').disabled = false; }
+    } catch (e) { say(e, null, true); } finally { $('sa-test').disabled = false; }
 });
 
-fill(); label();
+// The language: the Story Bible's 中文 switch, saved with its settings; before the first visit, the browser's.
+if (settings.cardsmith?.showCn != null) setLang(settings.cardsmith.showCn ? 'zh' : 'en');
+onLang(translate);
+fill(); translate();
 if (!conn.ok) show(true);
 start($('sa-app'));

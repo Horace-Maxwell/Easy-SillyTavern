@@ -1,7 +1,7 @@
 // World Bible -> a SillyTavern lorebook (World Info) file. Pure: prompts, parsing, assembly, checks.
 import { bibleText, readJson } from './model.js';
 import { answersZh } from './card.js';
-import { checkLore } from './checks.js';
+import { checkLore, problemList } from './checks.js';
 
 // What each kind of entry is for, and how SillyTavern should insert it.
 export const TYPES = {
@@ -111,20 +111,19 @@ export function worldBook(list, template, { cjk = false } = {}) {
  * @returns {{field: string, level: 'error'|'warn', text: string}[]}
  */
 export function checkWorld(list, { tokens = null } = {}) {
-    const p = [];
-    const add = (field, level, text) => p.push({ field, level, text });
-    if (!list.some(e => e.type === 'overview')) add('lore', 'error', 'There is no overview entry. Without it the model knows nothing about the world until something is named.');
+    const [p, add] = problemList();
+    if (!list.some(e => e.type === 'overview')) add('lore', 'error', 'wchk.noOverview');
     const constants = list.filter(e => e.constant);
-    if (constants.length > 3) add('lore', 'warn', `${constants.length} entries are always on. Keep it to about 3 (the overview and the rules); every always-on entry is sent with every message.`);
-    if (tokens != null && tokens > 700) add('lore', 'warn', `The always-on entries are about ${tokens} tokens. Above about 700 they crowd out the chat; move details into keyword entries.`);
+    if (constants.length > 3) add('lore', 'warn', 'wchk.manyConst', { n: constants.length });
+    if (tokens != null && tokens > 700) add('lore', 'warn', 'wchk.constTokens', { n: tokens });
     const triggered = list.filter(e => !e.constant).length;
-    if (triggered < 6) add('lore', 'warn', `Only ${triggered} entries trigger on keywords. A world usually needs places, powers and people: about 12 to 30.`);
+    if (triggered < 6) add('lore', 'warn', 'wchk.fewTriggered', { n: triggered });
     checkLore(list, add);
     // The title and keywords are never sent, so an entry that only says "she" or "it" leaves the model guessing.
     for (const e of list) {
         if (!['person', 'place', 'faction'].includes(e.type) || !e.comment) continue;
         const names = [e.comment.replace(/[（(].*?[)）]/g, '').trim(), ...e.keys].filter(Boolean);
-        if (!names.some(n => e.content.toLowerCase().includes(n.toLowerCase()))) add('lore', 'warn', `"${e.comment}" never names its subject in the text. Titles and keywords are not sent, so start with the name.`);
+        if (!names.some(n => e.content.toLowerCase().includes(n.toLowerCase()))) add('lore', 'warn', 'wchk.noName', { name: e.comment });
     }
     return p;
 }

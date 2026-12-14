@@ -1,5 +1,6 @@
 // A character card as a file: Character Card V2 JSON inside a PNG, the format SillyTavern imports
 // (Characters > Import). Pure functions, so they run under Node tests too.
+import { t } from './i18n.js';
 
 /** SillyTavern lorebook entries ({entries:{uid: entry}}) -> a V2 character_book. */
 export function characterBook(name, world) {
@@ -142,7 +143,7 @@ async function saveInApp(app, bytes, name, type) {
     let defaultPath = name;
     try { defaultPath = await app.path.join(await app.path.downloadDir(), name); } catch { /* the dialog picks a folder */ }
     const ext = name.split('.').pop();
-    const path = await app.dialog.save({ defaultPath, filters: [{ name: type === 'image/png' ? 'Character card (PNG)' : 'Lorebook (JSON)', extensions: [ext] }] });
+    const path = await app.dialog.save({ defaultPath, filters: [{ name: t(type === 'image/png' ? 'save.png' : 'save.json'), extensions: [ext] }] });
     if (path) await app.fs.writeFile(path, new Uint8Array(bytes));
     return path ?? null;
 }

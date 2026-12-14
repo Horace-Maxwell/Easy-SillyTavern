@@ -1,6 +1,7 @@
 // Everything Cardsmith needs from SillyTavern that is not on getContext(), in one place,
 // so a SillyTavern update that moves something breaks here and nowhere else.
 // Verified against SillyTavern 1.19.0.
+import { t, tOr } from './i18n.js';
 
 const ctx = () => SillyTavern.getContext();
 // Running on its own (standalone/host.js): the same calls, answered without SillyTavern.
@@ -110,8 +111,8 @@ function lockScreen(text) {
     let el = document.getElementById('cardsmith_lock');
     if (!el) {
         el = document.createElement('div'); el.id = 'cardsmith_lock';
-        el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Cardsmith playtest');
-        el.innerHTML = '<div class="cs-lock-box"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <span role="status"></span><p>Cardsmith is playtesting in a temporary chat. Your own chats, persona and lorebooks are put back when it finishes.</p><button class="menu_button">Stop</button></div>';
+        el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', t('pt.lock.aria'));
+        el.innerHTML = `<div class="cs-lock-box"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <span role="status"></span><p>${t('pt.lock')}</p><button class="menu_button">${t('stop')}</button></div>`;
         el._returnFocus = document.activeElement;
         document.body.appendChild(el);
         el.querySelector('button').focus();
@@ -238,8 +239,8 @@ export async function runPlaytest({ avatar, scripts, signal, personaName = 'Trav
     };
     await sc.saveSettings();
     const log = settingsOf().recovery;
-    const lock = lockScreen('Getting ready…');
-    lock.querySelector('button').onclick = () => { lock.querySelector('span').textContent = 'Stopping…'; onStop?.(); try { ctx().stopGeneration?.(); } catch { /* nothing running */ } };
+    const lock = lockScreen(t('pt.ready'));
+    lock.querySelector('button').onclick = () => { lock.querySelector('span').textContent = t('pt.stopping'); onStop?.(); try { ctx().stopGeneration?.(); } catch { /* nothing running */ } };
     const out = [];
     try {
         // 2. neutral persona
@@ -266,7 +267,7 @@ export async function runPlaytest({ avatar, scripts, signal, personaName = 'Trav
                 const turns = [];
                 for (const [ti, text] of s.turns.entries()) {
                     if (signal.aborted) break;
-                    const msg = `Playtest ${si + 1} of ${scripts.length} (${s.title}), turn ${ti + 1} of ${s.turns.length}…`;
+                    const msg = t('pt.progress', { i: si + 1, n: scripts.length, title: tOr(`pt.s.${s.title}`, s.title), ti: ti + 1, tn: s.turns.length });
                     onProgress(msg); lock.querySelector('span').textContent = msg;
                     fired = [];
                     const before = ctx().chat.length;
@@ -285,7 +286,7 @@ export async function runPlaytest({ avatar, scripts, signal, personaName = 'Trav
             }
         } finally { c.eventSource.removeListener('world_info_activated', onWi); }
     } finally {
-        lock.querySelector('span').textContent = 'Putting everything back…';
+        lock.querySelector('span').textContent = t('pt.restoring');
         await restoreFromLog();
         unlockScreen();
     }
