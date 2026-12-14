@@ -151,6 +151,8 @@ Inside SillyTavern, **Save to SillyTavern** adds it to your lorebooks and **Turn
 
 ## For developers
 
+Cardsmith is developed in the [`cardsmith/` folder of Easy-SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern/tree/main/cardsmith). This repo is an automatic copy of that folder, so open issues and pull requests there.
+
 ```bash
 npm test                                   # unit tests
 ST_DIR=/path/to/SillyTavern npm run e2e    # the whole flow in a real SillyTavern with a fake model

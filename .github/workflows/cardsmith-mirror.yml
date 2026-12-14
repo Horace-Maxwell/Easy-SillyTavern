@@ -1,0 +1,44 @@
+name: cardsmith mirror
+# Cardsmith lives in cardsmith/ here. The SillyTavern-Cardsmith repo is a copy of that folder, kept for three
+# things that need Cardsmith at a repo root: SillyTavern's "install extension from URL", the desktop app's
+# self-update (it reads that repo's Releases) and the web version on its GitHub Pages.
+# - A push to main that touches cardsmith/ → the same history, split out, goes to that repo's main.
+# - A tag cardsmith-v1.4.0 here → tag v1.4.0 there, which builds the desktop app and the web version.
+# Never commit to SillyTavern-Cardsmith directly: the push below is a fast-forward and would be refused.
+on:
+  push:
+    branches: [main]
+    paths: ['cardsmith/**']
+    tags: ['cardsmith-v*']
+  workflow_dispatch:
+
+concurrency:
+  group: cardsmith-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - name: Split cardsmith/ and push it to SillyTavern-Cardsmith
+        env:
+          KEY: ${{ secrets.CARDSMITH_MIRROR_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::error::The CARDSMITH_MIRROR_KEY secret is not set."; exit 1; fi
+          mkdir -p ~/.ssh && printf '%s\n' "$KEY" > ~/.ssh/mirror && chmod 600 ~/.ssh/mirror
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/mirror -o IdentitiesOnly=yes"
+          remote=git@github.com:Horace-Maxwell/SillyTavern-Cardsmith.git
+          sha=$(git subtree split --prefix=cardsmith HEAD)
+          echo "cardsmith/ at $GITHUB_SHA is $sha"
+          case "$GITHUB_REF" in
+            refs/tags/cardsmith-v*)
+              tag="${GITHUB_REF#refs/tags/cardsmith-}"
+              # The tag must point at what main already has there, so the release matches the published code.
+              git push "$remote" "$sha:refs/heads/main"
+              git push "$remote" "$sha:refs/tags/$tag" ;;
+            *)
+              git push "$remote" "$sha:refs/heads/main" ;;
+          esac

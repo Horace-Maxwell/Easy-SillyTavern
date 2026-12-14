@@ -151,6 +151,8 @@ Cardsmith 先写一页**大纲**，你可以先改；再写**卡**：描述、�
 
 ## 开发
 
+Cardsmith 在 [Easy-SillyTavern 仓库的 `cardsmith/` 文件夹](https://github.com/Horace-Maxwell/Easy-SillyTavern/tree/main/cardsmith)里开发。这个仓库是那个文件夹的自动副本，问题和 PR 请提到那边。
+
 ```bash
 npm test                                   # 单元测试
 ST_DIR=/path/to/SillyTavern npm run e2e    # 在真的酒馆里接假模型，把全流程点一遍
