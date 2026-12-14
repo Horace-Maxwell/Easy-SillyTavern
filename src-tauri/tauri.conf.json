@@ -17,8 +17,8 @@
         "url": "standalone/index.html",
         "width": 1200,
         "height": 850,
-        "minWidth": 720,
-        "minHeight": 520,
+        "minWidth": 1000,
+        "minHeight": 600,
         "center": true
       }
     ],

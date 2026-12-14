@@ -56,6 +56,7 @@ try {
     await R('[data-cact="limits-ok"]').click().catch(() => {});
     await R('[data-cact="write"]').click(); await idle();
     check(await R('#cs-step-2 textarea').count() > 3, 'the card is written');
+    check(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1 && getComputedStyle(document.body).overflow === 'hidden'), 'one window: the page itself never scrolls, even on the long card page');
     check(/4\. Download/.test(await R('#cs-step-4').innerText()), 'step 4 is Download, not Save to SillyTavern');
 
     const [dl] = await Promise.all([page.waitForEvent('download'), R('[data-cact="save"]').click()]);
