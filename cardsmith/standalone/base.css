@@ -87,7 +87,7 @@ main#sa-app { max-width: 1280px; margin: 0 auto; padding: 16px; }
         grid-template-areas: "kind head" "nav status" "nav body";
     }
     #sa-app .cs-kind { grid-area: kind; margin: 0; padding: 14px 12px 10px; display: grid; grid-template-columns: repeat(3, 1fr); }
-    #sa-app .cs-kind .menu_button { min-width: 0; flex-direction: column; gap: 0; padding: 4px 6px; line-height: 1.25; }
+    #sa-app .cs-kind .menu_button { min-width: 0; flex-direction: column; gap: 0; padding: 4px 2px; line-height: 1.2; white-space: normal; text-align: center; font-size: 0.86em; }
     #sa-app .cs-kind .cs-cn { margin: 0; }
     #sa-app .cs-head { grid-area: head; padding: 14px 0 10px; flex-wrap: nowrap; }
     #sa-app .cs-name { flex-direction: row; align-items: center; gap: 10px; white-space: nowrap; }
