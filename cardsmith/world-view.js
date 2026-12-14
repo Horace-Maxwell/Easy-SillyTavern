@@ -35,7 +35,8 @@ export class WorldStep {
 
     paint() {
         const w = this.w; const has = w.lore.length > 0; const busy = Boolean(this.working); const solo = alone();
-        const empty = !Object.values(this.d.answers).some(v => v?.trim());
+        const fromBook = w.source === 'book'; // read out of a book: the World Bible is empty on purpose
+        const empty = !fromBook && !Object.values(this.d.answers).some(v => v?.trim());
         const problems = has ? checkWorld(w.lore, { tokens: this.constTokens }) : [];
         const next = !has ? 1 : !w.saved ? 3 : 0;
         const steps = [[t('step.lore'), has ? 'done' : 'todo'], [t('step.check'), !has ? 'todo' : problems.length ? 'warn' : 'done'], [t(solo ? 'step.download' : 'step.save'), w.saved ? 'done' : 'todo']];
@@ -43,7 +44,7 @@ export class WorldStep {
         this.el.innerHTML = `
             <header class="cs-ch-head">
                 <h3>${t('world.write')}</h3>
-                <p>${t('ws.intro')} <span class="cs-dim">${t('ws.calls')}</span></p>
+                <p>${fromBook ? t('ws.fromBook', { title: esc(w.book || this.name) }) : `${t('ws.intro')} <span class="cs-dim">${t('ws.calls')}</span>`}</p>
             </header>
             <ol class="cs-steps" aria-label="${t('steps.aria')}">${steps.map(([name, st], i) => `<li class="cs-st-${st} ${i + 1 === next ? 'cs-st-next' : ''}">
                 <button type="button" class="cs-st-btn" data-cact="goto" data-n="${i + 1}" ${i + 1 === next ? 'aria-current="step"' : ''}>
@@ -53,7 +54,8 @@ export class WorldStep {
             <section class="cs-step ${cur(1)}" id="cs-step-1">
                 <h4>1. ${t('step.lore')}</h4>
                 <div class="cs-row">
-                    <button class="menu_button ${has ? '' : 'cs-primary'}" data-cact="write" ${busy || empty ? 'disabled' : ''}>${t(has ? 'cs.again' : 'world.write')}</button>
+                    ${fromBook ? `<button class="menu_button" data-cact="book" ${busy ? 'disabled' : ''}>${t('book.back')}</button>`
+                        : `<button class="menu_button ${has ? '' : 'cs-primary'}" data-cact="write" ${busy || empty ? 'disabled' : ''}>${t(has ? 'cs.again' : 'world.write')}</button>`}
                     ${has ? `<span class="cs-dim">${t('ws.count', { n: w.lore.length, tok: this.constTokens ?? '…' })}</span>` : ''}
                 </div>
                 ${this.loadingHtml(1)}
@@ -65,7 +67,7 @@ export class WorldStep {
             ${has ? `<section class="cs-step ${problems.some(p => p.level === 'error') ? 'cs-current' : ''}" id="cs-step-2">
                 <h4>2. ${t('step.check')}</h4>
                 ${problems.length ? `<ul class="cs-problems">${problems.map(p => `<li class="cs-${p.level}"><b>${t(p.level === 'error' ? 'p.fix' : 'p.look')}</b> ${esc(p.key ? t(p.key, p.vars) : p.text)}</li>`).join('')}</ul>
-                    <div class="cs-row"><button class="menu_button" data-cact="fix" ${busy ? 'disabled' : ''}>${t('ws.fix')}</button> <span class="cs-dim">${t('ws.fixHelp')}</span></div>`
+                    ${fromBook ? `<p class="cs-dim">${t('ws.fixBook')}</p>` : `<div class="cs-row"><button class="menu_button" data-cact="fix" ${busy ? 'disabled' : ''}>${t('ws.fix')}</button> <span class="cs-dim">${t('ws.fixHelp')}</span></div>`}`
                     : `<p class="cs-good">${t('p.none')}</p>`}
                 <p class="cs-dim">${t('ws.checksHelp')}</p>
             </section>
@@ -180,6 +182,7 @@ export class WorldStep {
         else if (act === 'json') this.downloadJson();
         else if (act === 'activate') this.run(t('run.turningOn'), async () => { await activateWorld(w.saved.book); w.saved.active = true; }, 3);
         else if (act === 'stop') this.ctl?.abort();
+        else if (act === 'book') this.b.setKind('book');
         else if (act === 'lore-add') {
             w.lore.push({ type: 'custom', comment: t('lore.new'), keys: [], content: '', constant: false }); w.edited = true; this.save(); this.render();
             // Entries are grouped by kind, so the new one may land above the button: take the user to it.

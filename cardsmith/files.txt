@@ -11,4 +11,6 @@ style.css
 export.js
 world.js
 world-view.js
+book.js
+book-view.js
 i18n.js

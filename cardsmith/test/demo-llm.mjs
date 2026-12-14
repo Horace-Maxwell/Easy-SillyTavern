@@ -4,6 +4,7 @@
 // the Locker 14 entry has a keyword nobody says (lorebook), and one reply is cut off (a settings problem).
 // Usage: node test/demo-llm.mjs [port]      MOCK_DELAY=ms slows each task down so spinners are visible.
 import http from 'node:http';
+import { bookReply } from './book-replies.mjs';
 
 const port = Number(process.argv[2] || 8124);
 const delay = Number(process.env.MOCK_DELAY ?? 900);
@@ -176,6 +177,7 @@ Opening: 2:14 a.m., the vial held up to the lamp; she asks where they got it.` }
     if (task === 'card_core') return JSON.stringify({ description: DESCRIPTION, personality: 'Formal, dry, observant; hides behind procedure; secretly reckless about one thing.', scenario: '2:14 a.m. at Greymoor Station. The 2:10 night train is in, the hall is empty, and {{user}} is the last passenger in Maren\'s inspection booth with an undeclared brass case.', note: 'Maren speaks in short, dry, formal sentences and turns to procedure when anything gets personal. She wants the truth about Teodor more than she wants to keep her job.' });
     if (task === 'card_opening') return JSON.stringify({ first_mes: OPENING_BAD });
     if (task === 'card_examples') return JSON.stringify({ mes_example: EXAMPLES });
+    { const book = bookReply(task, u, `demo#${Date.now() % 1000}`); if (book) return book; }
     if (task === 'world_core') return JSON.stringify({ entries: WORLD_CORE });
     if (task === 'world_people') return JSON.stringify({ entries: WORLD_PEOPLE });
     if (task === 'card_lore') return JSON.stringify({ entries: LORE });

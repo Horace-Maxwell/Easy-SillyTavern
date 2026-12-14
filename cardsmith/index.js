@@ -6,6 +6,7 @@ import { chaptersOf, questionsOf } from './chapters.js';
 import { suggestPrompt, fillPrompt, askJson, readItems, readAnswers } from './model.js';
 import { CardStep } from './card-view.js';
 import { WorldStep } from './world-view.js';
+import { BookStep } from './book-view.js';
 import { t, setLang, onLang, errText, chName, chSub, chOut, qLabel, qHint } from './i18n.js';
 
 const CARD = 10; // the step after the 10 chapters
@@ -16,6 +17,7 @@ const COUNTS = [3, 5, 8, 10];
 const DEFAULTS = {
     draft: { name: '', answers: {}, ai: {}, chapter: 0, active: 'spark.idea' },       // the character card
     world: { name: '', answers: {}, ai: {}, chapter: 0, active: 'w_spark.pitch' },  // the world
+    book: { name: '' },                                                               // a lorebook read out of a book
     kind: 'card', showCn: /^zh/i.test(navigator.language || ''), inspireCount: 5,
 };
 // Words that change with what is being made, in the UI language.
@@ -25,20 +27,22 @@ function settings() {
     const all = ctx().extensionSettings;
     all[ID] ??= structuredClone(DEFAULTS);
     for (const [k, v] of Object.entries(DEFAULTS)) all[ID][k] ??= structuredClone(v);
-    for (const d of ['draft', 'world']) for (const [k, v] of Object.entries(DEFAULTS[d])) all[ID][d][k] ??= structuredClone(v);
+    for (const d of ['draft', 'world', 'book']) for (const [k, v] of Object.entries(DEFAULTS[d])) all[ID][d][k] ??= structuredClone(v);
     setLang(all[ID].showCn ? 'zh' : 'en'); // the whole UI is in one language: 中文 on means Chinese everywhere
     return all[ID];
 }
 const save = () => ctx().saveSettingsDebounced();
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 const filled = (d, q) => Boolean(d.answers[q.key]?.trim());
+const KINDS = ['card', 'world', 'book'];
+const SLOT = { card: 'draft', world: 'world', book: 'book' };
 
 // ---------- the panel ----------
 
 class StoryBible {
     constructor() {
         this.s = settings();
-        this.d = this.s.kind === 'world' ? this.s.world : this.s.draft;
+        this.d = this.s[SLOT[this.kind]];
         this.margin = { key: null, mode: null, items: [], loading: false, error: '' };
         this.busy = null; // AbortController of the running request
         this.undo = {};   // key -> previous text, after "Use this"
@@ -48,6 +52,7 @@ class StoryBible {
             <div class="cs-kind" role="radiogroup">
                 <button class="menu_button" role="radio" data-act="kind" data-k="card"></button>
                 <button class="menu_button" role="radio" data-act="kind" data-k="world"></button>
+                <button class="menu_button" role="radio" data-act="kind" data-k="book"></button>
             </div>
             <div class="cs-head">
                 <label class="cs-name"><span class="cs-name-label"></span>
@@ -70,7 +75,7 @@ class StoryBible {
         // One margin element for the life of the panel. On narrow screens it is moved under the
         // active question, inside the chapter, so it must survive the chapter being re-rendered.
         this.marginEl = this.root.querySelector('.cs-margin');
-        this.steps = { card: new CardStep(this), world: new WorldStep(this) };
+        this.steps = { card: new CardStep(this), world: new WorldStep(this), book: new BookStep(this) };
         this.root.addEventListener('click', e => this.onClick(e));
         this.root.addEventListener('input', e => this.onInput(e));
         this.root.addEventListener('change', e => this.onChange(e));
@@ -88,9 +93,9 @@ class StoryBible {
         this.renderChapter();
     }
 
-    get kind() { return this.s.kind === 'world' ? 'world' : 'card'; }
+    get kind() { return KINDS.includes(this.s.kind) ? this.s.kind : 'card'; }
     get chapters() { return chaptersOf(this.kind); }
-    get w() { return words(this.kind); }
+    get w() { return this.kind === 'book' ? { name: t('book.name'), newBtn: t('book.new') } : words(this.kind); }
     /** The last step: CardStep or WorldStep. */
     get cardStep() { return this.steps[this.kind]; }
 
@@ -106,6 +111,7 @@ class StoryBible {
         label($('[data-act="copy"]'), t('copy'), t('copy.title'));
         label($('[data-act="new"]'), this.w.newBtn, t('new.title', { bible: this.w.bible }));
         $('.cs-toggle').title = t('cn.title');
+        this.root.classList.toggle('cs-bookmode', this.kind === 'book');
     }
 
     /** Switch between making a character card and making a world. Each keeps its own draft. */
@@ -113,11 +119,19 @@ class StoryBible {
         if (kind === this.kind) return;
         if (this.filling || this.busy || this.cardStep.working) { this.status(t('wait'), true); return; }
         const other = this.d; const used = (d) => Object.values(d?.answers ?? {}).some(v => v?.trim()) || Boolean(d?.name?.trim());
-        this.s.kind = kind; this.d = kind === 'world' ? this.s.world : this.s.draft;
+        this.s.kind = kind; this.d = this.s[SLOT[kind]];
         this.margin = { key: null, mode: null, items: [], loading: false, error: '' }; this.undo = {};
         save(); this.renderKind(); this.renderChapter();
         // Switching to an empty page looks as if the other draft is gone; say where it is.
-        this.status(!used(this.d) && used(other) ? esc(t(kind === 'world' ? 'kind.keptCard' : 'kind.keptWorld')) : '');
+        this.status(kind !== 'book' && other.answers && !used(this.d) && used(other) ? esc(t(kind === 'world' ? 'kind.keptCard' : 'kind.keptWorld')) : '');
+    }
+
+    /** "From a book" is done: put its lorebook into the world draft and open the World step on it. */
+    openBookWorld({ name, lore, title }) {
+        const w = this.s.world;
+        if (w.world?.lore?.length && !window.confirm(t('book.replaceWorld', { name: w.name || t('unnamed.world') }))) return;
+        this.s.world = { ...structuredClone(DEFAULTS.world), name, chapter: CARD, world: { lore: structuredClone(lore), saved: null, edited: false, source: 'book', book: title } };
+        this.s.kind = 'book'; this.setKind('world');
     }
 
     get wide() { return this.root.clientWidth >= 900; } // 11 tabs need about 80px each
@@ -134,6 +148,7 @@ class StoryBible {
 
     // ----- progress -----
     renderProgress() {
+        if (this.kind === 'book') { this.root.querySelector('.cs-progress').innerHTML = ''; return; }
         const d = this.d;
         const el = this.root.querySelector('.cs-progress');
         const CHAPTERS = this.chapters; const w = this.w;
@@ -185,8 +200,8 @@ class StoryBible {
     // ----- chapter -----
     renderChapter() {
         const d = this.d;
-        this.root.classList.toggle('cs-cardmode', d.chapter === CARD);
-        if (d.chapter === CARD) {
+        this.root.classList.toggle('cs-cardmode', this.kind === 'book' || d.chapter === CARD);
+        if (this.kind === 'book' || d.chapter === CARD) {
             this.marginEl.remove();
             this.cardStep.render(this.root.querySelector('.cs-chapter'));
             this.renderProgress();
@@ -379,6 +394,7 @@ class StoryBible {
     /** Start over with an empty bible. A card or lorebook already saved to SillyTavern stays there. */
     newCard() {
         if (this.filling || this.busy || this.cardStep.working) { this.status(t('wait'), true); return; }
+        if (this.kind === 'book') { this.steps.book.forget(); return; }
         const d = this.d; const started = Object.values(d.answers).some(v => v?.trim());
         if (started && this.kind === 'world') {
             const saved = d.world?.saved;

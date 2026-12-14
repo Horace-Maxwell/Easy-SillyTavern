@@ -124,6 +124,37 @@ try {
     await idle();
     await R('[data-act="kind"][data-k="card"]').click();
     check(await page.inputValue('.cs-root input[data-act="name"]') === 'Maren Holt', 'switching back keeps the character card');
+
+    // ---- from a book: a GBK text file -> read -> the World step with the entries ----
+    {
+        const lines = ['雾镇旧事', '第一章 雾镇', '沈砚是雾镇的守夜人，每天晚上上钟楼点灯。', '林晚说她要去北边的盐场找哥哥。', '钟楼在镇子中央，雾大的时候看不见顶。',
+            '第二章 盐场', '盐场在雾镇北边三十里，归盐帮管。', '沈砚说盐帮的人不讲道理。', '林晚在盐场门口等了一夜。', '第三章 夜雾', '雾里不能点火，这是雾镇的老规矩。', '沈砚是唯一敢在雾里走路的人。'];
+        const text = Array.from({ length: 3 }, () => lines.join('\n')).join('\n').replace(/第(.)章/g, (m, n, i) => m);
+        const file = path.join(os.tmpdir(), 'cardsmith-book.txt');
+        fs.writeFileSync(file, Buffer.from(new TextDecoder().decode(new TextEncoder().encode(lines.join('\n') + '\n' + text)), 'utf8'));
+        await R('[data-act="kind"][data-k="book"]').click();
+        await page.setInputFiles('.cs-root input[data-cfield="file"]', file);
+        await page.waitForSelector('.cs-root [data-cact="run"]');
+        check(/chapters, \d+ parts to read/.test(await R('.cs-chapter').innerText()), 'the book is split into chapters and parts');
+        check(await page.inputValue('.cs-root input[data-act="name"]') === 'cardsmith-book', 'the lorebook is named after the file');
+        await R('[data-cact="run"]').click();
+        await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 60000 });
+        const said = await R('.cs-chapter').innerText();
+        check(/[1-9]\d* dropped because the text did not back them/.test(said), 'notes whose quote is not in the book are dropped');
+        page.once('dialog', d => d.accept()); // the world draft from above is replaced
+        await R('[data-cact="open"]').click();
+        await page.waitForSelector('.cs-root .cs-lore');
+        const step = await R('.cs-chapter').innerText();
+        check(/Read out of "cardsmith-book"/.test(step) && /Back to the book/.test(step), 'the World step opens on the book\'s lorebook');
+        check(/沈砚/.test(await page.locator('.cs-root .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value).join(' '))), 'people from the book have entries');
+        const [bdl] = await Promise.all([page.waitForEvent('download'), R('[data-cact="save"]').click()]);
+        const bl = Object.values(JSON.parse(fs.readFileSync(await bdl.path(), 'utf8')).entries ?? {});
+        check(bl.some(e => e.constant && /雾气笼罩/.test(e.content)) && bl.some(e => !e.constant && e.matchWholeWords === false && e.key.includes('沈砚')), 'the downloaded lorebook has the overview and keyword entries for Chinese names');
+        await idle();
+        await R('[data-cact="book"]').click();
+        check(/Open the lorebook/.test(await R('.cs-chapter').innerText()), 'Back to the book returns to the finished book');
+        fs.rmSync(file, { force: true });
+    }
     check(!errors.length, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 
     // ---- a Chinese browser: Chinese from the first visit, connection panel included ----

@@ -171,3 +171,10 @@ details.cs-field > summary { cursor: pointer; padding: 4px 0; }
 .cs-transcript { font-size: 0.9em; white-space: pre-wrap; color: var(--cs-text); }
 .cs-report .cs-link { padding-left: 0; }
 .cs-report li.cs-out { border-left-color: var(--cs-acc); }
+
+/* From a book */
+.cs-bookmode [data-act="fill-all"], .cs-bookmode [data-act="copy"], .cs-bookmode .cs-progress { display: none; }
+.cs-bookmode .cs-body { display: block; }
+.cs-file { cursor: pointer; }
+.cs-bookbar { height: 8px; border-radius: 4px; background: var(--cs-border); overflow: hidden; margin: 8px 0; }
+.cs-bookbar i { display: block; height: 100%; background: var(--cs-acc); transition: width 0.3s; }
