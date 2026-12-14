@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardsmith</title>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="sa-top">
+    <b class="sa-brand">Cardsmith</b>
+    <span class="sa-tag" data-i18n="sa.tag">Write character cards and worlds for SillyTavern.</span>
+    <span class="sa-grow"></span>
+    <button class="menu_button" id="sa-conn-btn" aria-expanded="false" aria-controls="sa-conn"><span class="sa-dot" aria-hidden="true"></span> <span id="sa-conn-label">Model</span></button>
+</header>
+<section id="sa-conn" class="sa-conn" hidden aria-label="Model connection" data-i18n-aria="sa.conn.aria">
+    <p class="sa-dim" data-i18n="sa.help">Any OpenAI-compatible API works. Your key is kept in this browser only and is sent only to the address below.</p>
+    <div class="sa-grid">
+        <label><span data-i18n="sa.service">Service</span>
+            <select class="text_pole" id="sa-preset">
+                <option value="deepseek">DeepSeek</option>
+                <option value="siliconflow" data-i18n="sa.p.siliconflow">SiliconFlow</option>
+                <option value="kimi" data-i18n="sa.p.kimi">Kimi (Moonshot)</option>
+                <option value="dashscope" data-i18n="sa.p.dashscope">DashScope (Qwen)</option>
+                <option value="zhipu" data-i18n="sa.p.zhipu">Zhipu (GLM)</option>
+                <option value="openrouter" data-en-only>OpenRouter</option>
+                <option value="openai" data-en-only>OpenAI</option>
+                <option value="ollama" data-i18n="sa.ollama">Ollama (on this computer)</option>
+                <option value="lmstudio" data-i18n="sa.lmstudio">LM Studio (on this computer)</option>
+                <option value="custom" data-i18n="sa.custom">Other (enter the address)</option>
+            </select>
+        </label>
+        <label><span data-i18n="sa.url">API address</span>
+            <input class="text_pole" id="sa-url" placeholder="https://…/v1" autocomplete="off" spellcheck="false">
+        </label>
+        <label><span data-i18n="sa.key">API key</span>
+            <input class="text_pole" id="sa-key" type="password" placeholder="Not needed for Ollama or LM Studio" data-i18n-ph="sa.key.ph" autocomplete="off" spellcheck="false">
+        </label>
+        <label><span data-i18n="sa.model">Model</span>
+            <span class="sa-row"><input class="text_pole" id="sa-model" list="sa-models" autocomplete="off" spellcheck="false"><datalist id="sa-models"></datalist>
+            <button class="menu_button" id="sa-list" type="button" data-i18n="sa.list">List models</button></span>
+        </label>
+    </div>
+    <div class="sa-remember" id="sa-remember-row" hidden>
+        <label class="sa-row"><input type="checkbox" id="sa-remember"> <span data-i18n="sa.remember">Remember the key in this browser</span></label>
+        <span class="sa-dim" data-i18n="sa.remember.note">Unticked, the key is forgotten when you close this tab.</span>
+    </div>
+    <div class="sa-row">
+        <button class="menu_button cs-primary" id="sa-test" type="button" data-i18n="sa.test">Connect and test</button>
+        <span id="sa-msg" role="status" class="sa-dim"></span>
+    </div>
+</section>
+<main id="sa-app"></main>
+<script type="module" src="page.js"></script>
+<script type="module" src="update.js"></script>
+</body>
+</html>

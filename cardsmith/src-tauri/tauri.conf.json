@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Cardsmith",
+  "version": "1.3.1",
+  "identifier": "io.github.horace-maxwell.cardsmith",
+  "build": {
+    "frontendDist": "../dist",
+    "beforeBuildCommand": "node scripts/copy-web.mjs",
+    "beforeDevCommand": "node scripts/copy-web.mjs"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Cardsmith",
+        "url": "standalone/index.html",
+        "width": 1200,
+        "height": 740,
+        "minWidth": 480,
+        "minHeight": 600,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "category": "Productivity",
+    "shortDescription": "Write SillyTavern character cards and worlds",
+    "copyright": "MIT License",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "10.15" }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERDODA0NDBFOTEyOThCRjgKUldUNGl5bVJEa1NBM09xY2ZycWxtUjh0cGplcmNSazBaSUJtRnFUdmhSZksrZHQrdnlseHJkTHkK",
+      "endpoints": ["https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/releases/latest/download/latest.json"]
+    }
+  }
+}
