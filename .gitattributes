@@ -4,3 +4,5 @@
 # Windows 的 .bat 必须是 CRLF，不然 cmd 找标签会出错
 *.bat      text eol=crlf
 *.ps1      text eol=crlf
+# cardsmith/ is mirrored byte for byte to the SillyTavern-Cardsmith repo: keep its files exactly as they are there
+cardsmith/** -text
