@@ -26,7 +26,7 @@ export function decodeBook(bytes) {
 const NUM = '0-9０-９零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟';
 // A heading line: 第十二章 / 第3回 / 卷一 / Chapter 12 / 序章 / 楔子 …, with an optional title after it.
 // Downloaded web novels add "正文 ", "☆、" or 【…】 around it, and often no space before the title.
-const HEADING = new RegExp(`^[ \\t　]*(?:正文[ \\t　]*|☆、?|【)?(?:第[${NUM}]+[章回节卷集部篇幕话](?![分队落门合目奏点团题幅僚程长])|卷[${NUM}]+|chapter\\s+[0-9ivxlc]+\\b|part\\s+[0-9ivxlc]+\\b|(?:序章|序言|楔子|引子|尾声|后记)(?=$|[ \\t　:：—–·、【「《（(.-])|番外篇?[${NUM}]*)[^\\n]{0,60}$`, 'gim');
+const HEADING = new RegExp(`^[ \\t　]*(?:正文[ \\t　]*|☆、?|【)?(?:第[${NUM}]+[章回节卷集部篇幕话](?![分队落门合目奏点团题幅僚程长])|卷[${NUM}]+|chapter\\s+[0-9ivxlc]+\\b|part\\s+[0-9ivxlc]+\\b|(?:序章|序言|楔子|引子|尾声|后记)(?=$|[ \\t　:：—–·、【】「《（(.-])|番外篇?[${NUM}]*)[^\\n]{0,60}$`, 'gim');
 const HAS_CHAPTER = new RegExp(`第[${NUM}]+[章回节篇幕话]`);
 // A heading for a volume only (第一卷 初入江湖), when the chapter heading follows right after it.
 const VOLUME = new RegExp(`^(?:正文[ \\t　]*|☆、?|【)?(?:第[${NUM}]+[卷部集]|卷[${NUM}]+)`);
@@ -167,13 +167,17 @@ function quoted(hay, quote) {
     const parts = String(quote).split(/…+|\.{3,}/).map(squash).filter(Boolean);
     if (parts.join('').length < 4) return false;
     if (parts.length > 1 && parts.some(p => p.length < 2)) return false;
-    let at = -1;
-    for (const p of parts) {
-        const i = hay.indexOf(p, Math.max(0, at));
-        if (i < 0 || (at >= 0 && i - at > 300)) return false; // the pieces are close together, as in one quote
-        at = i + p.length;
+    // Try each place the first piece occurs: a name is often in the chunk well before the quote.
+    for (let s = hay.indexOf(parts[0]); s >= 0; s = hay.indexOf(parts[0], s + 1)) {
+        let at = s + parts[0].length; let ok = true;
+        for (const p of parts.slice(1)) {
+            const i = hay.indexOf(p, at);
+            if (i < 0 || i - at > 300) { ok = false; break; } // the pieces are close together, as in one quote
+            at = i + p.length;
+        }
+        if (ok) return true;
     }
-    return true;
+    return false;
 }
 
 /**

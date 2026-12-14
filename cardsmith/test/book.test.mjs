@@ -179,3 +179,9 @@ test('round 2: sects that are places and factions, offices, scattered quotes, he
     const vol = splitChapters(['第一卷 初入江湖 第一章 楔子', '短。', '第二章 下山', '正文。'].join('\n'));
     assert.deepEqual(vol.map(c => c.title), ['第一卷 初入江湖 第一章 楔子', '第二章 下山'], 'a volume line that already has its chapter is not merged into the next');
 });
+
+test('round 3: a shortened quote whose first piece also occurs earlier; bracketed 【楔子】', () => {
+    const hay = '萧炎来了。' + '无关的话'.repeat(200) + '萧炎咬着牙，一言不发地走下了石台。';
+    assert.equal(verifyExtract([{ name: '萧炎', aliases: [], facts: [{ text: 'x', quote: '萧炎……走下了石台' }] }], hay).kept, 1);
+    assert.deepEqual(splitChapters(['【楔子】', '正文。', '第一章 开始', '正文。'].join('\n')).map(c => c.title), ['【楔子】', '第一章 开始']);
+});

@@ -191,7 +191,7 @@ export async function callModel(ctx, { system, user, maxTokens, temperature }, s
         }, {}, true, signal);
         let res = await send(maxTokens);
         // A thinking model can spend the whole limit thinking: one more go with room to finish.
-        if (!String(res?.content ?? '').trim() && res?.reasoning && maxTokens && maxTokens < 8192) res = await send(Math.min(Math.max(maxTokens * 3, 4096), 8192));
+        if (!String(res?.content ?? '').trim() && res?.reasoning && maxTokens && maxTokens < 8192) res = await send(Math.min(Math.max(maxTokens * 3, 4096), 8192)).catch(e => { if (signal?.aborted) throw e; return res; });
         const content = res?.content ?? '';
         // A thinking model (deepseek-reasoner, R1, QwQ…) can spend the whole limit thinking and answer nothing.
         if (!String(content).trim()) throw new Error(res?.reasoning ? 'The model used all its tokens thinking and gave no answer. Pick a model that does not think first (for DeepSeek: deepseek-chat).' : 'The model gave an empty answer. If it is a thinking model, pick one that does not think first.');

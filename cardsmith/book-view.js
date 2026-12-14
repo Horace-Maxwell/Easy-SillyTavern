@@ -10,7 +10,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<'
 const BATCH = 8;      // entries written per call
 const ALIAS_MAX = 200; // records shown to the alias call
 // Errors that every other chunk will hit too (no model, wrong key, no money left): stop at once.
-const FATAL = /no model|not connected|status (401|402)\b|unauthori[sz]ed|invalid.{0,20}api key|insufficient[ _]?(quota|balance)|balance/i;
+const FATAL = /no model|not connected|status (401|402)\b|unauthori[sz]ed|invalid.{0,20}api key|insufficient[ _]?(quota|balance)|\bbalance\b|余额/i;
 // Errors that may be about this one part only (a content filter, a network blip): stop at once only
 // when nothing has been read yet, which means the set-up is wrong; later, only after 5 in a row.
 const SETUP = /status (403|404)\b|forbidden|not found|failed to fetch|networkerror|load failed|cors|tokens thinking|empty answer/i;
@@ -307,7 +307,10 @@ export class BookStep {
     /** Leave out the parts that keep failing (a content filter, say) and make the lorebook from the rest. */
     async skip() {
         const s = this.state; if (this.working || !s) return;
-        s.todo = s.todo.filter(id => s.results[id]); s.failed = {};
+        // Only the parts that failed: parts not read yet are still read.
+        const todo = s.todo.filter(id => !s.failed?.[id]);
+        if (!todo.length) return;
+        s.todo = todo; s.failed = {};
         await store('state', s); this.run();
     }
 
