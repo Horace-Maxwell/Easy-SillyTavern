@@ -3,7 +3,11 @@
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { cardFromPng } from '../export.js';
+import { copyWeb } from '../scripts/copy-web.mjs';
 
 const LLM = 8181; const PAGE = 8780;
 const kids = [
@@ -97,6 +101,25 @@ try {
     await R('[data-act="kind"][data-k="card"]').click();
     check(await page.inputValue('.cs-root input[data-act="name"]') === 'Maren Holt', 'switching back keeps the character card');
     check(!errors.length, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
+
+    // ---- the hosted web version: plain static files, no relay, so the browser calls the model itself ----
+    const site = fs.mkdtempSync(path.join(os.tmpdir(), 'cardsmith-site-')); copyWeb(site);
+    const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+    const web = http.createServer((req, res) => {
+        const f = path.join(site, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/\/$/, '/index.html'));
+        fs.readFile(f, (err, d) => err ? res.writeHead(404).end() : res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] ?? 'text/plain' }).end(d));
+    }).listen(PAGE + 1, '127.0.0.1');
+    try {
+        const wp = await browser.newPage();
+        await wp.goto(`http://127.0.0.1:${PAGE + 1}/`); await wp.waitForSelector('.cs-root');
+        check(wp.url().endsWith('/standalone/'), 'the site root sends you to /standalone/');
+        await wp.selectOption('#sa-preset', 'custom');
+        await wp.fill('#sa-url', `http://127.0.0.1:${LLM}/v1`); await wp.fill('#sa-model', 'demo-model'); await wp.locator('#sa-model').dispatchEvent('change');
+        await wp.click('#sa-test');
+        // The demo model sends no CORS headers, like Zhipu: the page must say why it failed.
+        await wp.waitForFunction(() => /CORS/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 });
+        check(/desktop app/.test(await wp.textContent('#sa-msg')), 'a call blocked by CORS says why and points to the desktop app');
+    } finally { web.close(); fs.rmSync(site, { recursive: true, force: true }); }
 } finally {
     await browser.close(); done();
 }

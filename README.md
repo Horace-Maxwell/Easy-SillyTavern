@@ -27,6 +27,26 @@ Refresh the page. Cardsmith is in the magic-wand menu next to the message box.
 
 Using [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern)? Open the toolbox and pick **10, Install or update Cardsmith**. It works in mainland China too. No item 10? Choose **2, Check for updates** first, then reopen the toolbox.
 
+### Download the app
+
+Cardsmith also comes as a desktop app: no SillyTavern, no Node.js, nothing else to install. Get it from the [latest release](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/releases/latest):
+
+| Your computer | File |
+| --- | --- |
+| Mac with Apple Silicon (M1 or newer) | `Cardsmith_…_aarch64.dmg` |
+| Mac with Intel | `Cardsmith_…_x64.dmg` |
+| Windows | `Cardsmith_…_x64-setup.exe` |
+| Linux | `Cardsmith_…_amd64.AppImage` or `.deb` |
+
+Press **Connect a model** at the top and connect any service, including ones on your own computer (Ollama, LM Studio). Cards and worlds are saved where you choose. The app tells you when a new version is out.
+
+The app is not signed by Apple or Microsoft yet, so the first time you open it your computer asks you to confirm:
+
+- **macOS:** open the .dmg and drag Cardsmith to Applications, then open it. When macOS says it cannot check the app, press **Done**. Open **System Settings → Privacy & Security**, scroll down to the message about Cardsmith and press **Open Anyway**, then confirm. You only do this once.
+- **Windows:** when "Windows protected your PC" appears, press **More info**, then **Run anyway**.
+
+Or try it in the browser, with nothing to install: [the web version](https://horace-maxwell.github.io/SillyTavern-Cardsmith/standalone/). It works with services that accept calls from web pages, such as DeepSeek, OpenRouter, SiliconFlow, Kimi and DashScope. For Zhipu, or a model on your own computer, use the desktop app.
+
 ### Or run it on its own
 
 Cardsmith also works without SillyTavern open, as a page on your own computer. It needs [Node.js](https://nodejs.org) 18 or newer (SillyTavern needs it too, so you probably have it).
@@ -112,7 +132,7 @@ Inside SillyTavern, **Save to SillyTavern** adds it to your lorebooks and **Turn
 
 ## Requirements
 
-- SillyTavern 1.19.0 or newer, or Node.js 18+ to run it on its own.
+- SillyTavern 1.19.0 or newer; or nothing, with the desktop app; or Node.js 18+ to run it from the source folder.
 - A model connected under Chat Completion. Text Completion can write cards, but the health check has not been tested with it.
 
 ## For developers
@@ -123,11 +143,13 @@ ST_DIR=/path/to/SillyTavern npm run e2e    # the whole flow in a real SillyTaver
 ST_DIR=/path/to/SillyTavern node test/shots.mjs   # regenerate the screenshots in docs/
 npm start                                  # run it on its own
 npm run e2e:standalone                     # the whole standalone flow with a fake model
+npm run app                                # the desktop app in development (needs Rust)
+npm run app:build                          # build the desktop app for this computer
 ```
 
 The end-to-end test installs the extension the way users get it (the files in `files.txt`), connects SillyTavern to `test/mock-llm.mjs`, and clicks through everything. CI runs it on every push and weekly against SillyTavern 1.19.0 and the latest release. The screenshots use `test/demo-llm.mjs`, a fake model with hand-written replies.
 
-`compat.js` is the only file that touches SillyTavern internals. On its own, `standalone/host.js` answers the same calls instead: settings in the browser, the model through `standalone/serve.mjs` (a small local server with no dependencies, so any API works without CORS trouble), saving as a PNG (`export.js`), and the playtest with a prompt built like SillyTavern's (`standalone/chat.js`). If an update removes one of them, the health check stops with a message naming what is missing, and card writing keeps working.
+`compat.js` is the only file that touches SillyTavern internals. On its own, `standalone/host.js` answers the same calls instead: settings in the browser, the model through `standalone/serve.mjs` (a small local server with no dependencies, so any API works without CORS trouble), saving as a PNG (`export.js`), and the playtest with a prompt built like SillyTavern's (`standalone/chat.js`). The desktop app (`src-tauri/`, Tauri 2) wraps the same page, copied with `scripts/copy-web.mjs` from `files.txt` and `standalone/`; there it calls the model from Rust (no CORS) and saves files with a save dialog. The web version is the same copy on GitHub Pages, calling the model straight from the browser. Pushing a `v*` tag builds the app for macOS, Windows and Linux into a draft release (`.github/workflows/release.yml`); self-update needs the repo secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. If an update removes one of them, the health check stops with a message naming what is missing, and card writing keeps working.
 
 ## License
 

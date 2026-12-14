@@ -1,0 +1,64 @@
+name: Desktop app
+# Builds the Cardsmith desktop app (Tauri) for macOS, Windows and Linux and attaches it to a DRAFT release.
+# Runs only when a version tag is pushed (git tag v1.3.0 && git push origin v1.3.0); publish the draft by hand.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin, name: macOS Apple Silicon }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: macOS Intel }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: Windows x64 }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: Linux x64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: '${{ matrix.target }}' }
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: './src-tauri -> target' }
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+      # Update files are signed with the updater key (repo secret TAURI_SIGNING_PRIVATE_KEY). Without the
+      # secret the app still builds, just without self-update files.
+      - name: Updater signing
+        id: updater
+        shell: bash
+        env: { KEY: '${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}' }
+        run: |
+          if [ -n "$KEY" ]; then echo "args=" >> "$GITHUB_OUTPUT"
+          else echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: building without update files."
+               echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/no-updater.json"
+               echo "args=--config $RUNNER_TEMP/no-updater.json" >> "$GITHUB_OUTPUT"; fi
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Cardsmith ${{ github.ref_name }}
+          releaseBody: |
+            Download the file for your computer below. These builds are not signed by Apple or Microsoft yet,
+            so the first time you open Cardsmith your computer asks you to confirm. See "Download the app" in the README.
+            下载与你电脑对应的文件。第一次打开时系统会要求确认，步骤见 README 的「下载桌面版」。
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: true
+          args: --target ${{ matrix.target }} ${{ steps.updater.outputs.args }}

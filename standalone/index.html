@@ -15,7 +15,7 @@
     <button class="menu_button" id="sa-conn-btn" aria-expanded="false" aria-controls="sa-conn"><span class="sa-dot" aria-hidden="true"></span> <span id="sa-conn-label">Model</span></button>
 </header>
 <section id="sa-conn" class="sa-conn" hidden aria-label="Model connection">
-    <p class="sa-dim">Any OpenAI-compatible API works. Your key is kept in this browser only and is sent only to the address below. <span lang="zh">任何兼容 OpenAI 格式的接口都可以；密钥只保存在这个浏览器里。</span></p>
+    <p class="sa-dim">Any OpenAI-compatible API works. Your key is kept in this browser only and is sent only to the address below. <span lang="zh">任何通用格式（/v1/chat/completions）的接口都可以；密钥只保存在这台电脑上。</span></p>
     <div class="sa-grid">
         <label>Service
             <select class="text_pole" id="sa-preset">
@@ -45,5 +45,6 @@
 </section>
 <main id="sa-app"></main>
 <script type="module" src="page.js"></script>
+<script type="module" src="update.js"></script>
 </body>
 </html>

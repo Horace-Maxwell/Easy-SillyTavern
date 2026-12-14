@@ -1,0 +1,37 @@
+name: Web version
+# Publishes Cardsmith's standalone page to GitHub Pages: <site>/standalone/. It calls the model straight
+# from the browser, so it works with services that allow it (CORS); the desktop app works with all of them.
+# Needs Pages turned on in the repo settings (Settings > Pages > Source: GitHub Actions).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    # Skipped until Pages is turned on, so pushes to main stay green.
+    if: github.event_name == 'workflow_dispatch' || github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}standalone/
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: node --test test/*.test.mjs
+      - run: node scripts/copy-web.mjs site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with: { path: site }
+      - id: deployment
+        uses: actions/deploy-pages@v4

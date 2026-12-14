@@ -3,6 +3,7 @@
 // saving (a PNG card file to import into SillyTavern) and the playtest (a small prompt of our own).
 import { cardJson, characterBook, cardPng, downloadFile, fileName } from '../export.js';
 import { buildMessages } from './chat.js';
+import { blockedMessage, unreachableMessage } from './net.js';
 
 const STORE = 'cardsmith.settings'; const CONN = 'cardsmith.connection';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -25,12 +26,19 @@ async function useServer() {
 
 async function api(path, body, signal) {
     const url = conn.url.replace(/\/+$/, '');
+    const target = `${url}/${path === 'models' ? 'models' : 'chat/completions'}`;
+    const headers = { 'Content-Type': 'application/json' }; if (conn.key) headers.Authorization = `Bearer ${conn.key}`;
+    const init = path === 'models' ? { headers, signal } : { method: 'POST', headers, body: JSON.stringify(body), signal };
+    const zh = /^zh/i.test(navigator.language || '');
     let res;
-    if (await useServer()) {
+    if (globalThis.__TAURI__?.http) {
+        // The desktop app: the request is made by the app itself (Rust), so no CORS, and local models work too.
+        try { res = await globalThis.__TAURI__.http.fetch(target, init); } catch (e) { if (signal?.aborted) throw e; throw new Error(unreachableMessage(url, String(e?.message ?? e), zh)); }
+    } else if (await useServer()) {
         res = await fetch(`/api/${path === 'models' ? 'models' : 'chat'}`, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-Cardsmith': '1' }, body: JSON.stringify({ url, key: conn.key, body }) });
     } else {
-        const headers = { 'Content-Type': 'application/json' }; if (conn.key) headers.Authorization = `Bearer ${conn.key}`;
-        res = await fetch(`${url}/${path === 'models' ? 'models' : 'chat/completions'}`, path === 'models' ? { headers, signal } : { method: 'POST', headers, body: JSON.stringify(body), signal });
+        // The hosted web page: straight from the browser, which works only if the API allows CORS.
+        try { res = await fetch(target, init); } catch (e) { if (signal?.aborted) throw e; throw new Error(blockedMessage(url, zh)); }
     }
     const text = await res.text();
     let j = null; try { j = JSON.parse(text); } catch { /* not JSON */ }
@@ -61,20 +69,25 @@ export async function testConnection() {
 
 // ---------- saving: a PNG card file ----------
 
+// In the desktop app downloadFile asks where to save; closing that window means nothing was saved.
+async function saved(pending) {
+    if (pending && await pending === null) throw new Error('Not saved: the save window was closed. Press the button again to save.');
+}
+
 /** Same shape as compat.js saveCard, but the "saved card" is a file in the Downloads folder. */
 export async function saveCard({ name, fields, creatorNotes, lore, cardsmith }) {
     const { entryTemplate } = await import('../compat.js');
     const book = characterBook(`${name} (Cardsmith)`, lore(await entryTemplate()));
     const card = cardJson({ name, fields, creatorNotes, book, cardsmith });
     const file = fileName(name, 'png');
-    downloadFile(await cardPng(name, card), file, 'image/png');
+    await saved(downloadFile(await cardPng(name, card), file, 'image/png'));
     return { name, avatar: null, book: book.name, file };
 }
 
 /** A world is a lorebook file: SillyTavern names the lorebook after the file when it is imported. */
 export async function saveWorld({ name, data }) {
     const file = fileName(name, 'json');
-    downloadFile(new TextEncoder().encode(JSON.stringify(data, null, 2)), file, 'application/json');
+    await saved(downloadFile(new TextEncoder().encode(JSON.stringify(data, null, 2)), file, 'application/json'));
     return { book: name, file };
 }
 

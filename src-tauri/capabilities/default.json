@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the Cardsmith page may do: call model APIs (any https address, and local ones such as Ollama and LM Studio), save files the user picks, and update itself.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    {
+      "identifier": "http:default",
+      "allow": [{ "url": "https://**" }, { "url": "http://127.0.0.1:*" }, { "url": "http://localhost:*" }]
+    },
+    "dialog:allow-save",
+    "fs:allow-write-file",
+    "updater:default",
+    "process:allow-restart"
+  ]
+}

@@ -125,10 +125,24 @@ async function picture(name) {
     return new Uint8Array(await blob.arrayBuffer());
 }
 
-/** Browser only: save bytes as a file in the Downloads folder. */
+/**
+ * Browser only: save bytes as a file in the Downloads folder. In the desktop app (Tauri), where a link
+ * download is unreliable, it asks where to save instead and returns a promise of the path (null if closed).
+ */
 export function downloadFile(bytes, name, type) {
+    const app = globalThis.__TAURI__;
+    if (app?.dialog && app.fs) return saveInApp(app, bytes, name, type);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+async function saveInApp(app, bytes, name, type) {
+    let defaultPath = name;
+    try { defaultPath = await app.path.join(await app.path.downloadDir(), name); } catch { /* the dialog picks a folder */ }
+    const ext = name.split('.').pop();
+    const path = await app.dialog.save({ defaultPath, filters: [{ name: type === 'image/png' ? 'Character card (PNG)' : 'Lorebook (JSON)', extensions: [ext] }] });
+    if (path) await app.fs.writeFile(path, new Uint8Array(bytes));
+    return path ?? null;
 }

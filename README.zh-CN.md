@@ -27,6 +27,26 @@ https://github.com/Horace-Maxwell/SillyTavern-Cardsmith
 
 用 [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern) 的话更简单：打开酒馆工具箱，选 **10「安装或更新写卡助手 Cardsmith」**，国内网络也能直接装。菜单里没有第 10 项，就先选 **2 检查更新**，再重新打开工具箱。
 
+### 下载桌面版
+
+Cardsmith 也有桌面版：不用开酒馆，不用装 Node.js，什么都不用另外装。到 [最新版本](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/releases/latest) 下载：
+
+| 你的电脑 | 下载这个文件 |
+| --- | --- |
+| Apple 芯片的 Mac（M1 及更新） | `Cardsmith_…_aarch64.dmg` |
+| Intel 芯片的 Mac | `Cardsmith_…_x64.dmg` |
+| Windows | `Cardsmith_…_x64-setup.exe` |
+| Linux | `Cardsmith_…_amd64.AppImage` 或 `.deb` |
+
+打开后点顶部的 **Connect a model**，连上任何模型服务都行，包括智谱，以及装在你自己电脑上的 Ollama、LM Studio。角色卡和世界书会存到你选的位置。有新版本时软件会提示你更新。
+
+桌面版暂时还没有苹果和微软的签名，所以第一次打开时系统会要你确认一下：
+
+- **Mac：** 打开 .dmg，把 Cardsmith 拖进「应用程序」，再打开它。系统提示无法验证时，点「完成」。然后打开 **系统设置 → 隐私与安全性**，往下翻到关于 Cardsmith 的提示，点 **仍要打开**，再确认一次。只需要做这一次。
+- **Windows：** 出现「Windows 已保护你的电脑」时，点 **更多信息**，再点 **仍要运行**。
+
+不想装软件，也可以直接用 [网页版](https://horace-maxwell.github.io/SillyTavern-Cardsmith/standalone/)。网页版能连 DeepSeek、OpenRouter、硅基流动、Kimi、通义千问（DashScope）这些允许网页直接调用的服务；智谱和装在自己电脑上的模型请用桌面版。
+
 ### 也可以单独用
 
 不开酒馆也能用：Cardsmith 可以作为一个网页在你自己电脑上运行。需要 [Node.js](https://nodejs.org) 18 或更新版本（酒馆本身也要它，所以你多半已经装了）。
@@ -112,7 +132,7 @@ Cardsmith 先写一页**简报**，你可以先改；再写**卡**：描述、�
 
 ## 需要什么
 
-- 酒馆 1.19.0 或更新的版本；单独使用则需要 Node.js 18 以上。
+- 酒馆 1.19.0 或更新的版本；用桌面版什么都不需要；从源码文件夹单独运行则需要 Node.js 18 以上。
 - 在 Chat Completion 下连好一个模型。用 Text Completion 接口也能写卡，但试玩体检还没在这类接口上测过。
 
 ## 开发
@@ -123,9 +143,11 @@ ST_DIR=/path/to/SillyTavern npm run e2e    # 在真的酒馆里接假模型，�
 ST_DIR=/path/to/SillyTavern node test/shots.mjs   # 重新生成 docs/ 里的截图
 npm start                                  # 单独运行
 npm run e2e:standalone                     # 单独运行版的全流程测试（假模型）
+npm run app                                # 开发模式运行桌面版（需要 Rust）
+npm run app:build                          # 在本机打包桌面版
 ```
 
-`compat.js` 是唯一碰酒馆内部接口的文件。单独运行时由 `standalone/host.js` 接管同样的调用：设置存在浏览器里，模型请求经过 `standalone/serve.mjs`（一个没有任何依赖的本地小服务器，所以任何接口都不会被浏览器跨域拦下），保存变成下载 PNG（`export.js`），试玩用一份照着酒馆结构拼的提示词（`standalone/chat.js`）。酒馆更新后如果少了哪个接口，体检会停下并说明缺了什么，写卡功能照常可用。
+`compat.js` 是唯一碰酒馆内部接口的文件。单独运行时由 `standalone/host.js` 接管同样的调用：设置存在浏览器里，模型请求经过 `standalone/serve.mjs`（一个没有任何依赖的本地小服务器，所以任何接口都不会被浏览器跨域拦下），保存变成下载 PNG（`export.js`），试玩用一份照着酒馆结构拼的提示词（`standalone/chat.js`）。桌面版（`src-tauri/`，Tauri 2）装的是同一个页面，由 `scripts/copy-web.mjs` 按 `files.txt` 和 `standalone/` 复制；在桌面版里，模型请求由程序本身发出（不受浏览器跨域限制），文件通过保存对话框写入。网页版是同一份复制，放在 GitHub Pages 上，由浏览器直接调用模型。推送 `v*` 标签会为 macOS、Windows、Linux 打包，并生成一个草稿版本（`.github/workflows/release.yml`）；自动更新需要在仓库机密里设置 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。酒馆更新后如果少了哪个接口，体检会停下并说明缺了什么，写卡功能照常可用。
 
 ## 许可
 
