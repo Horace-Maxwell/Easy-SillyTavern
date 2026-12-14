@@ -126,6 +126,17 @@ Switch the top of the panel from **Character card** to **World**. The World Bibl
 
 Inside SillyTavern, **Save to SillyTavern** adds it to your lorebooks and **Turn it on for every chat** makes it an active world, so any character can use it. **Download as .json** gives a standard World Info file that SillyTavern and RisuAI import.
 
+### 6. Or turn a book into a lorebook
+
+Switch the top of the panel to **From a book** and choose a novel, setting book or wiki dump saved as a plain text file (.txt; old Chinese GBK files work too). Cardsmith:
+
+- splits it into chapters by their headings (第三章, Chapter 3, 正文 第3章…) and reads it part by part with your model, saving progress after every part, so Stop, a closed window or a network error loses almost nothing;
+- keeps a fact only when the passage it quotes really is in the book, and drops names the text never uses;
+- merges the same person under different names, but never two people who share a form of address (少爷, 长老) or an office (宗主), and never a person with a place;
+- writes one entry per person, place, faction, item and event, from facts across the whole book, plus an overview and the rules of the world, and opens it in the World step to review, check and save.
+
+**Read up to** stops at a chapter, so nothing after the point where your roleplay starts gets into the lorebook. Before it starts, the page shows which model will read the book and how many calls it will take. A wrong key or an empty balance stops it at once with the reason; a part the service refuses (a content filter) can be skipped. The book stays on your computer; only the part being read is sent to your model.
+
 ## FAQ
 
 **Which models work?** Any model connected under Chat Completion that can answer in JSON. It is tested with DeepSeek. Smaller local models have not been tested yet; reports are welcome.
