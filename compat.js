@@ -204,7 +204,8 @@ export async function restoreFromLog() {
         await fetch('/api/avatars/delete', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ avatar: TEMP_AVATAR }) });
     } catch (e) { console.warn('[Cardsmith] persona restore', e); }
     // global lorebooks
-    try { await setGlobalWorlds(log.muted ?? [], true); } catch (e) { console.warn('[Cardsmith] lorebook restore', e); }
+    // A book deleted since is skipped; the rest come back.
+    try { await setGlobalWorlds((log.muted ?? []).filter(n => mods.wi.world_names?.includes(n)), true); } catch (e) { console.warn('[Cardsmith] lorebook restore', e); }
     // back to the original character and chat, then delete the throwaway chats
     try {
         if (log.origAvatar && idxOf(log.origAvatar) >= 0) {

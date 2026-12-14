@@ -93,9 +93,10 @@ async function chat({ system, user, messages, maxTokens, temperature }, signal) 
     // Reasoning models (deepseek-reasoner, R1, QwQ…) can spend the whole limit thinking and answer nothing:
     // give them one more go with room to finish.
     const cut = (r) => r.choices?.[0]?.finish_reason === 'length' && !String(r.choices?.[0]?.message?.content ?? '').trim();
-    if (cut(j) && maxTokens) j = await ask(Math.max(maxTokens * 4, 4096));
-    if (!conn.ok) { conn.ok = true; saveConn(); connEvents.dispatchEvent(new Event('ok')); }
+    // Capped at 8192, the most many reasoning endpoints accept; if even that is refused, say why.
+    if (cut(j) && maxTokens) j = await ask(Math.min(Math.max(maxTokens * 4, 4096), 8192)).catch(e => { if (/^status 400\b/.test(e.message)) return j; throw e; });
     if (cut(j)) throw new Error('The model used all its tokens thinking and gave no answer. Pick a model that does not think first (for DeepSeek: deepseek-chat).');
+    if (!conn.ok) { conn.ok = true; saveConn(); connEvents.dispatchEvent(new Event('ok')); }
     return String(j.choices?.[0]?.message?.content ?? j.choices?.[0]?.text ?? '');
 }
 

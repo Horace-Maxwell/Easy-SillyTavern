@@ -107,8 +107,7 @@ export function checkMacros(v, report, { skip = [] } = {}) {
         if (name !== name.toLowerCase() && KNOWN_MACROS.has(name.toLowerCase())) report('error', 'chk.macroCase', { m: m[0], n: name.toLowerCase() });
         else if (!KNOWN_MACROS.has(name.toLowerCase())) report('warn', 'chk.macroUnknown', { m: m[0] });
     }
-    const single = String(v ?? '').match(/(?:^|[^{]){(char|user)}(?!})/i);
-    if (single && !skip.includes(single[1].toLowerCase())) report('error', 'chk.singleBrace');
+    if ([...String(v ?? '').matchAll(/(?:^|[^{]){(char|user)}(?!})/gi)].some(m => !skip.includes(m[1].toLowerCase()))) report('error', 'chk.singleBrace');
 }
 
 /**
