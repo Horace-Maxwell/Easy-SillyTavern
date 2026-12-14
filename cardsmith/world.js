@@ -100,9 +100,9 @@ export function worldBook(list, template, { name } = {}) {
         entries[uid] = {
             ...structuredClone(template), uid, key: e.keys, comment: e.comment, content: e.content,
             constant: Boolean(e.constant), addMemo: true,
-            order: t === 'overview' ? 200 : t === 'rule' ? 150 : 100,
+            order: e.order ?? (t === 'overview' ? 200 : t === 'rule' ? 150 : 100),
             ...(t === 'rule' ? { position: 4, depth: 3, role: 0 } : {}),
-            ...(t === 'overview' || t === 'rule' || t === 'person' ? { preventRecursion: true } : {}),
+            ...(t === 'overview' || t === 'rule' || t === 'person' || e.noChain ? { preventRecursion: true } : {}),
             ...(t === 'secret' ? { delay: 8, excludeRecursion: true } : {}),
             ...(e.keys?.some(hasCjk) ? { matchWholeWords: false } : {}),
             displayIndex: uid,

@@ -173,6 +173,7 @@ globalThis.SillyTavern = {
         standalone: { saveCard, saveWorld, runPlaytest, updateSavedCard: async () => {}, updateSavedLore: async () => {}, restoreFromLog: async () => false },
         cardsmithCall: chat,
         mainApi: 'standalone',
+        cardsmithModel: () => conn.model,
         extensionSettings: settings,
         saveSettingsDebounced: saveSettings,
         get onlineStatus() { return connected() && conn.ok ? 'Valid' : 'no_connection'; },

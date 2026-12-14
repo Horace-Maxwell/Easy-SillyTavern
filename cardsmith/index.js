@@ -112,6 +112,7 @@ class StoryBible {
         label($('[data-act="new"]'), this.w.newBtn, t('new.title', { bible: this.w.bible }));
         $('.cs-toggle').title = t('cn.title');
         this.root.classList.toggle('cs-bookmode', this.kind === 'book');
+        this.root.classList.toggle('cs-bookworld', this.kind === 'world' && this.d.world?.source === 'book');
     }
 
     /** Switch between making a character card and making a world. Each keeps its own draft. */
@@ -475,6 +476,11 @@ function friendly(e) {
 
 export function asText(d, kind = 'card') {
     const out = [`# ${d.name || t(kind === 'world' ? 'untitled.world' : 'untitled.card')}`];
+    // A lorebook read out of a book has no answers: its text is the entries.
+    if (kind === 'world' && d.world?.source === 'book') {
+        for (const e of d.world.lore ?? []) out.push(`\n## ${e.comment}${e.keys?.length ? ` (${e.keys.join(', ')})` : ''}\n${e.content}`);
+        return out.join('\n');
+    }
     for (const c of chaptersOf(kind)) {
         const qs = c.questions.filter(q => d.answers[q.key]?.trim());
         if (!qs.length) continue;

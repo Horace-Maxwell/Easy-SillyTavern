@@ -136,6 +136,7 @@ try {
         await page.setInputFiles('.cs-root input[data-cfield="file"]', file);
         await page.waitForSelector('.cs-root [data-cact="run"]');
         check(/chapters, \d+ parts to read/.test(await R('.cs-chapter').innerText()), 'the book is split into chapters and parts');
+        check(/Read by: demo-model/.test(await R('.cs-chapter').innerText()), 'the book page says which model will read it');
         check(await page.inputValue('.cs-root input[data-act="name"]') === 'cardsmith-book', 'the lorebook is named after the file');
         await R('[data-cact="run"]').click();
         await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 60000 });
@@ -146,6 +147,7 @@ try {
         await page.waitForSelector('.cs-root .cs-lore');
         const step = await R('.cs-chapter').innerText();
         check(/Read out of "cardsmith-book"/.test(step) && /Back to the book/.test(step), 'the World step opens on the book\'s lorebook');
+        check(!(await R('[data-act="fill-all"]').isVisible()) && !(await R('.cs-progress').isVisible()), 'a book\'s lorebook hides the empty question list and "Fill every blank"');
         check(/沈砚/.test(await page.locator('.cs-root .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value).join(' '))), 'people from the book have entries');
         const [bdl] = await Promise.all([page.waitForEvent('download'), R('[data-cact="save"]').click()]);
         const bl = Object.values(JSON.parse(fs.readFileSync(await bdl.path(), 'utf8')).entries ?? {});
@@ -153,6 +155,22 @@ try {
         await idle();
         await R('[data-cact="book"]').click();
         check(/Open the lorebook/.test(await R('.cs-chapter').innerText()), 'Back to the book returns to the finished book');
+        // A wrong key: every part would fail the same way, so it stops after the first answers and says why.
+        page.once('dialog', d => d.accept());
+        await R('[data-cact="forget"]').click();
+        await page.waitForSelector('.cs-root input[data-cfield="file"]', { state: 'attached' });
+        check(await page.inputValue('.cs-root input[data-act="name"]') === '', 'removing the book clears its name');
+        let calls = 0;
+        await page.route('**/api/chat', r => { calls++; r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"message":"Invalid API key"}}' }); });
+        await page.setInputFiles('.cs-root input[data-cfield="file"]', file);
+        await page.waitForSelector('.cs-root [data-cact="run"]');
+        await R('[data-cact="run"]').click();
+        await page.waitForSelector('.cs-root .cs-notice .cs-error', { timeout: 20000 });
+        await idle();
+        check(calls <= 3 && /Invalid API key/.test(await R('.cs-chapter').innerText()), `a wrong key stops reading at once and says why (${calls} calls)`);
+        await page.unroute('**/api/chat');
+        page.once('dialog', d => d.accept());
+        await R('[data-cact="forget"]').click();
         fs.rmSync(file, { force: true });
     }
     check(!errors.length, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore } from '../book.js';
+import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore, spread } from '../book.js';
 import { checkWorld, worldBook } from '../world.js';
 
 const BOOK = `斗气大陆
@@ -79,7 +79,7 @@ test('records merge across chunks by shared names, and later by the alias call',
     assert.deepEqual(groups, [[xiao.id, emperor.id]]);
     const merged = applyAliases(recs, groups);
     const x = merged.find(r => r.name === '萧炎');
-    assert.ok(x.aliases.includes('炎帝')); assert.equal(x.chunks, 4); assert.equal(x.last, 2);
+    assert.ok(x.aliases.includes('炎帝')); assert.equal(x.chunks, 3, 'a chunk both names are in counts once'); assert.equal(x.last, 2);
     assert.equal(merged.length, recs.length - 1);
 });
 
@@ -104,10 +104,61 @@ test('picking, keywords, writing and the finished lorebook', () => {
     const ov = readOverview('{"overview":"斗气大陆是一个修炼斗气的世界。","rules":[{"title":"斗气","content":"斗气分九段。"},{"content":""}]}');
     assert.equal(ov.rules.length, 1);
     const lore = bookLore({ title: '斗破苍穹', ...ov, recs: picked, written, keys });
-    assert.deepEqual(lore.map(e => e.type), ['overview', 'rule', 'person', 'place', 'custom', 'faction']);
+    assert.deepEqual(lore.map(e => e.type), ['overview', 'rule', 'person', 'place', 'faction'], 'the rule 斗气 is always on already: no second, triggered copy');
+    assert.ok(lore[2].order > lore[3].order && lore[2].noChain, 'most mentioned first; entries do not pull each other in');
     assert.ok(lore.filter(e => e.constant).length === 2);
     const problems = checkWorld(lore);
     assert.ok(!problems.some(p => p.level === 'error'), JSON.stringify(problems));
     const book = worldBook(lore, {}, { name: '斗破苍穹' });
     assert.equal(book.entries[2].matchWholeWords, false, 'Chinese keywords match inside words');
+});
+
+test('web-novel headings: 正文, no space, volumes, and prose that only starts like a heading', () => {
+    const text = ['书名', '正文 第一卷 初入江湖', '第1章陨落的天才', '萧炎在测验。', '　　第一回、第二回他都忍了。', '正文 第2章【斗之气】', '药老。', '第三章 乌坦城（四千字求月票）', '乌坦城。'].join('\n');
+    const ch = splitChapters(text);
+    assert.deepEqual(ch.map(c => c.title), ['正文 第一卷 初入江湖 · 第1章陨落的天才', '正文 第2章【斗之气】', '第三章 乌坦城（四千字求月票）']);
+    assert.equal(ch[0].start, 0);
+});
+
+test('quotes: full-width letters, shortened with …, and nothing that squashes to empty', () => {
+    const passage = '他的斗之力只有ＬＶ５，萧炎咬着牙，一言不发地走下了石台。';
+    const v = verifyExtract([
+        { name: '萧炎', aliases: ['？？？', '——'], facts: [{ text: 'a', quote: '斗之力只有LV5' }, { text: 'b', quote: '萧炎咬着牙……走下了石台' }, { text: 'c', quote: '——' }] },
+    ], passage);
+    assert.equal(v.kept, 2); assert.equal(v.dropped, 1);
+    assert.deepEqual(v.entries[0].aliases, [], 'punctuation is not a name');
+});
+
+test('a name the passage never uses gives way to one it does', () => {
+    const passage = '薰儿站在门口，轻声叫了一声萧炎哥哥。';
+    const v = verifyExtract([
+        { name: '古薰儿', kind: 'person', aliases: ['薰儿'], facts: [] },
+        { name: 'Xiao Yan', kind: 'person', aliases: [], facts: [] },
+        { name: '药老', kind: 'person', aliases: [], facts: [] },
+    ], passage, ['药老']);
+    assert.deepEqual(v.entries.map(e => e.name), ['薰儿', '药老'], 'a known name may stand; an invented one with nothing in the text goes');
+});
+
+test('forms of address, offices and kinds do not snowball records together', () => {
+    const recs = mergeRecords([
+        { chunk: chunk(0), entries: [{ name: '萧炎', kind: 'person', aliases: ['少爷', '萧少爷'], facts: [{ text: 'a' }] }, { name: '林动', kind: 'person', aliases: ['少爷'], facts: [{ text: 'b' }] }] },
+        { chunk: chunk(1), entries: [{ name: '云韵', kind: 'person', aliases: ['云岚宗宗主'], facts: [{ text: 'c' }] }, { name: '云山', kind: 'person', aliases: ['云岚宗宗主'], facts: [{ text: 'd' }] }] },
+        { chunk: chunk(2), entries: [{ name: '萧家', kind: 'faction', aliases: ['萧少爷'], facts: [{ text: 'e' }] }] },
+    ]);
+    const names = recs.map(r => r.name).sort();
+    assert.deepEqual(names, ['云山', '云韵', '林动', '萧家', '萧炎'].sort());
+    assert.ok(!recs.find(r => r.name === '萧炎').aliases.includes('少爷'), 'a form of address is not an alias');
+    const xiao = recs.find(r => r.name === '萧炎'); const fam = recs.find(r => r.name === '萧家');
+    assert.equal(applyAliases(recs, [[xiao.id, fam.id]]).length, recs.length, 'a person and a family never become one record');
+});
+
+test('aliases by use, facts from across the book, and long keys left out', () => {
+    const recs = mergeRecords([0, 1, 2, 3].map(i => ({ chunk: chunk(i), entries: [{ name: '萧炎', kind: 'person', aliases: i ? ['岩枭'] : ['废物萧炎'], facts: [{ text: `f${i}` }] }] })));
+    assert.deepEqual(recs[0].aliases, ['岩枭', '废物萧炎']);
+    const facts = Array.from({ length: 100 }, (_, i) => ({ text: `f${i}`, ch: i }));
+    const s = spread(facts, 12);
+    assert.equal(s.length, 12); assert.equal(s[0].ch, 0); assert.equal(s.at(-1).ch, 99);
+    assert.ok(s.some(f => f.ch > 30 && f.ch < 70), 'the middle of the book is there too');
+    const keys = pickKeys([{ id: 0, name: '萧炎', aliases: ['炎帝', '那个从加玛帝国走出来的少年'], facts: [], chunks: 3 }]);
+    assert.deepEqual(keys.get(0), ['萧炎', '炎帝']);
 });

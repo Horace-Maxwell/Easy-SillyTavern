@@ -25,7 +25,10 @@ export function decodeBook(bytes) {
 
 const NUM = '0-9０-９零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟';
 // A heading line: 第十二章 / 第3回 / 卷一 / Chapter 12 / 序章 / 楔子 …, with an optional title after it.
-const HEADING = new RegExp(`^[ \\t　]*(?:第[${NUM}]+[章回节卷集部篇幕话]|卷[${NUM}]+|chapter\\s+[0-9ivxlc]+|part\\s+[0-9ivxlc]+|序章|序言|楔子|引子|尾声|后记|番外[${NUM}]*)(?:[ \\t　:：.、·-].{0,40})?$`, 'gim');
+// Downloaded web novels add "正文 ", "☆、" or 【…】 around it, and often no space before the title.
+const HEADING = new RegExp(`^[ \\t　]*(?:正文[ \\t　]*|☆、?|【)?(?:第[${NUM}]+[章回节卷集部篇幕话]|卷[${NUM}]+|chapter\\s+[0-9ivxlc]+\\b|part\\s+[0-9ivxlc]+\\b|序章|序言|楔子|引子|尾声|后记|番外篇?[${NUM}]*)[^\\n]{0,60}$`, 'gim');
+// A heading for a volume only (第一卷 初入江湖), when the chapter heading follows right after it.
+const VOLUME = new RegExp(`^(?:正文[ \\t　]*|☆、?|【)?(?:第[${NUM}]+[卷部集]|卷[${NUM}]+)`);
 
 /**
  * Split a book into chapters by its heading lines. A book without headings is cut into parts of about
@@ -33,7 +36,17 @@ const HEADING = new RegExp(`^[ \\t　]*(?:第[${NUM}]+[章回节卷集部篇幕�
  * @returns {{title: string, start: number, end: number}[]}
  */
 export function splitChapters(text, { size = 8000 } = {}) {
-    const heads = [...text.matchAll(HEADING)].map(m => ({ title: m[0].trim(), start: m.index }));
+    // A line that ends like a sentence is prose that happens to start with 第一回…, not a heading.
+    let heads = [...text.matchAll(HEADING)].filter(m => !/[。！？!?，,；;”」』…]\s*$/.test(m[0]))
+        .map(m => ({ title: m[0].trim().replace(/\s+/g, ' '), start: m.index }));
+    // 第一卷 初入江湖 straight above 第一章 …: one chapter, "第一卷 初入江湖 · 第一章 …".
+    heads = heads.reduce((out, h) => {
+        const prev = out[out.length - 1];
+        if (prev && !prev.joined && VOLUME.test(prev.title) && !VOLUME.test(h.title) && h.start - prev.start < 80 + prev.title.length) {
+            out[out.length - 1] = { title: `${prev.title} · ${h.title}`, start: prev.start, joined: true };
+        } else out.push(h);
+        return out;
+    }, []);
     let out;
     if (heads.length >= 2) {
         out = heads.map((h, i) => ({ title: h.title, start: h.start, end: i + 1 < heads.length ? heads[i + 1].start : text.length }));
@@ -101,7 +114,9 @@ const EXTRACT_RULES = [
     'You read one passage of a book and list what a roleplay lorebook needs to know about its world.',
     'Only what this passage itself says. Never add what you know about the book from elsewhere, and never guess.',
     'Kinds: person (named characters), place, faction (sects, families, countries, companies, organisations), item (named objects, weapons, techniques), term (invented words, ranks, titles, customs), rule (how the world works: power systems, magic, laws, what something costs), event (a named happening people refer to).',
-    'For each one: "name" is its fullest common name; "aliases" are every other name, title, nickname or form of address the passage uses for the same one (not pronouns).',
+    'For each one: "name" is its fullest common name as the passage writes it; "aliases" are its other names, titles and nicknames in the passage that belong to it alone.',
+    'Never put in aliases a pronoun or a word that many people share: 少爷, 小姐, 师父, 师兄, 长老, 宗主, 族长, 掌门, 陛下, 殿下, 前辈, 老者, 少年, 大哥, sir, master, captain, the old man, and the like.',
+    'Copy names exactly as the passage writes them (keep traditional or simplified characters as they are).',
     'Facts are short statements in your own words (one sentence, no story retelling): who they are, what they look like, what they can do, who they are tied to and how, what they want, how they speak, what happened to them.',
     'Each fact needs "quote": 6 to 30 characters copied exactly, character for character, from the passage, where that fact is shown. Copy; do not translate, fix or shorten inside it.',
     'Skip nameless extras (a waiter, a passer-by) and things only mentioned in passing with nothing to say about them.',
@@ -143,51 +158,82 @@ export function readExtract(raw) {
     }).filter(e => e.name);
 }
 
-// Compare text without spaces, punctuation or quote styles, and in one case: models change those when copying.
-const squash = (s) => String(s).toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+// Compare text without spaces, punctuation or quote styles, in one width and one case: models change those when copying.
+const squash = (s) => String(s).normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+
+/** Is the quote in the passage? A quote the model shortened with … counts when its pieces are there, in order. */
+function quoted(hay, quote) {
+    const parts = String(quote).split(/…+|\.{3,}/).map(squash).filter(Boolean);
+    if (parts.join('').length < 4) return false;
+    let at = 0;
+    for (const p of parts) { const i = hay.indexOf(p, at); if (i < 0) return false; at = i + p.length; }
+    return true;
+}
 
 /**
  * Keep only facts whose quote really is in the passage, and the names that occur in it.
+ * known: names already in the lorebook, which may stand as a name even where this passage uses another one.
  * @returns {{entries: object[], kept: number, dropped: number}}
  */
-export function verifyExtract(entries, passage) {
+export function verifyExtract(entries, passage, known = []) {
     const hay = squash(passage);
+    const inText = (n) => { const s = squash(n); return s.length > 0 && hay.includes(s); };
+    const knownSet = new Set(known.map(squash));
     let kept = 0; let dropped = 0;
     const out = entries.map(e => {
         const facts = e.facts.filter(f => {
-            const q = squash(f.quote);
-            const ok = q.length >= 4 && hay.includes(q);
+            const ok = quoted(hay, f.quote);
             if (ok) kept++; else dropped++;
             return ok;
         });
-        // A name the passage never uses is the model's own invention (or a translation): drop it.
-        const aliases = e.aliases.filter(a => hay.includes(squash(a)));
-        return { ...e, aliases, facts };
-    }).filter(e => hay.includes(squash(e.name)) || e.aliases.length);
+        // A name the passage never uses is the model's own invention (a translation, or a name it knows
+        // from later in the book): drop it, and let one the passage does use stand as the name.
+        const aliases = e.aliases.filter(inText);
+        if (inText(e.name) || knownSet.has(squash(e.name))) return { ...e, aliases, facts };
+        if (!aliases.length) return null;
+        return { ...e, name: aliases[0], aliases: aliases.slice(1), facts };
+    }).filter(Boolean);
     return { entries: out, kept, dropped };
 }
 
 // ---------- step 2: one record per person, place, … across the book ----------
 
-/** A name good enough to identify something: not one Chinese character, not a common word. */
+// Forms of address and ranks that many people share in Chinese novels: never a name, never a keyword.
+const GENERIC_ZH = new Set(('少爷 小少爷 三少爷 公子 小姐 大小姐 姑娘 少主 少宗主 族长 家主 宗主 掌门 门主 帮主 城主 阁主 殿主 教主 盟主 谷主 庄主 堡主 寨主 '
+    + '长老 大长老 二长老 三长老 太上长老 老祖 老祖宗 师父 师傅 师尊 师娘 师叔 师伯 师祖 师兄 大师兄 二师兄 师姐 大师姐 师弟 小师弟 师妹 小师妹 弟子 '
+    + '前辈 晚辈 道友 仙子 圣女 圣子 陛下 殿下 皇帝 皇上 太子 公主 王爷 将军 大将军 大人 老爷 夫人 少夫人 老夫人 主人 主上 '
+    + '小子 少年 少女 青年 老者 老人 老头 老头子 中年人 黑衣人 白衣人 女子 男子 大哥 二哥 三哥 大姐 二姐 小弟 小妹 爷爷 奶奶 爹 娘 '
+    + '本座 老夫 在下 阁下 兄弟 兄台 姐姐 妹妹 哥哥 弟弟 公公 婆婆 掌柜 小二 店小二 队长 会长 院长 校长 首领 族人').split(' '));
+// An office one person holds at a time (云岚宗宗主): kept as a keyword, but two people can hold it, so it does not merge records.
+const OFFICE = /(?:宗主|掌门|族长|家主|城主|帮主|阁主|殿主|教主|盟主|谷主|长老|皇帝|大帝|女帝|国王|女王|队长|会长|院长|首领|将军|王爷|公主|太子)$/;
+
+/** A name good enough to identify something: not one Chinese character, not a common word or form of address. */
 const goodName = (n) => {
     const s = String(n).trim();
-    return s.length >= 2 && !commonKey(s) && !/^(他|她|它|你|我|您|they|he|she|it)$/i.test(s);
+    return s.length >= 2 && !commonKey(s) && !GENERIC_ZH.has(s) && !/^(他|她|它|你|我|您|they|he|she|it)$/i.test(s);
 };
+
+// What may merge with what: a person never merges with a place or a family that shares a name with them.
+const GROUP = { person: 'p', place: 'l', faction: 'f' };
+const group = (kind) => GROUP[kind] ?? 'o';
 
 /**
  * Merge the per-chunk results into one record per thing. Two records are the same thing when they share
- * a name or alias (after squashing); a later model call merges what only a reader can tell apart.
+ * a name or alias (after squashing) and are the same sort of thing; a later model call merges what only a
+ * reader can tell apart.
  * results: [{chunk: {id, from, to}, entries}]
- * @returns {Rec[]} Rec: {id, name, kind, aliases, facts: [{text, ch}], chunks: number, first, last}
+ * @returns {Rec[]} Rec: {id, name, kind, aliases (most used first), facts: [{text, ch}] (in book order), chunks, cids, first, last}
  */
 export function mergeRecords(results) {
     const recs = []; const byName = new Map();
+    const key = (kind, n) => `${group(kind)}:${squash(n)}`;
     for (const { chunk, entries } of results) {
         for (const e of entries) {
             const names = [e.name, ...e.aliases].filter(goodName);
             if (!names.length) continue;
-            const hits = [...new Set(names.map(n => byName.get(squash(n))).filter(r => r !== undefined))];
+            // An office (宗主) joins records only when it is the entry's own name.
+            const joins = names.filter(n => n === e.name || !OFFICE.test(n));
+            const hits = [...new Set(joins.map(n => byName.get(key(e.kind, n))).filter(r => r !== undefined))];
             let r;
             if (hits.length) {
                 r = hits[0];
@@ -197,7 +243,8 @@ export function mergeRecords(results) {
                 recs.push({ id: r, names: new Map(), kinds: new Map(), facts: [], chunkSet: new Set(), first: chunk.from, last: chunk.to, gone: false });
             }
             const rec = recs[r];
-            for (const n of names) { rec.names.set(n, (rec.names.get(n) ?? 0) + (n === e.name ? 2 : 1)); byName.set(squash(n), r); }
+            for (const n of names) rec.names.set(n, (rec.names.get(n) ?? 0) + (n === e.name ? 2 : 1));
+            for (const n of joins) if (!byName.has(key(e.kind, n))) byName.set(key(e.kind, n), r);
             rec.kinds.set(e.kind, (rec.kinds.get(e.kind) ?? 0) + 1);
             for (const f of e.facts) rec.facts.push({ text: f.text, ch: chunk.from });
             rec.chunkSet.add(chunk.id);
@@ -209,7 +256,8 @@ export function mergeRecords(results) {
 
 function absorb(into, from, byName, intoId) {
     if (into === from || from.gone) return;
-    for (const [n, c] of from.names) { into.names.set(n, (into.names.get(n) ?? 0) + c); byName.set(squash(n), intoId); }
+    for (const [n, c] of from.names) into.names.set(n, (into.names.get(n) ?? 0) + c);
+    for (const [k, r] of byName) if (r === from.id) byName.set(k, intoId);
     for (const [k, c] of from.kinds) into.kinds.set(k, (into.kinds.get(k) ?? 0) + c);
     into.facts.push(...from.facts);
     for (const c of from.chunkSet) into.chunkSet.add(c);
@@ -219,13 +267,30 @@ function absorb(into, from, byName, intoId) {
 
 const top = (m) => [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
 
+/** Facts in book order, each once. */
+const tidyFacts = (facts) => {
+    const seen = new Set();
+    return [...facts].sort((a, b) => a.ch - b.ch).filter(f => { const k = squash(f.text); if (seen.has(k)) return false; seen.add(k); return true; });
+};
+
 function finish(recs) {
     return recs.map((r, id) => {
         const name = top(r.names);
-        const seen = new Set();
-        const facts = r.facts.filter(f => { const k = squash(f.text); if (seen.has(k)) return false; seen.add(k); return true; });
-        return { id, name, kind: top(r.kinds), aliases: [...r.names.keys()].filter(n => n !== name), facts, chunks: r.chunkSet.size, first: r.first, last: r.last };
+        const aliases = [...r.names.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n).filter(n => n !== name);
+        return { id, name, kind: top(r.kinds), aliases, facts: tidyFacts(r.facts), chunks: r.chunkSet.size, cids: [...r.chunkSet], first: r.first, last: r.last };
     }).sort((a, b) => b.chunks - a.chunks || b.facts.length - a.facts.length).map((r, id) => ({ ...r, id }));
+}
+
+/**
+ * At most n facts that cover the whole book: a few from where it starts, more from where it has got to,
+ * and an even spread of the middle. Taking the first n would describe a main character as chapter one left them.
+ */
+export function spread(facts, n) {
+    if (facts.length <= n) return facts;
+    const head = Math.ceil(n / 4); const tail = Math.ceil(n / 2.5); const mid = n - head - tail;
+    const middle = facts.slice(head, facts.length - tail);
+    const picked = Array.from({ length: mid }, (_, i) => middle[Math.floor((i + 0.5) * middle.length / mid)]);
+    return [...facts.slice(0, head), ...picked, ...facts.slice(facts.length - tail)];
 }
 
 /** The model call that spots the same person under two names (萧炎 / 炎帝), which matching names cannot. */
@@ -255,8 +320,11 @@ export function applyAliases(recs, groups) {
         const members = g.map(id => byId.get(id)).filter(r => r && !gone.has(r.id)).sort((a, b) => b.chunks - a.chunks);
         const [head, ...rest] = members;
         for (const r of rest) {
+            if (group(r.kind) !== group(head.kind)) continue; // a person and a place never become one
             head.aliases = [...new Set([...head.aliases, r.name, ...r.aliases])].filter(n => n !== head.name);
-            head.facts.push(...r.facts); head.chunks += r.chunks;
+            head.facts = tidyFacts([...head.facts, ...r.facts]);
+            head.cids = [...new Set([...(head.cids ?? []), ...(r.cids ?? [])])];
+            head.chunks = head.cids.length || head.chunks + r.chunks;
             head.first = Math.min(head.first, r.first); head.last = Math.max(head.last, r.last);
             gone.add(r.id);
         }
@@ -268,6 +336,7 @@ export function applyAliases(recs, groups) {
 
 const KIND_TYPE = { person: 'person', place: 'place', faction: 'faction', item: 'custom', term: 'custom', rule: 'custom', event: 'history' };
 const CAPS = { person: 40, place: 25, faction: 20, custom: 30, history: 10 };
+const MAIN = 15; // the most-mentioned records get longer entries
 
 /**
  * Pick what is worth an entry: things mentioned in at least two chunks (one in a short book), the most
@@ -281,7 +350,7 @@ export function pickRecords(recs, { chunks }) {
         if (r.chunks < min || !r.facts.length) return false;
         count[type] = (count[type] ?? 0) + 1;
         return count[type] <= CAPS[type];
-    });
+    }).map(({ cids, ...r }, i) => ({ ...r, main: i < MAIN }));
 }
 
 /**
@@ -293,7 +362,7 @@ export function pickKeys(recs) {
     const owner = new Map();
     for (const r of recs) for (const n of [r.name, ...r.aliases]) {
         const k = squash(n);
-        if (!goodName(n) || (hasCjk(n) && n.length < 2)) continue;
+        if (!goodName(n) || (hasCjk(n) && (n.length < 2 || (n.length > 8 && n !== r.name)))) continue;
         if (!owner.has(k)) owner.set(k, r.id); // recs are sorted by mentions: the first one wins
     }
     const out = new Map();
@@ -308,7 +377,7 @@ const WRITE_RULES = [
     'You write lorebook entries for SillyTavern roleplay from facts collected out of a book.',
     'Use only the facts given. Never add what you know about the book from elsewhere.',
     'Each entry is sent to the model on its own, so it starts with its subject\'s name ("萧炎是…", "Greymoor Station is…"), never "he" or "it".',
-    'Plain facts in the third person, as short as the facts allow: 40 to 200 Chinese characters, or 30 to 130 words. Identity first, then what matters in play: looks, abilities, ties to others, what they want, how they talk.',
+    'Plain facts in the third person. Records marked [main]: 150 to 250 Chinese characters, or 100 to 170 words; the others: 50 to 130 Chinese characters, or 35 to 90 words, shorter when the facts are few. Identity first, then what matters in play: looks, abilities, ties to others, what they want, how they talk.',
     'Facts carry their chapter. When something changed over the book, give the latest state and say briefly what it was before.',
     'Summarise in your own words; do not copy sentences from the book.',
     'Never write {{char}}, and never describe the player ({{user}}).',
@@ -319,8 +388,8 @@ const WRITE_RULES = [
 /** One call writes up to 8 entries. chapterTitle(i) names chapter i for the facts. */
 export function entriesPrompt(recs, { title = '', chapterTitle = (i) => `#${i + 1}` } = {}) {
     const blocks = recs.map(r => [
-        `## id ${r.id}: ${r.name}${r.aliases.length ? `（${r.aliases.slice(0, 8).join('、')}）` : ''} [${r.kind}]`,
-        ...r.facts.slice(0, 14).map(f => `- (${chapterTitle(f.ch)}) ${f.text}`),
+        `## id ${r.id}: ${r.name}${r.aliases.length ? `（${r.aliases.slice(0, 8).join('、')}）` : ''} [${r.kind}]${r.main ? ' [main]' : ''}`,
+        ...spread(r.facts, r.main ? 22 : 12).map(f => `- (${chapterTitle(f.ch)}) ${f.text}`),
     ].join('\n'));
     const user = [
         'TASK: book_entries',
@@ -352,8 +421,8 @@ export function overviewPrompt(recs, { title = '' } = {}) {
         'TASK: book_overview',
         ...(title ? [`BOOK: ${title}`] : []),
         'THE MOST IMPORTANT RECORDS:',
-        ...main.map(r => `- ${r.name} [${r.kind}]: ${r.facts.slice(0, 3).map(f => f.text).join(' ')}`),
-        ...(rules.length ? ['RULES OF THE WORLD:', ...rules.map(r => `- ${r.name}: ${r.facts.slice(0, 4).map(f => f.text).join(' ')}`)] : []),
+        ...main.map(r => `- ${r.name} [${r.kind}]: ${spread(r.facts, 4).map(f => f.text).join(' ')}`),
+        ...(rules.length ? ['RULES OF THE WORLD:', ...rules.map(r => `- ${r.name}: ${spread(r.facts, 5).map(f => f.text).join(' ')}`)] : []),
         '',
         'Write:',
         '- "overview": 3 to 5 sentences: what this world is, its tone, where the story happens and what life there is about. Name the world or the main place.',
@@ -379,10 +448,15 @@ export function readOverview(raw) {
 export function bookLore({ title, overview, rules = [], recs, written, keys }) {
     const lore = [{ type: 'overview', comment: title || 'Overview', keys: [], content: overview, constant: true }];
     for (const r of rules) lore.push({ type: 'rule', comment: r.title || 'Rule', keys: [], content: r.content, constant: true });
+    const always = new Set(rules.map(r => squash(r.title)).filter(Boolean));
+    let i = 0;
     for (const r of recs) {
         const content = written.get(r.id); const k = keys.get(r.id) ?? [];
         if (!content || !k.length) continue;
-        lore.push({ type: KIND_TYPE[r.kind] ?? 'custom', comment: r.name, keys: k, content, constant: false });
+        if (r.kind === 'rule' && [r.name, ...r.aliases].some(n => always.has(squash(n)))) continue; // already always on
+        // The book's main people and places come first when SillyTavern has to choose; and with some
+        // hundred entries, one entry must not pull in every name it mentions.
+        lore.push({ type: KIND_TYPE[r.kind] ?? 'custom', comment: r.name, keys: k, content, constant: false, order: Math.max(90, 140 - (i++)), noChain: true });
     }
     return lore;
 }

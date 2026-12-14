@@ -189,9 +189,19 @@ export async function callModel(ctx, { system, user, maxTokens, temperature }, s
             max_tokens: maxTokens,
             temperature,
         }, {}, true, signal);
-        return res?.content ?? '';
+        const content = res?.content ?? '';
+        // A thinking model (deepseek-reasoner, R1, QwQ…) can spend the whole limit thinking and answer nothing.
+        if (!String(content).trim()) throw new Error(res?.reasoning ? 'The model used all its tokens thinking and gave no answer. Pick a model that does not think first (for DeepSeek: deepseek-chat).' : 'The model gave an empty answer. If it is a thinking model, pick one that does not think first.');
+        return content;
     }
-    return await ctx.generateRaw({ prompt: user, systemPrompt: system, responseLength: maxTokens });
+    // Text completion goes through SillyTavern's own generation: Stop has to stop that too.
+    const stop = () => ctx.stopGeneration?.();
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+        const out = await ctx.generateRaw({ prompt: user, systemPrompt: system, responseLength: maxTokens });
+        if (signal?.aborted) throw new Error('Stopped.');
+        return out;
+    } finally { signal?.removeEventListener('abort', stop); }
 }
 
 /** callModel + parse; on a reply that will not parse, asks once more with a reminder. */
