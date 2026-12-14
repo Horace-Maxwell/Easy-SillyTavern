@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { apiBase } from './net.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -20,12 +21,13 @@ function body(req) {
 async function relay(req, res, kind) {
     // Only this page may use it: a custom header can't be sent cross-site without a CORS preflight, which is never answered.
     if (req.headers['x-cardsmith'] !== '1') { res.writeHead(403).end('Forbidden'); return; }
-    const { url, key, body: payload } = JSON.parse(await body(req) || '{}');
-    if (!/^https?:\/\//i.test(url || '')) { res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'The API address must start with http:// or https://' })); return; }
+    const { url: raw, key, body: payload } = JSON.parse(await body(req) || '{}');
+    const url = apiBase(raw);
+    if (!/^https?:\/\//i.test(url)) { res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'The API address must start with http:// or https://' })); return; }
     const ctl = new AbortController(); res.on('close', () => ctl.abort());
     const headers = { 'Content-Type': 'application/json' }; if (key) headers.Authorization = `Bearer ${key}`;
     try {
-        const r = await fetch(`${url.replace(/\/+$/, '')}/${kind === 'models' ? 'models' : 'chat/completions'}`,
+        const r = await fetch(`${url}/${kind === 'models' ? 'models' : 'chat/completions'}`,
             kind === 'models' ? { headers, signal: ctl.signal } : { method: 'POST', headers, body: JSON.stringify(payload), signal: ctl.signal });
         res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') || 'application/json' }).end(await r.text());
     } catch (e) {
@@ -33,7 +35,12 @@ async function relay(req, res, kind) {
     }
 }
 
+// The page is only ever opened as 127.0.0.1 or localhost. Any other Host means another site's name was
+// pointed at this computer (DNS rebinding) to use the relay from that site, so it gets nothing.
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
 const server = http.createServer(async (req, res) => {
+    if (!LOCAL_HOST.test(req.headers.host ?? '')) { res.writeHead(403).end('Forbidden'); return; }
     const u = new URL(req.url, 'http://localhost');
     try {
         if (u.pathname === '/api/ping') { res.writeHead(200).end('ok'); return; }

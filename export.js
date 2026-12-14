@@ -105,8 +105,9 @@ export function cardFromPng(png) {
 
 /** A file name that works on every system. */
 export function fileName(name, ext) {
-    const base = String(name || 'character').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'character';
-    return `${base}.${ext}`;
+    const base = String(name || 'character').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').slice(0, 80).trim() || 'character';
+    // Windows keeps these names for devices, with or without an extension: "Con.png" cannot be created.
+    return `${/^(con|prn|aux|nul|com[1-9]|lpt[1-9])\s*(\.|$)/i.test(base) ? `_${base}` : base}.${ext}`;
 }
 
 /** Browser only: a plain picture (the first letter of the name) with the card inside. */

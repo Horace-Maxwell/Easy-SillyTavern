@@ -49,15 +49,19 @@ test('builds a SillyTavern World Info file with per-type settings', () => {
         { type: 'rule', comment: 'Vials', keys: [], content: 'A vial fades.', constant: true },
         { type: 'person', comment: 'Maren', keys: ['Maren'], content: 'Maren Holt.', constant: false },
         { type: 'secret', comment: 'Teodor', keys: ['Teodor'], content: 'Teodor is alive.', constant: false },
+        { type: 'place', comment: '方舟', keys: ['方舟', 'Ark'], content: '方舟是船。', constant: false },
     ];
-    const book = worldBook(list, TEMPLATE, { cjk: true });
-    assert.deepEqual(Object.keys(book.entries), ['0', '1', '2', '3']);
-    const [ov, rule, person, secret] = Object.values(book.entries);
-    assert.equal(ov.constant, true); assert.equal(ov.position, 0);
-    assert.equal(rule.constant, true); assert.equal(rule.position, 4); assert.equal(rule.depth, 3);
+    const book = worldBook(list, TEMPLATE, { name: 'Greymoor' });
+    assert.equal(book.name, 'Greymoor');
+    assert.deepEqual(Object.keys(book.entries), ['0', '1', '2', '3', '4']);
+    const [ov, rule, person, secret, ark] = Object.values(book.entries);
+    assert.equal(ov.constant, true); assert.equal(ov.position, 0); assert.equal(ov.preventRecursion, true);
+    assert.equal(rule.constant, true); assert.equal(rule.position, 4); assert.equal(rule.depth, 3); assert.equal(rule.preventRecursion, true);
     assert.equal(person.preventRecursion, true); assert.deepEqual(person.key, ['Maren']);
-    assert.equal(secret.delay, 5);
-    assert.ok(Object.values(book.entries).every(e => e.matchWholeWords === false));
+    assert.equal(secret.delay, 8); assert.equal(secret.excludeRecursion, true);
+    assert.ok(Object.values(book.entries).every(e => e.addMemo === true), 'titles show in SillyTavern');
+    // Whole-word matching per entry: off where a Chinese keyword needs it, kept for Latin-only entries.
+    assert.equal(ark.matchWholeWords, false); assert.equal(person.matchWholeWords, null);
     assert.equal(TEMPLATE.key.length, 0, 'the template is not modified');
 });
 
@@ -75,4 +79,24 @@ test('world checks: overview, always-on count, thin worlds, one-character keys, 
     assert.match(lines([...ok, { type: 'person', comment: 'Maren Holt', keys: ['Maren'], content: 'She checks vials.', constant: false }]), /never names its subject/);
     // Always-on entries need no keywords.
     assert.doesNotMatch(lines(ok), /no keywords/);
+    // A world is shared by every character: {{char}} is an error, player traits a warning, slips in macros too.
+    assert.match(lines([...ok, { type: 'hook', comment: 'Debt', keys: ['debt'], content: 'Debt: {{char}} owes Maren.', constant: false }]), /uses \{\{char\}\}/);
+    assert.match(lines([...ok, { type: 'hook', comment: 'Fear', keys: ['the fear'], content: 'The fear: {{user}} feels lost here.', constant: false }]), /personality or feelings/);
+    assert.match(lines([...ok, { type: 'hook', comment: 'Odd', keys: ['the odd'], content: 'The odd: {{User}} pays.', constant: false }]), /lower case/);
+    // Unnamed subjects are checked for past events and customs too; overlapping keywords are flagged.
+    assert.match(lines([...ok, { type: 'history', comment: 'The Long Fog', keys: ['Long Fog'], content: 'It lasted a year.', constant: false }]), /"The Long Fog" never names/);
+    assert.match(lines([...ok, { type: 'place', comment: '灰沼车站', keys: ['灰沼车站'], content: '灰沼车站很冷。', constant: false }, { type: 'place', comment: '灰沼', keys: ['灰沼'], content: '灰沼是小镇。', constant: false }]), /inside "灰沼车站"/);
+    // Without a token count, the always-on size is estimated.
+    assert.match(lines([...ok, { type: 'rule', comment: 'Big', keys: [], content: 'word '.repeat(700), constant: true }]), /always-on entries are about \d+ tokens/);
+});
+
+test('JSON replies: Chinese “quotes” inside strings survive the repairs', async () => {
+    const { readJson } = await import('../model.js');
+    // A raw line break forces the repair path; the “…” inside the text must stay.
+    const raw = '{"entries":[{"type":"person","comment":"沈砚","keys":["沈砚"],"content":"沈砚说：“别回头。”\n他走了。",}]}';
+    assert.equal(readJson(raw).entries[0].content, '沈砚说：“别回头。”\n他走了。');
+    // Curly quotes used as JSON quotes still parse.
+    assert.deepEqual(readJson('{“a”: “b”}'), { a: 'b' });
+    // An unclosed reasoning block (cut off by the token limit) is dropped.
+    assert.deepEqual(readJson('{"x":1}<think>and then'), { x: 1 });
 });

@@ -427,7 +427,7 @@ export class CardStep {
         else if (t.dataset.cfield) c.fields[t.dataset.cfield] = t.value;
         else if (t.dataset.lore != null) {
             const e = c.lore[Number(t.dataset.lore)];
-            if (t.dataset.part === 'keys') e.keys = t.value.split(',').map(s => s.trim()).filter(Boolean);
+            if (t.dataset.part === 'keys') e.keys = t.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
             else e[t.dataset.part] = t.value;
         }
         this.save();

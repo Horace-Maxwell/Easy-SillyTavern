@@ -42,9 +42,25 @@ export async function saveWorld({ name, data }) {
     return { book };
 }
 
-/** Turn a lorebook on for every chat (SillyTavern's global lorebooks). */
+/**
+ * Turn one global lorebook on or off through SillyTavern's own lorebook picker, the way a click would.
+ * Not the /world command: that one splits names on commas, and STscript reads | and {{ }} in them.
+ * @returns {Promise<boolean>} whether the book is now in the state asked for
+ */
+async function setGlobalWorld(name, on) {
+    const wi = await import('/scripts/world-info.js');
+    const idx = (wi.world_names ?? []).indexOf(name);
+    if (idx < 0) return false;
+    const sel = globalThis.$('#world_info');
+    const val = new Set((sel.val() ?? []).map(String));
+    if (on) val.add(String(idx)); else val.delete(String(idx));
+    sel.val([...val]).trigger('change');
+    return wi.selected_world_info.includes(name) === on;
+}
+
+/** Turn a lorebook on for every chat (SillyTavern's global lorebooks). Throws if SillyTavern did not take it. */
 export async function activateWorld(book) {
-    await ctx().executeSlashCommandsWithOptions(`/world silent=true ${book}`);
+    if (!await setGlobalWorld(book, true)) throw new Error('SillyTavern did not turn the lorebook on. Turn it on in the World Info panel.');
 }
 
 /**
@@ -187,7 +203,7 @@ export async function restoreFromLog() {
     } catch (e) { console.warn('[Cardsmith] persona restore', e); }
     // global lorebooks
     for (const name of log.muted ?? []) {
-        try { await c.executeSlashCommandsWithOptions(`/world state=on silent=true ${name}`); } catch (e) { console.warn('[Cardsmith] lorebook restore', name, e); }
+        try { await setGlobalWorld(name, true); } catch (e) { console.warn('[Cardsmith] lorebook restore', name, e); }
     }
     // back to the original character and chat, then delete the throwaway chats
     try {
@@ -253,7 +269,7 @@ export async function runPlaytest({ avatar, scripts, signal, personaName = 'Trav
         pu.persona_descriptions[TEMP_AVATAR] = { description: '', position: 0 };
         await per.setUserAvatar(TEMP_AVATAR, { toastPersonaNameChange: false });
         // 3. mute global lorebooks (the card's own lorebook is bound to the character and stays on)
-        for (const name of log.muted) await c.executeSlashCommandsWithOptions(`/world state=off silent=true ${name}`);
+        for (const name of log.muted) await setGlobalWorld(name, false);
         // 4. the card
         await c.selectCharacterById(ci); await sleep(800);
         let fired = [];

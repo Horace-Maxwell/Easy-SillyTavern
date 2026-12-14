@@ -1,7 +1,7 @@
 // World Bible -> a SillyTavern lorebook (World Info) file. Pure: prompts, parsing, assembly, checks.
 import { bibleText, readJson } from './model.js';
-import { answersZh } from './card.js';
-import { checkLore, problemList } from './checks.js';
+import { answersZh, hasCjk } from './card.js';
+import { checkLore, checkMacros, describesPlayer, problemList, roughTokens } from './checks.js';
 
 // What each kind of entry is for, and how SillyTavern should insert it.
 export const TYPES = {
@@ -23,6 +23,8 @@ const RULES = [
     'Each entry is sent to the model on its own, without its title or keywords, so its content must name its subject ("Greymoor Station is…", not "It is…").',
     'Write entries as plain facts in the third person, 1 to 4 sentences, in the tone of the bible. No lists of adjectives: what it looks like, what happens there, what people do.',
     'Refer to the player as {{user}}. Never describe {{user}}\'s personality, thoughts or feelings.',
+    'Never write {{char}}: this lorebook is shared by every character the player talks to. Name people directly.',
+    'Entries are facts about the world. Never write instructions about narration, point of view or reply length into them.',
     'Keywords decide when an entry is sent: names of people and places, titles, invented words, or two-word phrases people would actually type in the chat. Never ordinary words that come up in most messages. Each keyword belongs to one entry only.',
     'Chinese keywords match inside longer words, so each must be at least two characters; add common short names and titles as extra keywords.',
     'Reply with one JSON object and nothing else.',
@@ -37,7 +39,7 @@ export function worldCorePrompt({ answers, name, problems = [] }) {
         'TASK: world_core',
         'THE WORLD BIBLE:', bibleText(answers, name, { kind: 'world' }), '',
         'Write these entries:',
-        '- 1 "overview" entry (no keywords needed; it is always sent): 3 to 5 sentences. What this world is, the tone, what life here is about, and who {{user}} is in it.',
+        '- 1 "overview" entry (no keywords needed; it is always sent): 3 to 5 sentences. What this world is, the tone, what life here is about, and in one short sentence the part a newcomer like {{user}} usually plays (a character card can still change it).',
         '- 1 or 2 "rule" entries (always sent): the ways this world differs from ours, each with what it cannot do and what it costs. Short and firm.',
         '- One "place" entry for each place in the bible: what you see and hear, who is there, one danger or opportunity. Name the people and powers found there, so their entries come up too.',
         '- One "faction" entry for each power: who leads it, what it wants, how it gets it, and what it does next if nobody stops it.',
@@ -54,18 +56,18 @@ export function worldPeoplePrompt({ answers, name, core = [], problems = [] }) {
         'TASK: world_people',
         'THE WORLD BIBLE:', bibleText(answers, name, { kind: 'world' }), '',
         'ENTRIES ALREADY WRITTEN (do not repeat them or reuse their keywords):',
-        ...core.map(e => `- ${e.type}: ${e.comment} [${e.keys.join(', ')}]`), '',
+        ...core.map(e => `- ${e.type}: ${e.comment}${e.keys?.length ? ` [${e.keys.join(', ')}]` : ' (always on)'}`), '',
         'Write these entries:',
         '- One "person" entry for each person in the bible: role, what they want, which side they are on, one speech habit (so each sounds different), one secret or soft spot.',
         '- 2 to 5 "custom" entries: money and food, customs and taboos an outsider gets wrong, the words people use. Keywords are the invented words, titles and names of customs.',
         '- 1 to 3 "history" entries: past events people still talk about, and how people disagree about them.',
         '- 1 "secret" entry: the hidden truth, who knows it, and what has to happen before it comes out. Its keywords are what someone would say when getting close to it.',
-        '- 1 to 3 "hook" entries: the troubles waiting for {{user}}, each tied to a named person, place or power.',
+        '- 1 to 3 "hook" entries: the troubles waiting for {{user}}, each tied to a named person, place or power. If the bible has an opening scene, make one hook out of it, keyed on the place or person it starts with.',
         ...(problems.length ? ['', 'A checker found these problems in the previous version; avoid them:', ...problems.map(p => `- ${p}`)] : []),
         ...(answersZh(answers) ? [LANG_ZH] : []),
         SHAPE,
     ].join('\n');
-    return { system: RULES.join('\n'), user, maxTokens: 3200, temperature: 0.65 };
+    return { system: RULES.join('\n'), user, maxTokens: 4096, temperature: 0.65 };
 }
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -84,26 +86,29 @@ export function readWorld(raw) {
 }
 
 /**
- * A SillyTavern World Info file: {entries: {uid: entry}}, built from SillyTavern's own entry template.
+ * A SillyTavern World Info file: {name, entries: {uid: entry}}, built from SillyTavern's own entry template.
  * Overview: always on, before the character. Rules: always on, at depth 3 as system, so they stay near the latest messages.
- * Secret: held back for the first 5 messages. People: don't pull in other entries (stops chains of NPCs).
+ * Neither pulls in other entries, or with recursive scan on they would bring up half the book every turn.
+ * People: don't pull in other entries (stops chains of NPCs). Secret: not before the 8th message, and never pulled in
+ * by another entry that mentions it. Chinese keywords match inside words, so they don't need whole-word matching;
+ * Latin ones keep it, so "Ark" does not fire on "dark". Titles show in SillyTavern's list (addMemo).
  */
-export function worldBook(list, template, { cjk = false } = {}) {
+export function worldBook(list, template, { name } = {}) {
     const entries = {};
     list.forEach((e, uid) => {
         const t = e.type;
         entries[uid] = {
             ...structuredClone(template), uid, key: e.keys, comment: e.comment, content: e.content,
-            constant: Boolean(e.constant),
+            constant: Boolean(e.constant), addMemo: true,
             order: t === 'overview' ? 200 : t === 'rule' ? 150 : 100,
             ...(t === 'rule' ? { position: 4, depth: 3, role: 0 } : {}),
-            ...(t === 'secret' ? { delay: 5 } : {}),
-            ...(t === 'person' ? { preventRecursion: true } : {}),
-            ...(cjk ? { matchWholeWords: false } : {}),
+            ...(t === 'overview' || t === 'rule' || t === 'person' ? { preventRecursion: true } : {}),
+            ...(t === 'secret' ? { delay: 8, excludeRecursion: true } : {}),
+            ...(e.keys?.some(hasCjk) ? { matchWholeWords: false } : {}),
             displayIndex: uid,
         };
     });
-    return { entries };
+    return { ...(name ? { name } : {}), entries };
 }
 
 /**
@@ -115,13 +120,21 @@ export function checkWorld(list, { tokens = null } = {}) {
     if (!list.some(e => e.type === 'overview')) add('lore', 'error', 'wchk.noOverview');
     const constants = list.filter(e => e.constant);
     if (constants.length > 3) add('lore', 'warn', 'wchk.manyConst', { n: constants.length });
-    if (tokens != null && tokens > 700) add('lore', 'warn', 'wchk.constTokens', { n: tokens });
+    tokens ??= constants.reduce((n, e) => n + roughTokens(e.content), 0);
+    if (tokens > 700) add('lore', 'warn', 'wchk.constTokens', { n: tokens });
     const triggered = list.filter(e => !e.constant).length;
     if (triggered < 6) add('lore', 'warn', 'wchk.fewTriggered', { n: triggered });
     checkLore(list, add);
+    for (const e of list) {
+        const name = e.comment || e.type;
+        // {{char}} becomes whichever character is open, and a world is shared by all of them.
+        if (/{{\s*char\s*}}/i.test(e.content)) add('lore', 'error', 'wchk.char', { name });
+        checkMacros(e.content, (level, key, vars) => add('lore', level, key, { ...vars, name }));
+        if (describesPlayer(e.content)) add('lore', 'warn', 'wchk.describesPlayer', { name });
+    }
     // The title and keywords are never sent, so an entry that only says "she" or "it" leaves the model guessing.
     for (const e of list) {
-        if (!['person', 'place', 'faction'].includes(e.type) || !e.comment) continue;
+        if (!['person', 'place', 'faction', 'history', 'custom'].includes(e.type) || !e.comment) continue;
         const names = [e.comment.replace(/[（(].*?[)）]/g, '').trim(), ...e.keys].filter(Boolean);
         if (!names.some(n => e.content.toLowerCase().includes(n.toLowerCase()))) add('lore', 'warn', 'wchk.noName', { name: e.comment });
     }

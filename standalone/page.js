@@ -1,9 +1,15 @@
 // The standalone page: the model connection at the top, the Story Bible below.
-import { conn, saveConn, listModels, testConnection, start, settings } from './host.js';
+import { conn, saveConn, listModels, testConnection, start, settings, connEvents, hosted, keyInSession } from './host.js';
 import { t, setLang, onLang, isZh, errText } from '../i18n.js';
 
+// The services' own OpenAI-compatible addresses (mainland China endpoints). Model names change often, so
+// apart from DeepSeek the model is left for "List models".
 const PRESETS = {
     deepseek: { url: 'https://api.deepseek.com', model: 'deepseek-chat' },
+    siliconflow: { url: 'https://api.siliconflow.cn/v1', model: '' },
+    kimi: { url: 'https://api.moonshot.cn/v1', model: '' },
+    dashscope: { url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: '' },
+    zhipu: { url: 'https://open.bigmodel.cn/api/paas/v4', model: '' },
     openrouter: { url: 'https://openrouter.ai/api/v1', model: '' },
     openai: { url: 'https://api.openai.com/v1', model: '' },
     ollama: { url: 'http://127.0.0.1:11434/v1', model: '' },
@@ -14,6 +20,8 @@ const $ = (id) => document.getElementById(id);
 const panel = $('sa-conn'); const btn = $('sa-conn-btn'); const msg = $('sa-msg');
 let said = null; // the last message, so it can be shown again in the other language
 const services = [...$('sa-preset').options];
+// Zhipu does not accept calls from web pages, so on the hosted page it is shown but cannot be picked.
+if (hosted) { const z = services.find(o => o.value === 'zhipu'); z.dataset.i18n = 'sa.p.zhipu.web'; z.disabled = true; }
 
 /** The page's own words (index.html marks them with data-i18n) in the UI language. */
 function translate() {
@@ -38,10 +46,14 @@ function label() {
 function fill() {
     $('sa-preset').value = conn.preset in PRESETS ? conn.preset : 'custom';
     $('sa-url').value = conn.url ?? ''; $('sa-key').value = conn.key ?? ''; $('sa-model').value = conn.model ?? '';
+    $('sa-remember-row').hidden = !keyInSession; $('sa-remember').checked = Boolean(conn.remember);
 }
+/** Takes what is in the boxes; a changed address, key or model has to be tested (or used) again. */
 function read() {
+    const was = [conn.url, conn.key, conn.model].join('\n');
     conn.preset = $('sa-preset').value; conn.url = $('sa-url').value.trim(); conn.key = $('sa-key').value.trim(); conn.model = $('sa-model').value.trim();
-    conn.ok = false; saveConn(); label();
+    if ([conn.url, conn.key, conn.model].join('\n') !== was) conn.ok = false;
+    saveConn(); label();
 }
 // say(key, vars, bad) for the page's own words; say(error, null, bad) for an error message.
 function say(what, vars = null, bad = false) {
@@ -56,7 +68,11 @@ $('sa-preset').addEventListener('change', () => {
     $('sa-url').value = p.url; if (p.model || $('sa-preset').value !== 'custom') $('sa-model').value = p.model;
     read(); say(p.model ? '' : 'sa.pick');
 });
-for (const id of ['sa-url', 'sa-key', 'sa-model']) $(id).addEventListener('change', read);
+// Saved as you type, so closing the window right after an edit keeps it.
+for (const id of ['sa-url', 'sa-key', 'sa-model']) { $(id).addEventListener('input', read); $(id).addEventListener('change', read); }
+$('sa-remember').addEventListener('change', () => { conn.remember = $('sa-remember').checked; saveConn(); });
+// Any model call that works shows the connection as live again.
+connEvents.addEventListener('ok', label);
 $('sa-list').addEventListener('click', async () => {
     read(); say('sa.asking');
     try {

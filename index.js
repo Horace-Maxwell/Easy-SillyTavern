@@ -112,9 +112,12 @@ class StoryBible {
     setKind(kind) {
         if (kind === this.kind) return;
         if (this.filling || this.busy || this.cardStep.working) { this.status(t('wait'), true); return; }
+        const other = this.d; const used = (d) => Object.values(d?.answers ?? {}).some(v => v?.trim()) || Boolean(d?.name?.trim());
         this.s.kind = kind; this.d = kind === 'world' ? this.s.world : this.s.draft;
         this.margin = { key: null, mode: null, items: [], loading: false, error: '' }; this.undo = {};
-        save(); this.status(''); this.renderKind(); this.renderChapter();
+        save(); this.renderKind(); this.renderChapter();
+        // Switching to an empty page looks as if the other draft is gone; say where it is.
+        this.status(!used(this.d) && used(other) ? esc(t(kind === 'world' ? 'kind.keptCard' : 'kind.keptWorld')) : '');
     }
 
     get wide() { return this.root.clientWidth >= 900; } // 11 tabs need about 80px each

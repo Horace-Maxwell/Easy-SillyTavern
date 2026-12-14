@@ -9,7 +9,27 @@ permissions:
   contents: write
 
 jobs:
+  version:
+    name: Tag matches the version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # v1.4.0 must ship 1.4.0 everywhere: the extension, the app (the updater compares this number) and Cargo.
+      - name: Compare the tag with manifest.json, tauri.conf.json and Cargo.toml
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          manifest=$(node -p "require('./manifest.json').version")
+          tauri=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          cargo=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)
+          echo "tag $tag, manifest.json $manifest, tauri.conf.json $tauri, Cargo.toml $cargo"
+          if [ "$tag" != "$manifest" ] || [ "$tag" != "$tauri" ] || [ "$tag" != "$cargo" ]; then
+            echo "::error::The tag v$tag does not match the versions in the repo (manifest.json $manifest, tauri.conf.json $tauri, Cargo.toml $cargo). Bump them, commit, and tag again."
+            exit 1
+          fi
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:

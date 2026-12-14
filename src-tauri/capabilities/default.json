@@ -1,13 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the Cardsmith page may do: call model APIs (any https address, and local ones such as Ollama and LM Studio), save files the user picks, and update itself.",
+  "description": "What the Cardsmith page may do: call model APIs at any http or https address and port (cloud services, Ollama and LM Studio on this computer, servers on the local network), save files the user picks, and update itself. The page's CSP (tauri.conf.json) allows only its own scripts.",
   "windows": ["main"],
   "permissions": [
     "core:default",
     {
       "identifier": "http:default",
-      "allow": [{ "url": "https://**" }, { "url": "http://127.0.0.1:*" }, { "url": "http://localhost:*" }]
+      "allow": [{ "url": "https://**" }, { "url": "https://*:*" }, { "url": "http://**" }, { "url": "http://*:*" }]
     },
     "dialog:allow-save",
     "fs:allow-write-file",

@@ -322,7 +322,7 @@ export const WORLD_CHAPTERS = [
     "name": "Spark",
     "cn": "灵感",
     "sub": "The world in one sentence",
-    "out": "the overview entry and the file notes",
+    "out": "the overview entry",
     "questions": [
       {
         "key": "w_spark.pitch",
@@ -356,7 +356,7 @@ export const WORLD_CHAPTERS = [
     "name": "Contract",
     "cn": "约定",
     "sub": "How stories here are told",
-    "out": "the narrator rules",
+    "out": "the tone and limits every entry keeps (narrator rules will come with world cards)",
     "questions": [
       {
         "key": "w_contract.narration",
@@ -551,7 +551,7 @@ export const WORLD_CHAPTERS = [
     "name": "Player",
     "cn": "玩家",
     "sub": "Who the player is here",
-    "out": "the scenario and hook entries",
+    "out": "the overview and hook entries",
     "questions": [
       {
         "key": "w_player.role",
@@ -579,7 +579,7 @@ export const WORLD_CHAPTERS = [
     "name": "Opening",
     "cn": "开场",
     "sub": "The first scene",
-    "out": "the first message",
+    "out": "the hook entries (a first message will come with world cards)",
     "questions": [
       {
         "key": "w_opening.scene",

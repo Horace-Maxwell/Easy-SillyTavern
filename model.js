@@ -98,14 +98,31 @@ export function fillPrompt({ chapter, answers, name, kind = 'card' }) {
 /** Pull one JSON object out of a model reply: drops reasoning tags and code fences, fixes common slips. */
 export function readJson(raw) {
     let s = String(raw ?? '');
-    s = s.replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '');
+    s = s.replace(/<(think|thinking|reasoning)>[\s\S]*?(?:<\/\1>|$)/gi, '');
     s = s.replace(/```(?:json)?/gi, '');
     const a = s.indexOf('{'); const b = s.lastIndexOf('}');
     if (a < 0 || b <= a) throw new Error('The model did not reply with JSON.');
     s = s.slice(a, b + 1);
     try { return JSON.parse(s); } catch { /* try the repairs below */ }
-    const fixed = escapeBreaksInStrings(s.replace(/[“”]/g, '"')).replace(/,\s*([}\]])/g, '$1');
-    return JSON.parse(fixed);
+    const repair = (t) => escapeBreaksInStrings(t).replace(/,\s*([}\]])/g, '$1');
+    // Chinese text quotes speech with “…” inside strings, so only touch curly quotes as a last resort,
+    // and then only where they stand in for JSON's own quotes.
+    try { return JSON.parse(repair(s)); } catch { /* curly quotes used as JSON quotes? */ }
+    return JSON.parse(repair(curlyQuotesOutsideStrings(s)));
+}
+
+/** Turn “ ” into " only where they open or close a JSON string, never inside one. */
+function curlyQuotesOutsideStrings(s) {
+    let out = ''; let open = ''; let esc = false;
+    for (const ch of s) {
+        if (open) {
+            if (esc) { esc = false; out += ch; continue; }
+            if (ch === '\\') { esc = true; out += ch; continue; }
+            if (ch === '"' || (open === '“' && ch === '”')) { open = ''; out += '"'; continue; }
+            out += ch;
+        } else if (ch === '"' || ch === '“' || ch === '”') { open = ch === '"' ? '"' : '“'; out += '"'; } else out += ch;
+    }
+    return out;
 }
 
 /** Models often put real line breaks inside JSON strings; escape those, leave the rest alone. */

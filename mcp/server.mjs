@@ -7,10 +7,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { chaptersOf } from '../chapters.js';
-import { checkCard } from '../checks.js';
-import { briefPrompt, corePrompt, openingPrompt, examplesPrompt, lorePrompt, creatorNotes, loreEntries, hasCjk } from '../card.js';
+import { checkCard, roughTokens } from '../checks.js';
+import { briefPrompt, corePrompt, openingPrompt, examplesPrompt, lorePrompt, creatorNotes, loreEntries } from '../card.js';
 import { worldCorePrompt, worldPeoplePrompt, worldBook, checkWorld, TYPES } from '../world.js';
 import { characterBook, cardJson, pngWithCard, cardFromPng, fileName } from '../export.js';
 
@@ -23,9 +24,9 @@ const template = async () => (await import('../compat.js')).entryTemplate();
 // ---------- what the tools do (pure, exported for the tests) ----------
 
 const CARD_FIELDS = ['description', 'personality', 'scenario', 'first_mes', 'mes_example', 'note'];
-const LORE = { type: 'array', description: 'Lorebook entries.', items: { type: 'object', required: ['keys', 'content'], properties: {
+const LORE = { type: 'array', description: 'Lorebook entries.', items: { type: 'object', required: ['content'], properties: {
     comment: { type: 'string', description: 'Short title (not sent to the model).' },
-    keys: { type: 'array', items: { type: 'string' }, description: 'Keywords that make SillyTavern send this entry: names, places, invented words. Never everyday words.' },
+    keys: { type: 'array', items: { type: 'string' }, description: 'Keywords that make SillyTavern send this entry: names, places, invented words. Never everyday words. Needed unless the entry is constant.' },
     content: { type: 'string', description: '1 to 4 sentences of plain fact that name their subject.' },
     constant: { type: 'boolean', description: 'Always sent. Use rarely.' },
 } } };
@@ -48,53 +49,110 @@ const STEPS = {
 };
 /** Cardsmith's own prompt for one writing step, filled with the user's answers. */
 export function instructions({ step, answers = {}, name = '', brief = '', core }) {
-    if (!STEPS[step]) throw new Error(`Unknown step "${step}". Steps: ${Object.keys(STEPS).join(', ')}.`);
-    const p = STEPS[step]({ answers, name, brief, core: core ?? (step === 'world_people' ? [] : {}) });
+    if (!Object.hasOwn(STEPS, step)) throw new Error(`Unknown step "${step}". Steps: ${Object.keys(STEPS).join(', ')}.`);
+    const p = STEPS[step]({ answers, name, brief, core: coreOf(step, core) });
     return `${p.system}\n\n${p.user}`;
 }
 
-function normLore(lore = []) {
-    return lore.map(e => ({ comment: String(e.comment ?? ''), keys: (e.keys ?? []).map(String).filter(Boolean), content: String(e.content ?? ''), constant: Boolean(e.constant), type: e.type }));
+/** "core" as the step needs it. Apps send it as an object, a list or a JSON string; world_people gets a clean list of entries. */
+function coreOf(step, core) {
+    let c = core;
+    if (typeof c === 'string') {
+        try { c = c.trim() ? JSON.parse(c) : null; } catch { throw new Error('"core" is not valid JSON. Pass the object (card) or the entries from world_core (world).'); }
+    }
+    if (step === 'world_people') return normLore(c);
+    return c && typeof c === 'object' && !Array.isArray(c) ? c : {};
 }
+
+const keyList = (k) => (Array.isArray(k) ? k : String(k ?? '').split(/[,，、]/)).map(x => String(x).trim()).filter(Boolean);
+/** Lorebook entries as a clean list: accepts a list or {entries: [...]}, keys as a list or "a, b". */
+function normLore(lore = []) {
+    const list = Array.isArray(lore) ? lore : Array.isArray(lore?.entries) ? lore.entries : [];
+    return list.filter(e => e && typeof e === 'object')
+        .map(e => ({ comment: String(e.comment ?? ''), keys: keyList(e.keys), content: String(e.content ?? ''), constant: Boolean(e.constant), type: e.type }));
+}
+const worldList = (entries) => normLore(entries).map(e => ({ ...e, type: Object.hasOwn(TYPES, e.type) ? e.type : 'custom', constant: e.type === 'overview' || e.type === 'rule' }));
 const report = (problems) => problems.length
     ? problems.map(p => `- ${p.level === 'error' ? 'ERROR' : 'warning'} (${p.field}): ${p.text}`).join('\n')
     : 'No problems found by the checks.';
 
-export const cardProblems = ({ fields = {}, lore = [], answers = {} }) => checkCard({ fields, lore: normLore(lore), answers });
-export const worldProblems = ({ entries = [] }) => checkWorld(normLore(entries).map(e => ({ ...e, type: TYPES[e.type] ? e.type : 'custom', constant: e.type === 'overview' || e.type === 'rule' })));
+// The card fields sent with every message, counted the way the card screen counts them.
+const ALWAYS_SENT = ['description', 'personality', 'scenario', 'note'];
 
-/** A free file name in the folder: "Name.png", then "Name (2).png", … */
-function freePath(dir, file) {
-    fs.mkdirSync(dir, { recursive: true });
-    const { name, ext } = path.parse(file);
-    let p = path.join(dir, file);
-    for (let i = 2; fs.existsSync(p); i++) p = path.join(dir, `${name} (${i})${ext}`);
+export const cardProblems = ({ fields = {}, lore = [], answers = {} }) =>
+    checkCard({ fields, lore: normLore(lore), answers, tokens: ALWAYS_SENT.reduce((n, k) => n + roughTokens(fields?.[k] ?? ''), 0) });
+// checkWorld counts the always-on entries itself.
+export const worldProblems = ({ entries = [] }) => checkWorld(worldList(entries));
+
+// ---------- files ----------
+
+const home = (p) => String(p).replace(/^~(?=$|[\\/])/, os.homedir());
+/** Where files go: CARDSMITH_OUT, or Downloads. The AI can pick a folder inside it, never outside. */
+const outRoot = () => path.resolve(home(process.env.CARDSMITH_OUT || path.join(os.homedir(), 'Downloads')));
+const inside = (root, p) => { const rel = path.relative(root, p); return rel === '' || !(rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)); };
+function outDir(dir) {
+    const root = outRoot();
+    const p = dir ? path.resolve(root, home(dir)) : root;
+    if (!inside(root, p)) throw new Error(`out_dir must be a folder inside ${root}.`);
     return p;
 }
-const outDir = (dir) => path.resolve((dir || process.env.CARDSMITH_OUT || path.join(os.homedir(), 'Downloads')).replace(/^~(?=$|[\\/])/, os.homedir()));
+
+/** Write a new file in the folder, never over an old one: "Name.png", then "Name (2).png", … */
+function writeNew(dir, file, bytes) {
+    const root = outRoot();
+    fs.mkdirSync(root, { recursive: true });
+    // A link inside the folder could still lead outside: check where the deepest existing folder really is.
+    let have = dir; while (!fs.existsSync(have)) have = path.dirname(have);
+    if (!inside(fs.realpathSync(root), fs.realpathSync(have))) throw new Error(`out_dir must be a folder inside ${root}.`);
+    fs.mkdirSync(dir, { recursive: true });
+    const { name, ext } = path.parse(file);
+    for (let i = 1; ; i++) {
+        const p = path.join(dir, i === 1 ? file : `${name} (${i})${ext}`);
+        try { fs.writeFileSync(p, bytes, { flag: 'wx' }); return p; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    }
+}
+
+const CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = (bytes) => { let c = 0xFFFFFFFF; for (const b of bytes) c = CRC[(c ^ b) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function pngChunk(type, data) {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0); out.write(type, 4, 'latin1'); data.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+}
+/** A plain 400x600 cover (SillyTavern's 2:3 shape) in a colour taken from the name, so cards made here don't all look alike. */
+export function coverPng(name) {
+    let h = 2166136261; for (const ch of String(name)) h = Math.imul(h ^ ch.codePointAt(0), 16777619);
+    const hue = (h >>> 0) % 360, s = 0.45, l = 0.38, a = s * Math.min(l, 1 - l);
+    const rgb = [0, 8, 4].map(n => { const k = (n + hue / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); });
+    const W = 400, H = 600;
+    const row = Buffer.alloc(1 + W * 3); for (let x = 0; x < W; x++) row.set(rgb, 1 + x * 3);
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr),
+        pngChunk('IDAT', zlib.deflateSync(Buffer.concat(Array(H).fill(row)))), pngChunk('IEND', Buffer.alloc(0))]);
+}
 
 export async function savePng({ name, fields = {}, lore = [], answers = {}, image, out_dir }) {
     if (!String(name ?? '').trim()) throw new Error('A card needs a name.');
     const entries = normLore(lore);
-    const book = characterBook(`${name} (Cardsmith)`, loreEntries(entries, await template(), { cjk: hasCjk(JSON.stringify(fields)) }));
+    const book = characterBook(`${name} (Cardsmith)`, loreEntries(entries, await template()));
     const card = cardJson({ name, fields, creatorNotes: creatorNotes(answers), book, cardsmith: { version: 1, answers, via: 'mcp' } });
-    const picture = fs.readFileSync(image ? path.resolve(image) : path.join(ROOT, 'src-tauri/icons/128x128@2x.png'));
-    const file = freePath(outDir(out_dir), fileName(name, 'png'));
-    fs.writeFileSync(file, pngWithCard(picture, card));
+    const picture = image ? fs.readFileSync(path.resolve(home(image))) : coverPng(name);
+    const file = writeNew(outDir(out_dir), fileName(name, 'png'), pngWithCard(picture, card));
     return { file, entries: entries.length, problems: cardProblems({ fields, lore, answers }) };
 }
 
 export async function saveWorld({ name, entries = [], out_dir }) {
     if (!String(name ?? '').trim()) throw new Error('A world needs a name.');
-    const list = normLore(entries).map(e => ({ ...e, type: TYPES[e.type] ? e.type : 'custom', constant: e.type === 'overview' || e.type === 'rule' }));
-    const book = worldBook(list, await template(), { cjk: hasCjk(JSON.stringify(entries)) });
-    const file = freePath(outDir(out_dir), fileName(name, 'json'));
-    fs.writeFileSync(file, JSON.stringify(book, null, 2));
+    const list = worldList(entries);
+    const book = worldBook(list, await template(), { name: String(name).trim() });
+    const file = writeNew(outDir(out_dir), fileName(name, 'json'), JSON.stringify(book, null, 2));
     return { file, entries: list.length, problems: worldProblems({ entries }) };
 }
 
 // ---------- MCP ----------
 
+const OUT_DIR = { type: 'string', description: 'Optional folder inside the output folder (Downloads, or CARDSMITH_OUT if set) to save in. Folders outside it are refused.' };
 export const TOOLS = [
     { name: 'story_bible_questions', description: 'The Story Bible: Cardsmith\'s chapters of questions for a character card or a world. Ask the user the ones they care about, and fill the rest yourself to fit.',
         inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['card', 'world'], default: 'card' } } },
@@ -103,23 +161,23 @@ export const TOOLS = [
         inputSchema: { type: 'object', required: ['step', 'answers'], properties: {
             step: { type: 'string', enum: Object.keys(STEPS) }, name: { type: 'string' }, answers: { type: 'object', description: 'Question key -> answer.' },
             brief: { type: 'string', description: 'The brief, once written (card steps after "brief").' },
-            core: { description: 'Card: the core fields written so far ({description, personality, scenario, note}). World: the entries from world_core.' } } },
+            core: { type: 'object', description: 'Card steps after "core": the core fields written so far, {"description", "personality", "scenario", "note"}. world_people: your world_core reply, {"entries": [...]}.' } } },
         run: (a) => instructions(a) },
     { name: 'check_card', description: 'Cardsmith\'s checks (rules in code) on a character card: empty fields, wrong macros, an opening that acts for the player, a description that describes the player, lorebook keys nobody types, and more. Fix every ERROR before saving.',
         inputSchema: { type: 'object', required: ['fields'], properties: { fields: FIELDS, lore: LORE, answers: { type: 'object' } } },
         run: (a) => report(cardProblems(a)) },
     { name: 'save_card_png', description: 'Save the character card as a PNG file (Character Card V2, lorebook inside), the file SillyTavern imports under Characters > Import. Runs the checks too.',
-        inputSchema: { type: 'object', required: ['name', 'fields'], properties: { name: { type: 'string' }, fields: FIELDS, lore: LORE, answers: { type: 'object', description: 'Story Bible answers, kept in the card so Cardsmith can open it again.' },
-            image: { type: 'string', description: 'Optional path to a PNG picture for the card.' }, out_dir: { type: 'string', description: 'Folder to save in. Default: Downloads.' } } },
+        inputSchema: { type: 'object', required: ['name', 'fields'], properties: { name: { type: 'string' }, fields: FIELDS, lore: LORE, answers: { type: 'object', description: 'Story Bible answers. They are saved inside the card, so they travel with it.' },
+            image: { type: 'string', description: 'Optional path to a PNG picture for the card. Without one the card gets a plain cover in a colour of its own.' }, out_dir: OUT_DIR } },
         run: async (a) => { const r = await savePng(a); return `Saved ${r.file} (${r.entries} lorebook entries).\nChecks:\n${report(r.problems)}`; } },
     { name: 'read_card_png', description: 'Read the character card inside a PNG file (to improve an existing card).',
         inputSchema: { type: 'object', required: ['path'], properties: { path: { type: 'string' } } },
-        run: ({ path: p }) => { const c = cardFromPng(fs.readFileSync(path.resolve(p))); if (!c) throw new Error('No character card in this PNG.'); return JSON.stringify(c.data ?? c, null, 1); } },
+        run: ({ path: p }) => { const c = cardFromPng(fs.readFileSync(path.resolve(home(p)))); if (!c) throw new Error('No character card in this PNG.'); return JSON.stringify(c.data ?? c, null, 1); } },
     { name: 'check_world', description: 'Cardsmith\'s checks on a world lorebook: the overview, how many entries are always on, thin worlds, weak keywords, entries that never name their subject.',
         inputSchema: { type: 'object', required: ['entries'], properties: { entries: WORLD_ENTRIES } },
         run: (a) => report(worldProblems(a)) },
     { name: 'save_world_json', description: 'Save a world as a SillyTavern World Info (lorebook) JSON file: overview and rules always on, rules near the latest messages, the secret held back, people that don\'t pull in other entries. Import it under World Info > Import.',
-        inputSchema: { type: 'object', required: ['name', 'entries'], properties: { name: { type: 'string' }, entries: WORLD_ENTRIES, out_dir: { type: 'string', description: 'Folder to save in. Default: Downloads.' } } },
+        inputSchema: { type: 'object', required: ['name', 'entries'], properties: { name: { type: 'string' }, entries: WORLD_ENTRIES, out_dir: OUT_DIR } },
         run: async (a) => { const r = await saveWorld(a); return `Saved ${r.file} (${r.entries} entries).\nChecks:\n${report(r.problems)}`; } },
 ];
 
@@ -138,9 +196,13 @@ const PROMPTS = {
 4. Call save_world_json and tell me where the file is and how to import it (World Info > Import, then turn it on).` },
 };
 
+// MCP versions this server speaks, newest first. Answer with the client's if we know it, else our newest.
+const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+
 async function handle(msg) {
-    const { method, params = {} } = msg;
-    if (method === 'initialize') return { protocolVersion: params.protocolVersion || '2025-06-18', capabilities: { tools: {}, prompts: {} }, serverInfo: { name: 'cardsmith', title: 'Cardsmith', version: VERSION },
+    const { method } = msg;
+    const params = msg.params && typeof msg.params === 'object' ? msg.params : {};
+    if (method === 'initialize') return { protocolVersion: PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0], capabilities: { tools: {}, prompts: {} }, serverInfo: { name: 'cardsmith', title: 'Cardsmith', version: VERSION },
         instructions: 'Cardsmith writes SillyTavern character cards and worlds. Use the make-character or make-world prompt, or the tools in order: story_bible_questions, writing_instructions, check_card / check_world, save_card_png / save_world_json.' };
     if (method === 'ping') return {};
     if (method === 'tools/list') return { tools: TOOLS.map(({ run, ...t }) => t) };
@@ -152,21 +214,33 @@ async function handle(msg) {
     }
     if (method === 'prompts/list') return { prompts: Object.entries(PROMPTS).map(([name, p]) => ({ name, description: p.description, arguments: p.arguments })) };
     if (method === 'prompts/get') {
-        const p = PROMPTS[params.name];
+        const p = Object.hasOwn(PROMPTS, params.name) ? PROMPTS[params.name] : null;
         if (!p) throw Object.assign(new Error(`Unknown prompt ${params.name}`), { code: -32602 });
         return { description: p.description, messages: [{ role: 'user', content: { type: 'text', text: p.text(params.arguments ?? {}) } }] };
     }
     throw Object.assign(new Error(`Method not found: ${method}`), { code: -32601 });
 }
 
+const INVALID = { id: null, error: { code: -32600, message: 'Invalid Request' } };
+/** The reply to one message, or null for a notification. Never throws. */
+async function answer(msg) {
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return INVALID;
+    if (msg.id === undefined) return null; // a notification: nothing to answer
+    try { return { id: msg.id, result: await handle(msg) }; }
+    catch (e) { return { id: msg.id, error: { code: e.code ?? -32603, message: e.message } }; }
+}
+
 export function serve(input = process.stdin, output = process.stdout) {
-    const send = (m) => output.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
+    const wrap = (m) => ({ jsonrpc: '2.0', ...m });
+    const send = (m) => output.write(`${JSON.stringify(m)}\n`);
     readline.createInterface({ input }).on('line', async (line) => {
         if (!line.trim()) return;
-        let msg; try { msg = JSON.parse(line); } catch { send({ id: null, error: { code: -32700, message: 'Parse error' } }); return; }
-        if (msg.id === undefined) return; // a notification: nothing to answer
-        try { send({ id: msg.id, result: await handle(msg) }); }
-        catch (e) { send({ id: msg.id, error: { code: e.code ?? -32603, message: e.message } }); }
+        let msg; try { msg = JSON.parse(line); } catch { send(wrap({ id: null, error: { code: -32700, message: 'Parse error' } })); return; }
+        if (!Array.isArray(msg)) { const r = await answer(msg); if (r) send(wrap(r)); return; }
+        // A batch: one array with the replies to its requests (none for notifications).
+        if (!msg.length) { send(wrap(INVALID)); return; }
+        const replies = (await Promise.all(msg.map(answer))).filter(Boolean).map(wrap);
+        if (replies.length) send(replies);
     });
 }
 

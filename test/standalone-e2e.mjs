@@ -120,7 +120,7 @@ try {
     const list = Object.values(world.entries ?? {});
     check(wdl.suggestedFilename() === 'Greymoor.json', `downloads ${wdl.suggestedFilename()}`);
     check(list.length === entries && list.filter(e => e.constant).length === 2, 'the file is a SillyTavern World Info file with 2 always-on entries');
-    check(list.some(e => e.position === 4 && e.depth === 3) && list.some(e => e.delay === 5), 'rules sit at depth 3, the secret is delayed');
+    check(list.some(e => e.position === 4 && e.depth === 3) && list.some(e => e.delay === 8), 'rules sit at depth 3, the secret is delayed');
     await idle();
     await R('[data-act="kind"][data-k="card"]').click();
     check(await page.inputValue('.cs-root input[data-act="name"]') === 'Maren Holt', 'switching back keeps the character card');

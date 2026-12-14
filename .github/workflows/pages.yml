@@ -2,9 +2,10 @@ name: Web version
 # Publishes Cardsmith's standalone page to GitHub Pages: <site>/standalone/. It calls the model straight
 # from the browser, so it works with services that allow it (CORS); the desktop app works with all of them.
 # Needs Pages turned on in the repo settings (Settings > Pages > Source: GitHub Actions).
+# Runs on a version tag (the same push that builds the desktop app), or by hand; never on a plain push to main.
 on:
   push:
-    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -18,7 +19,7 @@ concurrency:
 
 jobs:
   deploy:
-    # Skipped until Pages is turned on, so pushes to main stay green.
+    # Skipped until Pages is turned on, so tag pushes stay green.
     if: github.event_name == 'workflow_dispatch' || github.event.repository.has_pages
     runs-on: ubuntu-latest
     environment:
@@ -28,8 +29,11 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with: { node-version: 22 }
-      - run: node --test test/*.test.mjs
-      - run: node scripts/copy-web.mjs site
+      - run: npm ci && npx playwright install --with-deps chromium
+      # Nothing is published unless the page works: the unit tests, then the whole page in a real browser.
+      - run: npm test
+      - run: npm run e2e:standalone
+      - run: node scripts/copy-web.mjs site --web
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with: { path: site }

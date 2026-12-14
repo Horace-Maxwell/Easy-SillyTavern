@@ -13,7 +13,7 @@ A SillyTavern extension that also runs on its own. You answer a few questions ab
 
 ![The whole flow, from one sentence to a playtested card (sped up)](docs/demo.gif)
 
-> **Private by design.** Cardsmith only talks to the model you connected. No accounts, no servers, no telemetry.
+> **Private by design.** Cardsmith only talks to the model you connected. No accounts, no servers, no telemetry. The one exception: the desktop app asks GitHub whether a newer version is out, once each time it opens.
 
 ## Install in 30 seconds
 
@@ -35,17 +35,19 @@ Cardsmith also comes as a desktop app: no SillyTavern, no Node.js, nothing else 
 | --- | --- |
 | Mac with Apple Silicon (M1 or newer) | `Cardsmith_…_aarch64.dmg` |
 | Mac with Intel | `Cardsmith_…_x64.dmg` |
-| Windows | `Cardsmith_…_x64-setup.exe` |
-| Linux | `Cardsmith_…_amd64.AppImage` or `.deb` |
+| Windows | `Cardsmith_…_x64-setup.exe` (the `.msi` is the same app, for installing through company tools) |
+| Linux: Ubuntu, Debian, Mint | `Cardsmith_…_amd64.deb` |
+| Linux: other | `Cardsmith_…_amd64.AppImage` |
 
-Press **Connect a model** at the top and connect any service, including ones on your own computer (Ollama, LM Studio). Cards and worlds are saved where you choose. The app tells you when a new version is out.
+Press **Connect a model** at the top and connect any service, including ones on your own computer (Ollama, LM Studio) or your network. Cards and worlds are saved where you choose. The app tells you when a new version is out; if the update cannot download, get the new version from the [releases page](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/releases).
 
 The app is not signed by Apple or Microsoft yet, so the first time you open it your computer asks you to confirm:
 
-- **macOS:** open the .dmg and drag Cardsmith to Applications, then open it. When macOS says it cannot check the app, press **Done**. Open **System Settings → Privacy & Security**, scroll down to the message about Cardsmith and press **Open Anyway**, then confirm. You only do this once.
+- **macOS:** open the .dmg and drag Cardsmith to Applications, then open it. When macOS says it cannot check the app, press **Done**. Open **System Settings → Privacy & Security**, scroll down to the message about Cardsmith and press **Open Anyway**, then confirm. You only do this once. If macOS instead says Cardsmith **is damaged and can't be opened**, the file is fine: macOS says this about some downloaded apps that Apple has not signed. Open **Terminal**, run `xattr -cr /Applications/Cardsmith.app`, and open Cardsmith again.
 - **Windows:** when "Windows protected your PC" appears, press **More info**, then **Run anyway**.
+- **Linux:** on Ubuntu 24.04 and newer, use the `.deb` (`sudo apt install ./Cardsmith_…_amd64.deb`); the AppImage needs `sudo apt install libfuse2t64` first. If the window opens blank (common with NVIDIA graphics), start Cardsmith from a terminal with `WEBKIT_DISABLE_DMABUF_RENDERER=1` in front of the command, for example `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Cardsmith_…_amd64.AppImage`.
 
-Or try it in the browser, with nothing to install: [the web version](https://horace-maxwell.github.io/SillyTavern-Cardsmith/standalone/). It works with services that accept calls from web pages, such as DeepSeek, OpenRouter, SiliconFlow, Kimi and DashScope. For Zhipu, or a model on your own computer, use the desktop app.
+Or try it in the browser, with nothing to install: [the web version](https://horace-maxwell.github.io/SillyTavern-Cardsmith/standalone/). It works with services that accept calls from web pages, such as DeepSeek, OpenRouter, SiliconFlow, Kimi and DashScope. For Zhipu, or a model on your own computer, use the desktop app. The web version forgets your key when you close the tab, unless you tick **Remember the key in this browser**.
 
 ### Or run it on its own
 
@@ -53,11 +55,11 @@ Cardsmith also works without SillyTavern open, as a page on your own computer. I
 
 1. Download this repository (**Code → Download ZIP**, then unzip) or `git clone` it.
 2. Double-click **Start Cardsmith.command** on macOS or **Start Cardsmith.bat** on Windows, or run `npm start` in the folder. Your browser opens Cardsmith.
-3. Press **Connect a model** at the top. Pick DeepSeek, OpenRouter, OpenAI, Ollama, LM Studio or any OpenAI-compatible address, paste your key and press **Connect and test**.
+3. Press **Connect a model** at the top. Pick DeepSeek, SiliconFlow, Kimi, DashScope, Zhipu, OpenRouter, OpenAI, Ollama, LM Studio or any OpenAI-compatible address, paste your key and press **Connect and test**.
 
 Everything works the same, except that step 4 **downloads a PNG character card** with the lorebook inside instead of saving it. Import it in SillyTavern's character list; the first time you open the character, say Yes when it offers to import the lorebook. The PNG also works in other apps that read character cards. The key stays in your browser and goes only to the address you entered.
 
-macOS may say the .command file is from an unidentified developer. Right-click it and choose **Open**.
+The first time, macOS may refuse to open **Start Cardsmith.command** because it is from an unidentified developer. Press **Done**, open **System Settings → Privacy & Security**, scroll down to the message about it and press **Open Anyway**, then confirm. (On macOS 14 and older, right-clicking the file and choosing **Open** also works.) Or run `npm start` in the folder from Terminal.
 
 ### Or let your AI app use it (MCP)
 
@@ -67,7 +69,9 @@ Cardsmith is also an MCP server, so an AI app that supports MCP (Claude Desktop,
 { "mcpServers": { "cardsmith": { "command": "node", "args": ["/path/to/SillyTavern-Cardsmith/mcp/server.mjs"] } } }
 ```
 
-Then ask for "make-character" or "make-world" (or just say "make me a SillyTavern character with Cardsmith"). Tools: `story_bible_questions`, `writing_instructions`, `check_card`, `save_card_png`, `read_card_png`, `check_world`, `save_world_json`. Files go to your Downloads folder (set `CARDSMITH_OUT` to change it) and are never overwritten.
+On Windows, write the path with forward slashes, for example `"C:/Users/you/SillyTavern-Cardsmith/mcp/server.mjs"`: a single backslash breaks the JSON.
+
+Then just say "make me a SillyTavern character with Cardsmith" (or a world). If your app lists MCP prompts, you can also pick "make-character" or "make-world" there. Tools: `story_bible_questions`, `writing_instructions`, `check_card`, `save_card_png`, `read_card_png`, `check_world`, `save_world_json`. Files go to your Downloads folder (set `CARDSMITH_OUT` to change it; the AI can only save inside that folder) and are never overwritten. The Story Bible answers are saved inside the card, so they travel with it. A card saved without a picture gets a plain cover in a colour of its own.
 
 ## Why not just write the card by hand?
 
@@ -120,7 +124,7 @@ Switch the top of the panel from **Character card** to **World**. The World Bibl
 - Places, powers, people, customs, past events and hooks are sent only when they come up in the chat. People don't pull in other entries, and the secret is held back for the first few messages.
 - Checks in code flag ordinary keywords, Chinese keywords of one character, too many always-on entries, and entries that never name their subject (titles and keywords are not sent to the model).
 
-Inside SillyTavern, **Save to SillyTavern** adds it to your lorebooks and **Turn it on for every chat** makes it an active world, so any character can use it. **Download as .json** gives a standard World Info file that SillyTavern, RisuAI and Agnai import.
+Inside SillyTavern, **Save to SillyTavern** adds it to your lorebooks and **Turn it on for every chat** makes it an active world, so any character can use it. **Download as .json** gives a standard World Info file that SillyTavern and RisuAI import.
 
 ## FAQ
 

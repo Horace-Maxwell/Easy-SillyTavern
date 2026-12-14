@@ -14,7 +14,9 @@ export function problemList() {
 const KNOWN_MACROS = new Set(['char', 'user', 'random', 'pick', 'roll', 'time', 'date', 'weekday', 'idle_duration', 'original', 'persona', 'description', 'personality', 'scenario', 'mesexamples', 'newline', 'trim', 'noop', 'lastmessage', 'input']);
 // Words that show up in most roleplay messages; as lorebook keywords they make an entry fire almost every turn.
 const COMMON = 'boat ship sea shore beach water rain wind storm tide fog fire flame lamp candle light dark night day morning evening door window room house home stairs stair floor wall table chair bed kitchen hand hands face eyes voice head heart blood letter book paper name word words man woman people town village city road street forest tree sky moon sun star god death dead life love friend brother sister mother father child king queen guard soldier sword gun money food drink tea coffee knife key box bag coat cold warm old new'.split(' ');
-const STOP_KEYS = new Set([...COMMON, 'the', 'a', 'an', 'he', 'she', 'it', 'they', 'you', 'i', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'is', 'was', 'night', 'day', 'man', 'woman', 'house', 'door', 'room', 'water', 'light', 'time', '他', '她', '你', '我', '的']);
+// The same for Chinese: two-character words that turn up in most roleplay messages.
+const COMMON_ZH = '记忆 秘密 真相 车站 酒馆 城市 街道 先生 小姐 大人 老板 规矩 房间 门口 窗户 桌子 床上 晚上 早上 今天 明天 时间 地方 东西 事情 问题 朋友 家人 父亲 母亲 哥哥 姐姐 孩子 男人 女人 名字 声音 眼睛 手里 心里 身体 衣服 钱包 食物 喝酒 吃饭 睡觉 走路 说话 回家 出门 世界 国家 王国 国王 士兵 守卫 魔法 力量 战斗 危险 安全 森林 大海 天空 月亮 太阳 雨水 火焰 黑暗 光明 生命 死亡 爱情 学校 老师 学生 医生 警察 公司 工作 手机 电话'.split(' ');
+const STOP_KEYS = new Set([...COMMON, ...COMMON_ZH, 'the', 'a', 'an', 'he', 'she', 'it', 'they', 'you', 'i', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'is', 'was', 'night', 'day', 'man', 'woman', 'house', 'door', 'room', 'water', 'light', 'time', '他', '她', '你', '我', '的']);
 
 /** A lorebook keyword so ordinary it would fire on almost every message. */
 export const commonKey = (k) => { const low = String(k).toLowerCase().trim(); return STOP_KEYS.has(low) || /^[a-z]+ing$/.test(low) || (!/[㐀-鿿]/.test(low) && low.length < 3); };
@@ -48,13 +50,7 @@ export function checkCard({ fields, lore = [], answers = {}, tokens = null }) {
 
     // macros
     for (const [k, v] of Object.entries(f)) {
-        if (typeof v !== 'string') continue;
-        for (const m of v.matchAll(/{{\s*([^}]+?)\s*}}/g)) {
-            const name = m[1].split(/[:\s]/)[0];
-            if (name !== name.toLowerCase() && KNOWN_MACROS.has(name.toLowerCase())) add(k, 'error', 'chk.macroCase', { m: m[0], n: name.toLowerCase() });
-            else if (!KNOWN_MACROS.has(name.toLowerCase())) add(k, 'warn', 'chk.macroUnknown', { m: m[0] });
-        }
-        if (/(^|[^{]){(char|user)}(?!})/i.test(v)) add(k, 'error', 'chk.singleBrace');
+        if (typeof v === 'string') checkMacros(v, (level, key, vars) => add(k, level, key, vars));
     }
 
     // first message
@@ -80,10 +76,7 @@ export function checkCard({ fields, lore = [], answers = {}, tokens = null }) {
         // "{{user}} is shy" describes the player; "once {{user}} has come often" is about what they do, so it is fine.
         // "{{user}} is shy", "{{user}} feels lost": the player's traits. Roles ("{{user}} is the courier"), clauses
         // like "when {{user}} is nervous" and negations ("从不揣测{{user}}心里") are fine.
-        const describes = [...d.matchAll(/(\b\w+\s+)?{{user}}\s+(?:is|feels|thinks|looks|seems)\s+(?!(?:a|an|the|his|her|their|one|in|at|on|here|there|not|\w+ing)\b)(\w+)/gi)]
-            .some(m => !/^(?:when|if|once|after|until|before|whenever|while|as|unless)\s+$/i.test(m[1] || ''))
-            || [...d.matchAll(/(.{0,4}){{user}}(?:觉得|感到|心里|内心|性格|长相)/g)].some(m => !/[不没别莫]|揣测|在乎/.test(m[1]));
-        if (describes) add('description', 'warn', 'chk.describesPlayer');
+        if (describesPlayer(d)) add('description', 'warn', 'chk.describesPlayer');
         const nevers = (outsideQuotes(d).match(/\b(never|do not|don't|must not)\b|绝不|从不|不许|不要|不能/gi) || []).length;
         if (nevers > 3) add('description', 'warn', 'chk.nevers', { n: nevers });
     }
@@ -106,6 +99,32 @@ export function checkCard({ fields, lore = [], answers = {}, tokens = null }) {
     return p;
 }
 
+/** Macro slips in one text: {{Char}}, {{nme}}, {user}. report(level, key, vars). */
+export function checkMacros(v, report) {
+    for (const m of String(v ?? '').matchAll(/{{\s*([^}]+?)\s*}}/g)) {
+        const name = m[1].split(/[:\s]/)[0];
+        if (name !== name.toLowerCase() && KNOWN_MACROS.has(name.toLowerCase())) report('error', 'chk.macroCase', { m: m[0], n: name.toLowerCase() });
+        else if (!KNOWN_MACROS.has(name.toLowerCase())) report('warn', 'chk.macroUnknown', { m: m[0] });
+    }
+    if (/(^|[^{]){(char|user)}(?!})/i.test(v)) report('error', 'chk.singleBrace');
+}
+
+/**
+ * Whether a text sets the player's traits: "{{user}} is shy", "{{user}} feels lost", "{{user}}性格…".
+ * Roles ("{{user}} is the courier"), clauses like "when {{user}} is nervous" and negations ("从不揣测{{user}}心里") are fine.
+ */
+export function describesPlayer(d) {
+    return [...String(d ?? '').matchAll(/(\b\w+\s+)?{{user}}\s+(?:is|feels|thinks|looks|seems)\s+(?!(?:a|an|the|his|her|their|one|in|at|on|here|there|not|\w+ing)\b)(\w+)/gi)]
+        .some(m => !/^(?:when|if|once|after|until|before|whenever|while|as|unless)\s+$/i.test(m[1] || ''))
+        || [...String(d ?? '').matchAll(/(.{0,4}){{user}}(?:觉得|感到|心里|内心|性格|长相)/g)].some(m => !/[不没别莫]|揣测|在乎/.test(m[1]));
+}
+
+/** A rough token count without a tokenizer: one per CJK character, one per four other characters. */
+export function roughTokens(s) {
+    const t = String(s ?? ''); const cjk = (t.match(/[　-鿿가-힯]/g) ?? []).length;
+    return cjk + Math.ceil((t.length - cjk) / 4);
+}
+
 /** Keyword and content checks for lorebook entries, shared by character cards and worlds. Always-on entries need no keywords. */
 export function checkLore(lore, add, field = 'lore') {
     const seen = new Map();
@@ -113,6 +132,8 @@ export function checkLore(lore, add, field = 'lore') {
         const name = e.comment || { t: 'chk.entryN', v: { n: i + 1 } };
         const label = e.comment || `Entry ${i + 1}`;
         if (!e.content?.trim()) add(field, 'error', 'lore.empty', { name });
+        // Each triggered entry costs its whole length every time it fires.
+        else if (!e.constant && roughTokens(e.content) > 250) add(field, 'warn', 'lore.long', { name, n: roughTokens(e.content) });
         if (e.constant) return;
         if (!e.keys?.length) add(field, 'error', 'lore.noKeysErr', { name });
         for (const k of e.keys || []) {
@@ -127,6 +148,19 @@ export function checkLore(lore, add, field = 'lore') {
         if (e.keys?.length && !e.keys.some(typed)) add(field, 'error', 'lore.descriptive', { name, k: e.keys[0] });
         else for (const k of e.keys || []) if (!typed(k)) add(field, 'warn', 'lore.tooLong', { name, k });
     });
+    // A keyword inside another entry's keyword ("灰沼" in "灰沼车站", "Teodor" in "Teodor's house") fires both entries
+    // whenever the longer one is typed. Chinese matches inside words; other keywords only as whole words.
+    const keyed = lore.map((e, i) => ({ name: e.comment || { t: 'chk.entryN', v: { n: i + 1 } }, keys: e.constant ? [] : (e.keys || []).map(k => k.toLowerCase().trim()).filter(Boolean) }));
+    const reported = new Set();
+    for (const a of keyed) for (const b of keyed) {
+        if (a === b) continue;
+        for (const k of a.keys) for (const long of b.keys) {
+            if (k === long || b.keys.includes(k) || !long.includes(k)) continue;
+            const inside = /[㐀-鿿]/.test(k) || new RegExp(`(^|[^\\p{L}\\p{N}])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(long);
+            const id = `${k}|${long}`;
+            if (inside && !reported.has(id)) { reported.add(id); add(field, 'warn', 'lore.overlap', { a: a.name, name: b.name, k, long }); }
+        }
+    }
 }
 
 const NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };

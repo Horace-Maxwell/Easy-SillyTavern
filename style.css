@@ -26,8 +26,10 @@
 @media (prefers-reduced-motion: reduce) { .cs-root .fa-spin { animation: none; } }
 .cs-grow { flex: 1; }
 
-.cs-kind { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
-.cs-kind .menu_button { margin: 0; }
+.cs-kind { display: inline-flex; flex-wrap: wrap; margin: 0 0 8px; border: 1px solid var(--cs-border); border-radius: 5px; overflow: hidden; }
+.cs-kind .menu_button { margin: 0; border: 0; border-radius: 0; opacity: 0.7; }
+.cs-kind .menu_button + .menu_button { border-left: 1px solid var(--cs-border); }
+.cs-kind .menu_button[aria-checked="true"] { opacity: 1; font-weight: 600; }
 .cs-head { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; }
 .cs-name { display: flex; flex-direction: column; gap: 4px; flex: 1 1 240px; font-size: 0.9em; color: var(--cs-dim); }
 .cs-name input { margin: 0; font-size: 1.1em; color: var(--cs-text); }
@@ -133,7 +135,10 @@ details.cs-field > summary { cursor: pointer; padding: 4px 0; }
 .cs-lore { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 4px; padding: 6px; margin: 4px 0; border: 1px solid var(--cs-border); border-radius: 5px; }
 .cs-lore input { margin: 0; }
 .cs-lore textarea { grid-column: 1 / -1; margin: 0; }
-.cs-lore .cs-link { justify-self: start; }
+.cs-lore .cs-link { grid-column: -2 / -1; justify-self: end; }
+.cs-lore:has(.cs-type) { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.4fr); }
+.cs-lore .cs-type { margin: 0; width: auto; }
+.cs-lore .cs-toggle { grid-column: 1 / -2; }
 .cs-narrow .cs-lore { grid-template-columns: 1fr; }
 .cs-problems { margin: 4px 0; padding-left: 18px; }
 .cs-problems li { margin: 3px 0; }

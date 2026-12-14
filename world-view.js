@@ -1,7 +1,6 @@
 // The last step of the World Bible: write the lorebook -> check -> save it into SillyTavern or download it.
 import { askJson } from './model.js';
-import { hasCjk } from './card.js';
-import { TYPE_ORDER, worldCorePrompt, worldPeoplePrompt, readWorld, worldBook, checkWorld } from './world.js';
+import { TYPES, TYPE_ORDER, worldCorePrompt, worldPeoplePrompt, readWorld, worldBook, checkWorld } from './world.js';
 import { saveWorld, activateWorld, entryTemplate } from './compat.js';
 import { downloadFile, fileName } from './export.js';
 import { t, errText } from './i18n.js';
@@ -25,7 +24,6 @@ export class WorldStep {
         return this.d.world;
     }
     get name() { return this.d.name?.trim() || t('unnamed.world'); }
-    get cjk() { return hasCjk(Object.values(this.d.answers).join(' ')); }
     save() { ctx().saveSettingsDebounced(); }
 
     render(el) {
@@ -60,6 +58,7 @@ export class WorldStep {
                 </div>
                 ${this.loadingHtml(1)}
                 ${this.notice ? `<p class="cs-notice" role="alert">${this.notice}</p>` : ''}
+                ${this.confirming ? `<p class="cs-notice" role="alert">${t('ws.confirmRewrite')}</p>` : ''}
                 ${has ? this.entriesHtml() : ''}
             </section>
 
@@ -97,6 +96,7 @@ export class WorldStep {
             return `<h5 class="cs-group">${esc(t(`type.${type}`))} <span class="cs-dim">${esc(t(`type.${type}.help`))}</span></h5>
                 ${idx.map(i => { const e = lore[i]; return `<div class="cs-lore">
                     <input class="text_pole" id="cs-l-${i}-comment" data-lore="${i}" data-part="comment" value="${esc(e.comment)}" aria-label="${t('lore.title')}">
+                    <select class="text_pole cs-type" id="cs-l-${i}-type" data-lore="${i}" data-part="type" aria-label="${t('lore.type')}">${TYPE_ORDER.map(k => `<option value="${k}" ${k === e.type ? 'selected' : ''}>${esc(t(`type.${k}`))}</option>`).join('')}</select>
                     <input class="text_pole" id="cs-l-${i}-keys" data-lore="${i}" data-part="keys" value="${esc(e.keys.join(', '))}" aria-label="${t('lore.keys')}" title="${t('lore.keys')}" placeholder="${t(e.constant ? 'lore.noKeys' : 'lore.keys')}">
                     <textarea class="text_pole" rows="3" id="cs-l-${i}-content" data-lore="${i}" data-part="content" aria-label="${t('lore.text')}">${esc(e.content)}</textarea>
                     <label class="cs-toggle" title="${t('lore.always.title')}"><input type="checkbox" id="cs-l-${i}-constant" data-lore="${i}" data-part="constant" ${e.constant ? 'checked' : ''}> ${t('lore.always')}</label>
@@ -139,12 +139,14 @@ export class WorldStep {
             const core = await askJson(ctx(), worldCorePrompt(base), readWorld, signal);
             step(t('run.worldPeople'));
             const rest = await askJson(ctx(), worldPeoplePrompt({ ...base, core }), readWorld, signal);
-            this.w.lore = [...core, ...rest.filter(e => e.type !== 'overview')];
-            this.w.saved = null;
+            // The second call writes triggered entries only; an overview or rule from it would add another always-on entry.
+            const more = rest.filter(e => e.type !== 'overview').map(e => (e.type === 'rule' ? { ...e, type: 'custom', constant: false } : e)).filter(e => e.keys.length);
+            this.w.lore = [...core, ...more];
+            this.w.saved = null; this.w.edited = false;
         }, 1);
     }
 
-    async book() { return worldBook(this.w.lore, await entryTemplate(), { cjk: this.cjk }); }
+    async book() { return worldBook(this.w.lore, await entryTemplate(), { name: this.w.saved?.book || this.name }); }
 
     saveIt() {
         return this.run(t('run.saving'), async (_signal, step) => {
@@ -157,6 +159,7 @@ export class WorldStep {
 
     async update(book) {
         await ctx().saveWorldInfo(book, await this.book(), true);
+        await ctx().updateWorldInfoList?.();
         return { book };
     }
 
@@ -168,21 +171,36 @@ export class WorldStep {
 
     onClick(btn) {
         const act = btn.dataset.cact; const w = this.w;
+        // Writing again replaces every entry; after hand edits, ask for a second click first.
+        if ((act === 'write' || act === 'fix') && w.lore.length && w.edited && this.confirming !== act) { this.confirming = act; this.render(); return; }
+        if (act !== 'stop') this.confirming = '';
         if (act === 'write') this.write();
         else if (act === 'fix') this.write(checkWorld(w.lore, { tokens: this.constTokens }).map(p => p.text));
         else if (act === 'save') this.saveIt();
         else if (act === 'json') this.downloadJson();
         else if (act === 'activate') this.run(t('run.turningOn'), async () => { await activateWorld(w.saved.book); w.saved.active = true; }, 3);
         else if (act === 'stop') this.ctl?.abort();
-        else if (act === 'lore-add') { w.lore.push({ type: 'custom', comment: t('lore.new'), keys: [], content: '', constant: false }); this.save(); this.render(); }
-        else if (act === 'lore-del') { w.lore.splice(Number(btn.dataset.i), 1); this.save(); this.render(); }
+        else if (act === 'lore-add') {
+            w.lore.push({ type: 'custom', comment: t('lore.new'), keys: [], content: '', constant: false }); w.edited = true; this.save(); this.render();
+            // Entries are grouped by kind, so the new one may land above the button: take the user to it.
+            const n = this.el.querySelector(`#cs-l-${w.lore.length - 1}-comment`); n?.scrollIntoView({ block: 'center', behavior: 'smooth' }); n?.focus({ preventScroll: true }); n?.select();
+        }
+        else if (act === 'lore-del') { w.lore.splice(Number(btn.dataset.i), 1); w.edited = true; this.save(); this.render(); }
         else if (act === 'goto') this.el.querySelector(`#cs-step-${btn.dataset.n}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }
 
     onInput(t) {
         const e = this.w.lore[Number(t.dataset.lore)]; if (!e) return;
+        this.w.edited = true;
         if (t.dataset.part === 'keys') e.keys = t.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
         else if (t.dataset.part === 'constant') { e.constant = t.checked; this.save(); this.render(); return; }
+        else if (t.dataset.part === 'type') {
+            // Overview and rules are always on; moving an entry out of them makes it keyword-triggered again.
+            const was = TYPES[e.type] && (e.type === 'overview' || e.type === 'rule');
+            e.type = t.value;
+            if (e.type === 'overview' || e.type === 'rule') e.constant = true; else if (was) e.constant = false;
+            this.save(); this.render(); return;
+        }
         else e[t.dataset.part] = t.value;
         this.save();
     }

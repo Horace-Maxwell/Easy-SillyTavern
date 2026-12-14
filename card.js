@@ -132,7 +132,7 @@ export function readLore(raw) {
     const list = Array.isArray(j) ? j : (j.entries ?? []);
     const out = list.map(e => ({
         comment: str(e.comment ?? e.title),
-        keys: (Array.isArray(e.keys) ? e.keys : String(e.keys ?? '').split(',')).map(k => String(k).trim()).filter(Boolean),
+        keys: (Array.isArray(e.keys) ? e.keys : String(e.keys ?? '').split(/[,，、]/)).map(k => String(k).trim()).filter(Boolean),
         content: str(e.content),
     })).filter(e => e.content && e.keys.length);
     if (!out.length) throw new Error('The model returned no usable lorebook entries.');
@@ -152,14 +152,19 @@ export function creatorNotes(answers) {
     return lines.join('\n\n');
 }
 
-/** Lorebook entries in SillyTavern's format, starting from its own entry template. */
-export function loreEntries(lore, template, { cjk = false } = {}) {
+/**
+ * Lorebook entries in SillyTavern's format, starting from its own entry template.
+ * Whole-word matching is decided per entry from its own keywords: Chinese ones match inside words, so they turn it off;
+ * Latin ones keep it, so "Ark" does not fire on "dark". (The old book-wide cjk option is no longer needed.)
+ */
+export function loreEntries(lore, template) {
     const entries = {};
     lore.forEach((e, uid) => {
         entries[uid] = {
-            ...structuredClone(template), uid, key: e.keys, comment: e.comment, content: e.content,
-            ...(cjk ? { matchWholeWords: false } : {}),
+            ...structuredClone(template), uid, key: e.keys, comment: e.comment, content: e.content, addMemo: true,
+            ...(e.keys?.some(hasCjk) ? { matchWholeWords: false } : {}),
             ...(e.constant ? { constant: true } : {}),
+            displayIndex: uid,
         };
     });
     return { entries };

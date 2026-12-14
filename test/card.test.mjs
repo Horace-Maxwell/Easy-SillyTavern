@@ -55,7 +55,7 @@ test('lorebook: common keys, shared keys, no keys; token budget', () => {
 test('readers and assembly', () => {
     assert.deepEqual(readLore('{"entries":[{"comment":"A","keys":"lamp, ledger","content":"c"},{"comment":"bad","keys":[],"content":"x"}]}'), [{ comment: 'A', keys: ['lamp', 'ledger'], content: 'c' }]);
     assert.throws(() => readCore('{"personality":"x"}'), /description/);
-    const book = loreEntries([{ comment: 'A', keys: ['灯'], content: 'c' }], { key: [], content: '', order: 100 }, { cjk: true });
+    const book = loreEntries([{ comment: 'A', keys: ['灯'], content: 'c' }], { key: [], content: '', order: 100 });
     assert.equal(book.entries[0].matchWholeWords, false); assert.equal(book.entries[0].order, 100); assert.deepEqual(book.entries[0].key, ['灯']);
     assert.match(creatorNotes({ 'spark.idea': 'A keeper.' }), /A keeper\.[\s\S]*Cardsmith/);
     assert.match(briefPrompt({ answers: { 'spark.idea': 'A keeper.' }, name: 'E' }).user, /^TASK: brief/);

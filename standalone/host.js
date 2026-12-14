@@ -3,30 +3,60 @@
 // saving (a PNG card file to import into SillyTavern) and the playtest (a small prompt of our own).
 import { cardJson, characterBook, cardPng, downloadFile, fileName } from '../export.js';
 import { buildMessages } from './chat.js';
-import { blockedMessage, unreachableMessage } from './net.js';
+import { apiBase, blockedMessage, unreachableMessage, isScopeError, scopeMessage, LOOPBACK } from './net.js';
 import { isZh, t, tOr } from '../i18n.js';
 
-const STORE = 'cardsmith.settings'; const CONN = 'cardsmith.connection';
+const STORE = 'cardsmith.settings'; const CONN = 'cardsmith.connection'; const KEY = 'cardsmith.key';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 export const settings = { cardsmith: read(STORE, undefined) };
 if (!settings.cardsmith) delete settings.cardsmith;
+// Written 400 ms after the last change; on closing, only a write still pending is flushed, so an idle
+// second tab does not overwrite what was saved in another one.
 let saveTimer = null;
-const saveSettings = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => localStorage.setItem(STORE, JSON.stringify(settings.cardsmith ?? {})), 400); };
-addEventListener('beforeunload', () => { clearTimeout(saveTimer); localStorage.setItem(STORE, JSON.stringify(settings.cardsmith ?? {})); });
+const flush = () => { saveTimer = null; localStorage.setItem(STORE, JSON.stringify(settings.cardsmith ?? {})); };
+const saveSettings = () => { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 400); };
+addEventListener('beforeunload', () => { if (saveTimer !== null) { clearTimeout(saveTimer); flush(); } });
+
+const here = globalThis.location ?? { protocol: '', hostname: 'localhost' };
+const tauri = Boolean(globalThis.__TAURI__);
+/** The hosted web page (GitHub Pages), as opposed to the desktop app or "Start Cardsmith" on this computer. */
+export const hosted = !tauri && !LOOPBACK.test(here.hostname);
+/**
+ * On a shared https site every page of the same owner shares this browser's storage (all of someone's
+ * github.io pages are one origin), so there the key is kept for this tab only, unless the user ticks
+ * "Remember the key in this browser".
+ */
+export const keyInSession = hosted && here.protocol === 'https:';
+const session = {
+    get: () => { try { return sessionStorage.getItem(KEY) ?? ''; } catch { return ''; } },
+    set: (v) => { try { if (v) sessionStorage.setItem(KEY, v); else sessionStorage.removeItem(KEY); } catch { /* storage is off */ } },
+};
 
 export const conn = read(CONN, { preset: 'deepseek', url: 'https://api.deepseek.com', key: '', model: 'deepseek-chat' });
-export const saveConn = () => localStorage.setItem(CONN, JSON.stringify(conn));
+export function saveConn() {
+    if (!keyInSession || conn.remember) { localStorage.setItem(CONN, JSON.stringify(conn)); if (keyInSession) session.set(''); return; }
+    const { key, ...rest } = conn;
+    localStorage.setItem(CONN, JSON.stringify(rest)); session.set(key ?? '');
+}
+// A key left in this site's storage by an older version moves to the tab's storage.
+if (keyInSession && !conn.remember) { conn.key = session.get() || conn.key || ''; saveConn(); }
 const connected = () => Boolean(conn.url && conn.model);
+/** Fires "ok" when a model call works, so the page can show the connection as live again. */
+export const connEvents = new EventTarget();
 
 // Served by standalone/serve.mjs, requests go through it (no CORS trouble, the key stays on this machine).
+// The relay only ever runs on this computer, so the hosted page does not look for it.
 let viaServer = null;
 async function useServer() {
-    if (viaServer === null) { try { viaServer = (await fetch('/api/ping')).ok; } catch { viaServer = false; } }
+    if (viaServer === null) {
+        if (hosted) viaServer = false;
+        else { try { const r = await fetch('/api/ping'); viaServer = r.ok && (await r.text()).trim() === 'ok'; } catch { viaServer = false; } }
+    }
     return viaServer;
 }
 
 async function api(path, body, signal) {
-    const url = conn.url.replace(/\/+$/, '');
+    const url = apiBase(conn.url);
     const target = `${url}/${path === 'models' ? 'models' : 'chat/completions'}`;
     const headers = { 'Content-Type': 'application/json' }; if (conn.key) headers.Authorization = `Bearer ${conn.key}`;
     const init = path === 'models' ? { headers, signal } : { method: 'POST', headers, body: JSON.stringify(body), signal };
@@ -34,7 +64,11 @@ async function api(path, body, signal) {
     let res;
     if (globalThis.__TAURI__?.http) {
         // The desktop app: the request is made by the app itself (Rust), so no CORS, and local models work too.
-        try { res = await globalThis.__TAURI__.http.fetch(target, init); } catch (e) { if (signal?.aborted) throw e; throw new Error(unreachableMessage(url, String(e?.message ?? e), zh)); }
+        try { res = await globalThis.__TAURI__.http.fetch(target, init); } catch (e) {
+            if (signal?.aborted) throw e;
+            const detail = String(e?.message ?? e);
+            throw new Error(isScopeError(detail) ? scopeMessage(url, zh) : unreachableMessage(url, detail, zh));
+        }
     } else if (await useServer()) {
         res = await fetch(`/api/${path === 'models' ? 'models' : 'chat'}`, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-Cardsmith': '1' }, body: JSON.stringify({ url, key: conn.key, body }) });
     } else {
@@ -50,11 +84,12 @@ async function api(path, body, signal) {
 
 /** One chat completion. Takes Cardsmith's {system, user} prompts, or ready-made messages. */
 async function chat({ system, user, messages, maxTokens, temperature }, signal) {
-    if (!connected()) throw new Error('No model is connected yet. Open "Model" at the top and connect one.');
+    if (!connected()) throw new Error('No model is connected yet. Press "Connect a model" at the top.');
     const j = await api('chat', {
         model: conn.model, stream: false, max_tokens: maxTokens, temperature,
         messages: messages ?? [{ role: 'system', content: system }, { role: 'user', content: user }],
     }, signal);
+    if (!conn.ok) { conn.ok = true; saveConn(); connEvents.dispatchEvent(new Event('ok')); }
     return String(j.choices?.[0]?.message?.content ?? j.choices?.[0]?.text ?? '');
 }
 
@@ -63,16 +98,20 @@ export async function listModels() {
     return (j.data ?? j.models ?? []).map(m => m.id ?? m.name).filter(Boolean).sort();
 }
 
+// No temperature (some reasoning models refuse one), and room for a model that thinks before it answers.
 export async function testConnection() {
-    const reply = await chat({ system: 'Reply with the single word OK.', user: 'Say OK.', maxTokens: 20, temperature: 0 });
+    const reply = await chat({ system: 'Reply with the single word OK.', user: 'Say OK.', maxTokens: 120 });
     return reply.trim();
 }
 
 // ---------- saving: a PNG card file ----------
 
-// In the desktop app downloadFile asks where to save; closing that window means nothing was saved.
-async function saved(pending) {
-    if (pending && await pending === null) throw new Error('Not saved: the save window was closed. Press the button again to save.');
+// In the desktop app downloadFile asks where to save and returns the path; closing that window means
+// nothing was saved. The name reported is the one the user picked, not the one suggested.
+async function saved(pending, file) {
+    const where = await pending;
+    if (where === null) throw new Error('Not saved: the save window was closed. Press the button again to save.');
+    return typeof where === 'string' && where ? where.split(/[\\/]/).pop() || file : file;
 }
 
 /** Same shape as compat.js saveCard, but the "saved card" is a file in the Downloads folder. */
@@ -80,15 +119,15 @@ export async function saveCard({ name, fields, creatorNotes, lore, cardsmith }) 
     const { entryTemplate } = await import('../compat.js');
     const book = characterBook(`${name} (Cardsmith)`, lore(await entryTemplate()));
     const card = cardJson({ name, fields, creatorNotes, book, cardsmith });
-    const file = fileName(name, 'png');
-    await saved(downloadFile(await cardPng(name, card), file, 'image/png'));
+    const suggested = fileName(name, 'png');
+    const file = await saved(downloadFile(await cardPng(name, card), suggested, 'image/png'), suggested);
     return { name, avatar: null, book: book.name, file };
 }
 
 /** A world is a lorebook file: SillyTavern names the lorebook after the file when it is imported. */
 export async function saveWorld({ name, data }) {
-    const file = fileName(name, 'json');
-    await saved(downloadFile(new TextEncoder().encode(JSON.stringify(data, null, 2)), file, 'application/json'));
+    const suggested = fileName(name, 'json');
+    const file = await saved(downloadFile(new TextEncoder().encode(JSON.stringify(data, null, 2)), suggested, 'application/json'), suggested);
     return { book: name, file };
 }
 

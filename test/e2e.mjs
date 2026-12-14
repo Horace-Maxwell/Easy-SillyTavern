@@ -157,7 +157,8 @@ try {
     ok('"New card" starts an empty Story Bible and keeps the saved character', fresh.answers === 0 && fresh.kept, JSON.stringify(fresh));
     // A world: World Bible -> lorebook -> saved as a SillyTavern lorebook, then turned on for every chat.
     await page.locator('.cs-root [data-act="kind"][data-k="world"]').click();
-    await page.fill('.cs-root [data-act="name"]', 'Greymoor');
+    // A name with a comma, a space and Chinese: /world would split it; the picker must not.
+    await page.fill('.cs-root [data-act="name"]', 'Greymoor, 灰沼 Station');
     await page.fill('.cs-root textarea[data-act="answer"] >> nth=0', 'A fog-bound railway border town where memories are smuggled in glass vials.');
     await page.click('.cs-root [data-act="fill-all"]');
     await page.waitForFunction(() => !document.querySelector('.cs-root [data-act="fill-all"]')?.disabled && /Filled \d+ answers/.test(document.querySelector('.cs-root')?.innerText || ''), null, { timeout: 120000 });

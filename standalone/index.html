@@ -20,6 +20,10 @@
         <label><span data-i18n="sa.service">Service</span>
             <select class="text_pole" id="sa-preset">
                 <option value="deepseek">DeepSeek</option>
+                <option value="siliconflow" data-i18n="sa.p.siliconflow">SiliconFlow</option>
+                <option value="kimi" data-i18n="sa.p.kimi">Kimi (Moonshot)</option>
+                <option value="dashscope" data-i18n="sa.p.dashscope">DashScope (Qwen)</option>
+                <option value="zhipu" data-i18n="sa.p.zhipu">Zhipu (GLM)</option>
                 <option value="openrouter" data-en-only>OpenRouter</option>
                 <option value="openai" data-en-only>OpenAI</option>
                 <option value="ollama" data-i18n="sa.ollama">Ollama (on this computer)</option>
@@ -37,6 +41,10 @@
             <span class="sa-row"><input class="text_pole" id="sa-model" list="sa-models" autocomplete="off" spellcheck="false"><datalist id="sa-models"></datalist>
             <button class="menu_button" id="sa-list" type="button" data-i18n="sa.list">List models</button></span>
         </label>
+    </div>
+    <div class="sa-remember" id="sa-remember-row" hidden>
+        <label class="sa-row"><input type="checkbox" id="sa-remember"> <span data-i18n="sa.remember">Remember the key in this browser</span></label>
+        <span class="sa-dim" data-i18n="sa.remember.note">Unticked, the key is forgotten when you close this tab.</span>
     </div>
     <div class="sa-row">
         <button class="menu_button cs-primary" id="sa-test" type="button" data-i18n="sa.test">Connect and test</button>
