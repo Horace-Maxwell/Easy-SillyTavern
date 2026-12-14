@@ -185,6 +185,23 @@ try {
         return r.ok ? Object.keys((await c.loadWorldInfo('Greymoor imported'))?.entries ?? {}).length : `status ${r.status}: ${await r.text()}`;
     }, fs.readFileSync(await wdl.path(), 'utf8'));
     ok('the .json imports through SillyTavern\'s World Info import', imported === Object.keys(wfile.entries).length, String(imported));
+    // From a book, inside SillyTavern: read through SillyTavern's connection, open in the World step, save.
+    {
+        const file = path.join(work, '雾镇旧事.txt');
+        fs.writeFileSync(file, ['第一章 雾镇', '沈砚是雾镇的守夜人，每天晚上上钟楼点灯。', '林晚说她要去北边的盐场找哥哥。', '第二章 盐场', '盐场在雾镇北边三十里，归盐帮管。', '沈砚说盐帮的人不讲道理。', '第三章 夜雾', '雾里不能点火，这是雾镇的老规矩。'].join('\n').repeat(3));
+        await page.locator('.cs-root [data-act="kind"][data-k="book"]').click();
+        await page.setInputFiles('.cs-root input[data-cfield="file"]', file);
+        await step('[data-cact="run"]').click();
+        await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 120000 });
+        page.once('dialog', d => d.accept());
+        await step('[data-cact="open"]').click();
+        await page.waitForSelector('.cs-root .cs-lore');
+        ok('a book becomes a lorebook through SillyTavern\'s connection', await page.locator('.cs-root .cs-lore').count() >= 3);
+        await step('[data-cact="save"]').click(); await idle();
+        const bsaved = await page.evaluate(() => SillyTavern.getContext().extensionSettings.cardsmith.world.world.saved);
+        const bdata = await page.evaluate(async (name) => SillyTavern.getContext().loadWorldInfo(name), bsaved?.book);
+        ok('the book\'s lorebook is saved in SillyTavern', Object.values(bdata?.entries ?? {}).some(e => e.key?.includes('沈砚')), JSON.stringify(bsaved));
+    }
     await page.locator('.cs-root [data-act="kind"][data-k="card"]').click();
     ok('no errors in the page', errors.length === 0, errors.join(' | '));
 } catch (e) {
