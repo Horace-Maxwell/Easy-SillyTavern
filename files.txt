@@ -9,3 +9,5 @@ model.js
 playtest.js
 style.css
 export.js
+world.js
+world-view.js

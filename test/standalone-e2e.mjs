@@ -71,6 +71,31 @@ try {
     check(/Teodor|Locker 14|lorebook:/.test(await page.evaluate(() => document.querySelector('.cs-root [data-fold="tx"]').textContent)), 'the lorebook fires in the playtest');
     const apply = R('[data-cact="apply"]');
     if (await apply.count()) { await apply.first().click(); await idle(); check(/Download the card again/.test(await R('#cs-step-5').innerText()), 'Apply a fix works and says to download again'); }
+
+    // ---- a world ----
+    await R('[data-act="kind"][data-k="world"]').click();
+    check(/World name/.test(await R('.cs-name').innerText()) && await page.inputValue('.cs-root input[data-act="name"]') === '', 'World switches to an empty World Bible');
+    await page.fill('.cs-root input[data-act="name"]', 'Greymoor');
+    await R('textarea[data-act="answer"]').first().fill('A fog-bound railway border town where memories are smuggled in glass vials.');
+    await R('[data-act="fill-all"]').click();
+    await page.waitForFunction(() => /Filled \d+ answers/.test(document.querySelector('.cs-root .cs-status')?.innerText || ''), null, { timeout: 60000 });
+    await R('.cs-card-tab').click();
+    check(/Write the lorebook/.test(await R('.cs-chapter').innerText()), 'the last step is Write the lorebook');
+    await R('[data-cact="write"]').click(); await idle();
+    const entries = await R('.cs-lore').count();
+    check(entries >= 12, `the lorebook is written (${entries} entries)`);
+    check(/Overview[\s\S]*Rules[\s\S]*Places[\s\S]*Powers[\s\S]*People/.test(await R('#cs-step-1').innerText()), 'entries are grouped by kind');
+    check(/3\. Download/.test(await R('#cs-step-3').innerText()), 'step 3 is Download');
+    const [wdl] = await Promise.all([page.waitForEvent('download'), R('[data-cact="save"]').click()]);
+    const world = JSON.parse(fs.readFileSync(await wdl.path(), 'utf8'));
+    if (process.env.WORLD_OUT) fs.copyFileSync(await wdl.path(), process.env.WORLD_OUT);
+    const list = Object.values(world.entries ?? {});
+    check(wdl.suggestedFilename() === 'Greymoor.json', `downloads ${wdl.suggestedFilename()}`);
+    check(list.length === entries && list.filter(e => e.constant).length === 2, 'the file is a SillyTavern World Info file with 2 always-on entries');
+    check(list.some(e => e.position === 4 && e.depth === 3) && list.some(e => e.delay === 5), 'rules sit at depth 3, the secret is delayed');
+    await idle();
+    await R('[data-act="kind"][data-k="card"]').click();
+    check(await page.inputValue('.cs-root input[data-act="name"]') === 'Maren Holt', 'switching back keeps the character card');
     check(!errors.length, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } finally {
     await browser.close(); done();

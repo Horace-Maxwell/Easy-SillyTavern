@@ -155,6 +155,36 @@ try {
     await page.locator('.cs-root [data-act="new"]').click();
     const fresh = await page.evaluate(({ avatar }) => { const c = SillyTavern.getContext(); return { answers: Object.keys(c.extensionSettings.cardsmith.draft.answers).length, kept: c.characters.some(x => x.avatar === avatar) }; }, { avatar: saved?.avatar });
     ok('"New card" starts an empty Story Bible and keeps the saved character', fresh.answers === 0 && fresh.kept, JSON.stringify(fresh));
+    // A world: World Bible -> lorebook -> saved as a SillyTavern lorebook, then turned on for every chat.
+    await page.locator('.cs-root [data-act="kind"][data-k="world"]').click();
+    await page.fill('.cs-root [data-act="name"]', 'Greymoor');
+    await page.fill('.cs-root textarea[data-act="answer"] >> nth=0', 'A fog-bound railway border town where memories are smuggled in glass vials.');
+    await page.click('.cs-root [data-act="fill-all"]');
+    await page.waitForFunction(() => !document.querySelector('.cs-root [data-act="fill-all"]')?.disabled && /Filled \d+ answers/.test(document.querySelector('.cs-root')?.innerText || ''), null, { timeout: 120000 });
+    await page.locator('.cs-root [data-act="chapter"][data-i="10"]').first().click(); // the tab, or "Skip to…" when narrow
+    await step('[data-cact="write"]').click(); await idle();
+    ok('writes the world lorebook', await page.locator('.cs-root .cs-lore').count() >= 10);
+    await step('[data-cact="save"]').click(); await idle();
+    const wsaved = await page.evaluate(() => SillyTavern.getContext().extensionSettings.cardsmith.world.world.saved);
+    const wbook = await page.evaluate(async (name) => { const c = SillyTavern.getContext(); return { listed: c.getWorldInfoNames().includes(name), data: await c.loadWorldInfo(name) }; }, wsaved?.book);
+    ok('saves the world as a SillyTavern lorebook', wbook.listed && Object.keys(wbook.data?.entries ?? {}).length >= 10, JSON.stringify(wsaved));
+    ok('the overview and rules are always on', Object.values(wbook.data?.entries ?? {}).filter(e => e.constant).length === 2);
+    await step('[data-cact="activate"]').click(); await idle();
+    const active = await page.evaluate(async (name) => (await import('/scripts/world-info.js')).selected_world_info.includes(name), wsaved?.book);
+    ok('"Turn it on for every chat" makes it an active world', active);
+    const [wdl] = await Promise.all([page.waitForEvent('download'), step('[data-cact="json"]').click()]);
+    const wfile = JSON.parse(fs.readFileSync(await wdl.path(), 'utf8'));
+    ok('"Download as .json" gives a World Info file', Object.keys(wfile.entries ?? {}).length === Object.keys(wbook.data?.entries ?? {}).length, wdl.suggestedFilename());
+    // The downloaded file imports back through SillyTavern's own World Info import.
+    const imported = await page.evaluate(async (text) => {
+        const c = SillyTavern.getContext(); const fd = new FormData();
+        fd.append('avatar', new File([text], 'Greymoor imported.json', { type: 'application/json' }));
+        const h = c.getRequestHeaders(); delete h['Content-Type'];
+        const r = await fetch('/api/worldinfo/import', { method: 'POST', headers: h, body: fd });
+        return r.ok ? Object.keys((await c.loadWorldInfo('Greymoor imported'))?.entries ?? {}).length : `status ${r.status}: ${await r.text()}`;
+    }, fs.readFileSync(await wdl.path(), 'utf8'));
+    ok('the .json imports through SillyTavern\'s World Info import', imported === Object.keys(wfile.entries).length, String(imported));
+    await page.locator('.cs-root [data-act="kind"][data-k="card"]').click();
     ok('no errors in the page', errors.length === 0, errors.join(' | '));
 } catch (e) {
     ok('the run finished', false, e.stack || e.message);

@@ -92,26 +92,32 @@ export function checkCard({ fields, lore = [], answers = {}, tokens = null }) {
     // note
     if (f.note && sentences(f.note).length > 4) add('note', 'warn', 'The character\'s note is long. It is repeated near the end of every prompt; 1 to 3 sentences works best.');
 
-    // lorebook
-    const seen = new Map();
-    lore.forEach((e, i) => {
-        const name = e.comment || `Entry ${i + 1}`;
-        if (!e.keys?.length) add('lore', 'error', `"${name}" has no keywords, so it will never trigger.`);
-        for (const k of e.keys || []) {
-            const low = k.toLowerCase();
-            if (STOP_KEYS.has(low) || /^[a-z]+ing$/.test(low) || (!/[㐀-鿿]/.test(k) && k.length < 3)) add('lore', 'warn', `"${name}" uses the keyword "${k}", which is too common and will trigger almost every message.`);
-            if (seen.has(low) && seen.get(low) !== name) add('lore', 'warn', `"${seen.get(low)}" and "${name}" share the keyword "${k}"; both will fire together.`);
-            seen.set(low, name);
-        }
-        if (!e.content?.trim()) add('lore', 'error', `"${name}" is empty.`);
-        // Keywords only match when typed exactly: long phrases and descriptions of the entry are never typed.
-        const typed = (k) => !(/\b(lore|backstory|background|history of|secret of)\b|设定|背景资料|背景故事|设定资料/i.test(k) || (/[㐀-鿿]/.test(k) ? k.length > 8 : k.trim().split(/\s+/).length >= 4));
-        if (e.keys?.length && !e.keys.some(typed)) add('lore', 'error', `"${name}" only has keywords that describe it ("${e.keys[0]}"), which nobody types in a chat, so it will never trigger. Use names and words people actually say.`);
-        else for (const k of e.keys || []) if (!typed(k)) add('lore', 'warn', `"${name}" has the keyword "${k}", which is too long or descriptive to be typed exactly.`);
-    });
+    checkLore(lore, add);
 
     if (tokens != null && tokens > 2000) add('tokens', 'warn', `The always-sent part of the card is about ${tokens} tokens. Above about 2000 it starts crowding out the chat on smaller context sizes.`);
     return p;
+}
+
+/** Keyword and content checks for lorebook entries, shared by character cards and worlds. Always-on entries need no keywords. */
+export function checkLore(lore, add, field = 'lore') {
+    const seen = new Map();
+    lore.forEach((e, i) => {
+        const name = e.comment || `Entry ${i + 1}`;
+        if (!e.content?.trim()) add(field, 'error', `"${name}" is empty.`);
+        if (e.constant) return;
+        if (!e.keys?.length) add(field, 'error', `"${name}" has no keywords, so it will never trigger.`);
+        for (const k of e.keys || []) {
+            const low = k.toLowerCase();
+            if (STOP_KEYS.has(low) || /^[a-z]+ing$/.test(low) || (!/[㐀-鿿]/.test(k) && k.length < 3)) add(field, 'warn', `"${name}" uses the keyword "${k}", which is too common and will trigger almost every message.`);
+            else if (/^[㐀-鿿]$/.test(k.trim())) add(field, 'warn', `"${name}" uses the one-character keyword "${k}". Chinese keywords match inside other words, so a single character fires almost every message. Use two or more.`);
+            if (seen.has(low) && seen.get(low) !== name) add(field, 'warn', `"${seen.get(low)}" and "${name}" share the keyword "${k}"; both will fire together.`);
+            seen.set(low, name);
+        }
+        // Keywords only match when typed exactly: long phrases and descriptions of the entry are never typed.
+        const typed = (k) => !(/\b(lore|backstory|background|history of|secret of)\b|设定|背景资料|背景故事|设定资料/i.test(k) || (/[㐀-鿿]/.test(k) ? k.length > 8 : k.trim().split(/\s+/).length >= 4));
+        if (e.keys?.length && !e.keys.some(typed)) add(field, 'error', `"${name}" only has keywords that describe it ("${e.keys[0]}"), which nobody types in a chat, so it will never trigger. Use names and words people actually say.`);
+        else for (const k of e.keys || []) if (!typed(k)) add(field, 'warn', `"${name}" has the keyword "${k}", which is too long or descriptive to be typed exactly.`);
+    });
 }
 
 const NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };

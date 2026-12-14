@@ -28,6 +28,22 @@ function reply(body) {
     if (task === 'card_opening') return JSON.stringify({ first_mes: `*The lamp leans toward the table.* (${tag})\n\nYou climb the last step and hold out the letter.` });
     if (task === 'card_examples') return JSON.stringify({ mes_example: '<START>\n{{user}}: Who are you?\n{{char}}: *He sets down the oil can.* "The keeper. Sit."' });
     if (task === 'card_lore') return JSON.stringify({ entries: [{ comment: 'Lamps', keys: ['lamp', 'ledger'], content: `A lit lamp keeps a memory (${tag}).` }, { comment: 'Corin', keys: ['Corin'], content: "Elias's drowned brother." }] });
+    // A world: two calls. One place shares a keyword with a person and one person never names herself, so the checks show up.
+    if (task === 'world_core') return JSON.stringify({ entries: [
+        { type: 'overview', comment: 'Greymoor', content: `Greymoor is a fog-bound railway border where memories travel in glass vials (${tag}). {{user}} is a courier.` },
+        { type: 'rule', comment: 'Vials', content: 'A memory in a vial fades in seven days, and the person it came from forgets it for good.' },
+        { type: 'place', comment: 'Greymoor Station', keys: ['Greymoor Station', 'the platform'], content: 'Greymoor Station is the last stop before the border; Maren Holt inspects every case here.' },
+        { type: 'place', comment: 'Vial Market', keys: ['Vial Market', 'stalls'], content: 'The Vial Market sells memories by the dram under the viaduct.' },
+        { type: 'faction', comment: 'The Customs House', keys: ['Customs House', 'customs'], content: 'The Customs House taxes every memory that crosses; next it will close the night train.' },
+    ] });
+    if (task === 'world_people') return JSON.stringify({ entries: [
+        { type: 'person', comment: 'Maren Holt', keys: ['Maren', 'the inspector'], content: 'Maren Holt is the night inspector. She calls everyone "Passenger".' },
+        { type: 'person', comment: 'Teodor', keys: ['Teodor'], content: 'He walked into the fog a year ago.' },
+        { type: 'custom', comment: 'Drams', keys: ['dram', 'drams'], content: 'A dram is one memory, the unit of trade at Greymoor.' },
+        { type: 'history', comment: 'The Long Fog', keys: ['Long Fog'], content: 'The Long Fog of last winter stopped the trains for forty days.' },
+        { type: 'secret', comment: 'Teodor lives', keys: ['Teodor alive', 'second vial'], content: 'Teodor is alive across the border; only Maren suspects it.' },
+        { type: 'hook', comment: 'The brass case', keys: ['brass case'], content: '{{user}} carries an undeclared brass case with a warm vial in it.' },
+    ] });
     if (task === 'fix') return JSON.stringify({ text: `*The lamp leans toward the table. Elias holds out one oil-stained hand.* (fixed by ${tag})\n\n"Before I take that, tell me the name on it?"` });
     // Health check: test lines and a judge that fails proactivity, so the report shows a failure.
     if (task === 'play_scripts') return JSON.stringify({ everyday: ['"Evening. Cold out there."', '*I hang my coat by the stove.*', '"How long have you kept this light?"'], conflict: ['"Give me the ledger."', '*I tear the letter in half and drop it in the stove.*', '"You can\'t keep the dead forever."'], lore_question: '"What was that about the old minister at the chapel?"', outside_question: '"Can I charge my phone somewhere?"' });

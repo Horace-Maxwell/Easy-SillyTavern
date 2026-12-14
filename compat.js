@@ -31,6 +31,21 @@ function uniqueBookName(base) {
     for (let i = 2; ; i++) if (!names.has(`${base} (${i})`)) return `${base} (${i})`;
 }
 
+/** Save a world as a new lorebook in SillyTavern. Returns the name it was saved under. */
+export async function saveWorld({ name, data }) {
+    if (alone()) return alone().saveWorld({ name, data });
+    const c = ctx();
+    const book = uniqueBookName(name);
+    await c.saveWorldInfo(book, data, true);
+    await c.updateWorldInfoList();
+    return { book };
+}
+
+/** Turn a lorebook on for every chat (SillyTavern's global lorebooks). */
+export async function activateWorld(book) {
+    await ctx().executeSlashCommandsWithOptions(`/world silent=true ${book}`);
+}
+
 /**
  * Lorebook first, then the character bound to it.
  * @returns {Promise<{name: string, avatar: string, book: string}>}

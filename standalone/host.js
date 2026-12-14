@@ -71,6 +71,13 @@ export async function saveCard({ name, fields, creatorNotes, lore, cardsmith }) 
     return { name, avatar: null, book: book.name, file };
 }
 
+/** A world is a lorebook file: SillyTavern names the lorebook after the file when it is imported. */
+export async function saveWorld({ name, data }) {
+    const file = fileName(name, 'json');
+    downloadFile(new TextEncoder().encode(JSON.stringify(data, null, 2)), file, 'application/json');
+    return { book: name, file };
+}
+
 // ---------- the playtest: plain chats with our own prompt ----------
 
 export async function runPlaytest({ scripts, signal, personaName = 'Traveler', onProgress, card }) {
@@ -101,7 +108,7 @@ export async function runPlaytest({ scripts, signal, personaName = 'Traveler', o
 let mount = null;
 globalThis.SillyTavern = {
     getContext: () => ({
-        standalone: { saveCard, runPlaytest, updateSavedCard: async () => {}, updateSavedLore: async () => {}, restoreFromLog: async () => false },
+        standalone: { saveCard, saveWorld, runPlaytest, updateSavedCard: async () => {}, updateSavedLore: async () => {}, restoreFromLog: async () => false },
         cardsmithCall: chat,
         mainApi: 'standalone',
         extensionSettings: settings,

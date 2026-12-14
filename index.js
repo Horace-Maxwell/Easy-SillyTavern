@@ -1,22 +1,33 @@
-// Cardsmith: write a SillyTavern character card from a 10-chapter Story Bible, then playtest it.
-// This file: the Story Bible (chapters, margin notes, "Inspire me", filling blanks with the model).
-// card-view.js: writing, checking, saving and the health check.
-import { CHAPTERS, QUESTIONS } from './chapters.js';
+// Cardsmith: write a SillyTavern character card from a 10-chapter Story Bible, then playtest it,
+// or build a world from a 10-chapter World Bible and save it as a lorebook.
+// This file: the bible (chapters, margin notes, "Inspire me", filling blanks with the model).
+// card-view.js: writing, checking, saving and the health check of a card. world-view.js: the same for a world.
+import { chaptersOf, questionsOf } from './chapters.js';
 import { suggestPrompt, fillPrompt, askJson, readItems, readAnswers } from './model.js';
 import { CardStep } from './card-view.js';
+import { WorldStep } from './world-view.js';
 
 const CARD = 10; // the step after the 10 chapters
 
 const ID = 'cardsmith';
 const ctx = () => SillyTavern.getContext();
 const COUNTS = [3, 5, 8, 10];
-const DEFAULTS = { draft: { name: '', answers: {}, ai: {}, chapter: 0, active: 'spark.idea' }, showCn: /^zh/i.test(navigator.language || ''), inspireCount: 5 };
+const DEFAULTS = {
+    draft: { name: '', answers: {}, ai: {}, chapter: 0, active: 'spark.idea' },       // the character card
+    world: { name: '', answers: {}, ai: {}, chapter: 0, active: 'w_spark.pitch' },  // the world
+    kind: 'card', showCn: /^zh/i.test(navigator.language || ''), inspireCount: 5,
+};
+// Words that change with what is being made.
+const WORDS = {
+    card: { bible: 'Story Bible', name: 'Character name', last: 'Card', lastCn: '出卡', write: 'Write the card', make: 'Turn the Story Bible into a card', thing: 'card', newBtn: 'New card' },
+    world: { bible: 'World Bible', name: 'World name', last: 'Lorebook', lastCn: '出世界书', write: 'Write the lorebook', make: 'Turn the World Bible into a lorebook', thing: 'lorebook', newBtn: 'New world' },
+};
 
 function settings() {
     const all = ctx().extensionSettings;
     all[ID] ??= structuredClone(DEFAULTS);
     for (const [k, v] of Object.entries(DEFAULTS)) all[ID][k] ??= structuredClone(v);
-    for (const [k, v] of Object.entries(DEFAULTS.draft)) all[ID].draft[k] ??= structuredClone(v);
+    for (const d of ['draft', 'world']) for (const [k, v] of Object.entries(DEFAULTS[d])) all[ID][d][k] ??= structuredClone(v);
     return all[ID];
 }
 const save = () => ctx().saveSettingsDebounced();
@@ -28,21 +39,25 @@ const filled = (d, q) => Boolean(d.answers[q.key]?.trim());
 class StoryBible {
     constructor() {
         this.s = settings();
-        this.d = this.s.draft;
+        this.d = this.s.kind === 'world' ? this.s.world : this.s.draft;
         this.margin = { key: null, mode: null, items: [], loading: false, error: '' };
         this.busy = null; // AbortController of the running request
         this.undo = {};   // key -> previous text, after "Use this"
         this.root = document.createElement('div');
         this.root.className = 'cs-root';
         this.root.innerHTML = `
+            <div class="cs-kind" role="radiogroup" aria-label="What to make">
+                <button class="menu_button" role="radio" data-act="kind" data-k="card" title="One character you chat with, as a character card">Character card <small class="cs-cn">角色卡</small></button>
+                <button class="menu_button" role="radio" data-act="kind" data-k="world" title="A setting with places, powers and people, as a lorebook any character can use">World <small class="cs-cn">世界</small></button>
+            </div>
             <div class="cs-head">
-                <label class="cs-name">Character name
+                <label class="cs-name"><span class="cs-name-label"></span>
                     <input class="text_pole" data-act="name" placeholder="You can change it any time" value="${esc(this.d.name)}">
                 </label>
                 <div class="cs-head-btns">
                     <button class="menu_button" data-act="fill-all" title="Ask the model to answer every empty question, chapter by chapter">Fill every blank</button>
-                    <button class="menu_button" data-act="copy" title="Copy the whole Story Bible as text">Copy as text</button>
-                    <button class="menu_button" data-act="new" title="Start a new character with an empty Story Bible">New card</button>
+                    <button class="menu_button" data-act="copy" title="Copy the whole bible as text">Copy as text</button>
+                    <button class="menu_button" data-act="new"></button>
                     <label class="cs-toggle" title="Show the Chinese names of chapters and questions"><input type="checkbox" data-act="cn" ${this.s.showCn ? 'checked' : ''}> 中文</label>
                 </div>
             </div>
@@ -56,7 +71,7 @@ class StoryBible {
         // One margin element for the life of the panel. On narrow screens it is moved under the
         // active question, inside the chapter, so it must survive the chapter being re-rendered.
         this.marginEl = this.root.querySelector('.cs-margin');
-        this.cardStep = new CardStep(this);
+        this.steps = { card: new CardStep(this), world: new WorldStep(this) };
         this.root.addEventListener('click', e => this.onClick(e));
         this.root.addEventListener('input', e => this.onInput(e));
         this.root.addEventListener('change', e => this.onChange(e));
@@ -65,7 +80,30 @@ class StoryBible {
             if (key && key !== this.d.active) this.setActive(key);
         });
         new ResizeObserver(() => this.layout()).observe(this.root);
+        this.renderKind();
         this.renderChapter();
+    }
+
+    get kind() { return this.s.kind === 'world' ? 'world' : 'card'; }
+    get chapters() { return chaptersOf(this.kind); }
+    get w() { return WORDS[this.kind]; }
+    /** The last step: CardStep or WorldStep. */
+    get cardStep() { return this.steps[this.kind]; }
+
+    renderKind() {
+        this.root.querySelectorAll('[data-act="kind"]').forEach(b => { const on = b.dataset.k === this.kind; b.classList.toggle('cs-primary', on); b.setAttribute('aria-checked', on); });
+        this.root.querySelector('.cs-name-label').textContent = this.w.name;
+        this.root.querySelector('[data-act="name"]').value = this.d.name ?? '';
+        const nb = this.root.querySelector('[data-act="new"]'); nb.textContent = this.w.newBtn; nb.title = `Start over with an empty ${this.w.bible}`;
+    }
+
+    /** Switch between making a character card and making a world. Each keeps its own draft. */
+    setKind(kind) {
+        if (kind === this.kind) return;
+        if (this.filling || this.busy || this.cardStep.working) { this.status('Wait for the model to finish, or press Stop first.', true); return; }
+        this.s.kind = kind; this.d = kind === 'world' ? this.s.world : this.s.draft;
+        this.margin = { key: null, mode: null, items: [], loading: false, error: '' }; this.undo = {};
+        save(); this.status(''); this.renderKind(); this.renderChapter();
     }
 
     get wide() { return this.root.clientWidth >= 900; } // 11 tabs need about 80px each
@@ -84,6 +122,7 @@ class StoryBible {
     renderProgress() {
         const d = this.d;
         const el = this.root.querySelector('.cs-progress');
+        const CHAPTERS = this.chapters; const w = this.w;
         const stats = CHAPTERS.map(c => {
             const core = c.questions.filter(q => !q.advanced);
             return { core: core.length, done: core.filter(q => filled(d, q)).length, extra: c.questions.filter(q => q.advanced && filled(d, q)).length };
@@ -91,7 +130,11 @@ class StoryBible {
         const totalCore = stats.reduce((a, x) => a + x.core, 0);
         const doneCore = stats.reduce((a, x) => a + x.done, 0);
         // Once there is something to build on, "Fill every blank" is the next thing to press.
-        this.root.querySelector('[data-act="fill-all"]')?.classList.toggle('cs-primary', doneCore >= 1 && doneCore < totalCore && !d.card?.brief);
+        const started = this.kind === 'world' ? d.world?.lore?.length : d.card?.brief;
+        this.root.querySelector('[data-act="fill-all"]')?.classList.toggle('cs-primary', doneCore >= 1 && doneCore < totalCore && !started);
+        const last = this.kind === 'world'
+            ? { pct: d.world?.saved ? 100 : d.world?.lore?.length ? 50 : 0, text: d.world?.saved ? 'saved' : d.world?.lore?.length ? 'written' : 'last step' }
+            : { pct: d.card?.saved ? 100 : d.card?.fields?.description ? 66 : d.card?.brief ? 33 : 0, text: d.card?.saved ? 'saved' : d.card?.fields?.description ? 'written' : d.card?.brief ? 'brief' : 'last step' };
         if (this.wide) {
             el.innerHTML = `<div class="cs-tabs" role="tablist">${CHAPTERS.map((c, i) => {
                 const st = stats[i];
@@ -102,24 +145,24 @@ class StoryBible {
                     <span class="cs-bar"><i style="width:${Math.round(100 * st.done / st.core)}%"></i></span>
                     <span class="cs-tab-count">${st.done}/${st.core}</span>
                 </button>`;
-            }).join('')}<button role="tab" class="cs-tab cs-card-tab ${d.chapter === CARD ? 'cs-on' : ''}" data-act="chapter" data-i="${CARD}" aria-selected="${d.chapter === CARD}" title="Turn the Story Bible into a card">
-                    <span class="cs-tab-name">Card &rarr;<small class="cs-cn">出卡</small></span>
-                    <span class="cs-bar"><i style="width:${d.card?.saved ? 100 : d.card?.fields?.description ? 66 : d.card?.brief ? 33 : 0}%"></i></span>
-                    <span class="cs-tab-count">${d.card?.saved ? 'saved' : d.card?.fields?.description ? 'written' : d.card?.brief ? 'brief' : 'last step'}</span>
+            }).join('')}<button role="tab" class="cs-tab cs-card-tab ${d.chapter === CARD ? 'cs-on' : ''}" data-act="chapter" data-i="${CARD}" aria-selected="${d.chapter === CARD}" title="${w.make}">
+                    <span class="cs-tab-name">${w.last} &rarr;<small class="cs-cn">${w.lastCn}</small></span>
+                    <span class="cs-bar"><i style="width:${last.pct}%"></i></span>
+                    <span class="cs-tab-count">${last.text}</span>
                 </button></div>
             <div class="cs-legend">${doneCore} of ${totalCore} core questions answered. The bar under each chapter fills as you answer its core questions.</div>`;
         } else {
-            const c = CHAPTERS[d.chapter] ?? { name: 'Write the card', cn: '出卡' }; const st = stats[d.chapter] ?? null;
+            const c = CHAPTERS[d.chapter] ?? { name: w.write, cn: w.lastCn }; const st = stats[d.chapter] ?? null;
             el.innerHTML = `
                 <div class="cs-where">
                     <button class="menu_button cs-icon" data-act="prev" ${d.chapter === 0 ? 'disabled' : ''} aria-label="Previous chapter">&lsaquo;</button>
                     <div class="cs-where-text">
-                        <b>${st ? `Chapter ${d.chapter + 1} of 10: ${esc(c.name)}` : 'Last step: write the card'}</b><small class="cs-cn">${esc(c.cn)}</small>
-                        <span>${st ? `${st.done} of ${st.core} questions in this chapter answered` : 'Brief, card, checks, save'}</span>
+                        <b>${st ? `Chapter ${d.chapter + 1} of 10: ${esc(c.name)}` : `Last step: ${w.write.toLowerCase()}`}</b><small class="cs-cn">${esc(c.cn)}</small>
+                        <span>${st ? `${st.done} of ${st.core} questions in this chapter answered` : this.kind === 'world' ? 'Lorebook, checks, save' : 'Brief, card, checks, save'}</span>
                     </div>
                     <button class="menu_button cs-icon" data-act="next" ${d.chapter === CARD ? 'disabled' : ''} aria-label="Next">&rsaquo;</button>
                 </div>
-                ${doneCore && d.chapter !== CARD ? `<button class="cs-link cs-jump" data-act="chapter" data-i="${CARD}">Skip to writing the card &rarr;</button>` : ''}
+                ${doneCore && d.chapter !== CARD ? `<button class="cs-link cs-jump" data-act="chapter" data-i="${CARD}">Skip to ${w.write.toLowerCase().replace('write', 'writing')} &rarr;</button>` : ''}
                 <div class="cs-segs" aria-hidden="true">${stats.map((x, i) => `<button tabindex="-1" class="cs-seg ${i === d.chapter ? 'cs-on' : ''}" data-act="chapter" data-i="${i}" title="${esc(CHAPTERS[i].name)}: ${x.done}/${x.core}"><i style="width:${Math.round(100 * x.done / x.core)}%"></i></button>`).join('')}</div>
                 <div class="cs-legend">Each bar is one chapter, filled by how many of its questions you have answered. Whole bible: ${doneCore} of ${totalCore}.</div>`;
         }
@@ -135,6 +178,7 @@ class StoryBible {
             this.renderProgress();
             return;
         }
+        const CHAPTERS = this.chapters; const w = this.w;
         const c = CHAPTERS[d.chapter];
         if (!c.questions.some(q => q.key === d.active)) d.active = c.questions[0].key;
         const core = c.questions.filter(q => !q.advanced); const adv = c.questions.filter(q => q.advanced);
@@ -142,13 +186,14 @@ class StoryBible {
         const fresh = !Object.values(d.answers).some(v => v?.trim());
         this.root.querySelector('.cs-chapter').innerHTML = `
             ${fresh ? `<div class="cs-callout cs-start">
-                <b>Start small.</b> Write one sentence in <i>The idea</i> below (or press <i>Inspire me</i> for options), then press <i>Fill every blank</i> at the top.
+                <b>Start small.</b> Write one sentence in <i>${esc(c.questions[0].label)}</i> below (or press <i>Inspire me</i> for options), then press <i>Fill every blank</i> at the top.
                 You don't have to answer all ten chapters yourself: the model fills the rest, and you change whatever you like.
+                ${this.kind === 'world' ? '<br>A world becomes a <b>lorebook</b>: facts about places, powers and people that SillyTavern adds to the chat when they come up. Use it with any character, or on its own for every chat.' : ''}
                 ${ctx().onlineStatus === 'no_connection' ? `<br><span class="cs-error">No model is connected yet. ${ctx().standalone ? 'Press <i>Model</i> at the top of the page to connect one.' : 'Connect one with the plug icon at the top of SillyTavern first.'}</span>` : ''}
             </div>` : ''}
             <header class="cs-ch-head">
                 <h3>${d.chapter + 1}. ${esc(c.name)} <small class="cs-cn">${esc(c.cn)}</small></h3>
-                <p>${esc(c.sub)}. <span class="cs-dim">Goes into the card as ${esc(c.out)}.</span></p>
+                <p>${esc(c.sub)}. <span class="cs-dim">Goes into the ${w.thing} as ${esc(c.out)}.</span></p>
             </header>
             ${core.map(q => this.questionHtml(q)).join('')}
             ${adv.length ? `<details class="cs-adv" ${advOpen ? 'open' : ''}><summary>More questions (${adv.length}) <span class="cs-dim">optional; "Fill" covers them too</span></summary>${adv.map(q => this.questionHtml(q)).join('')}</details>` : ''}
@@ -156,7 +201,7 @@ class StoryBible {
                 <button class="menu_button" data-act="fill" title="Answer this chapter's empty questions from what you have written so far">Fill this chapter's blanks</button>
                 <span class="cs-grow"></span>
                 <button class="menu_button" data-act="prev" ${d.chapter === 0 ? 'disabled' : ''}>Back</button>
-                <button class="menu_button cs-primary" data-act="next">${d.chapter === 9 ? 'Next: Write the card' : `Next: ${esc(CHAPTERS[d.chapter + 1].name)}`}</button>
+                <button class="menu_button cs-primary" data-act="next">${d.chapter === 9 ? `Next: ${w.write}` : `Next: ${esc(CHAPTERS[d.chapter + 1].name)}`}</button>
             </footer>`;
         this.markActive();
         this.renderProgress();
@@ -181,7 +226,7 @@ class StoryBible {
         const old = this.root.querySelector(`.cs-q[data-key="${CSS.escape(key)}"]`);
         if (!old) return;
         const tmp = document.createElement('div');
-        tmp.innerHTML = this.questionHtml(questionOf(key));
+        tmp.innerHTML = this.questionHtml(this.questionOf(key));
         old.replaceWith(tmp.firstElementChild);
         this.markActive();
         this.placeMargin();
@@ -190,6 +235,8 @@ class StoryBible {
     markActive() {
         this.root.querySelectorAll('.cs-q').forEach(el => el.classList.toggle('cs-active', el.dataset.key === this.d.active));
     }
+
+    questionOf(key) { return questionsOf(this.kind).find(q => q.key === key); }
 
     setActive(key) {
         this.d.active = key; save();
@@ -212,7 +259,7 @@ class StoryBible {
     }
 
     renderMargin() {
-        const m = this.margin; const key = this.d.active; const q = questionOf(key);
+        const m = this.margin; const key = this.d.active; const q = this.questionOf(key);
         const showing = m.key === key;
         const hasText = Boolean(this.d.answers[key]?.trim());
         const el = this.marginEl;
@@ -273,7 +320,7 @@ class StoryBible {
 
     // ----- filling blanks -----
     async fillChapter(chapter, signal) {
-        const p = fillPrompt({ chapter, answers: this.d.answers, name: this.d.name });
+        const p = fillPrompt({ chapter, answers: this.d.answers, name: this.d.name, kind: this.kind });
         if (!p.keys.length) return 0;
         const got = await askJson(ctx(), p, raw => readAnswers(raw, p.keys), signal);
         for (const [k, v] of Object.entries(got)) {
@@ -288,6 +335,7 @@ class StoryBible {
         if (this.filling) return;
         this.fillCtl = new AbortController(); const signal = this.fillCtl.signal;
         this.filling = true; this.setButtons(true);
+        const CHAPTERS = this.chapters;
         const chapters = all ? CHAPTERS.map((_, i) => i) : [this.d.chapter];
         let n = 0;
         try {
@@ -315,18 +363,25 @@ class StoryBible {
         el.innerHTML = html; el.classList.toggle('cs-error', isError);
     }
 
-    /** Start over with an empty Story Bible. A card already saved to SillyTavern stays there. */
+    /** Start over with an empty bible. A card or lorebook already saved to SillyTavern stays there. */
     newCard() {
         if (this.filling || this.busy || this.cardStep.working) { this.status('Wait for the model to finish, or press Stop first.', true); return; }
         const d = this.d; const started = Object.values(d.answers).some(v => v?.trim());
-        if (started) {
+        if (started && this.kind === 'world') {
+            const saved = d.world?.saved;
+            const msg = saved
+                ? `Start a new world? The lorebook "${saved.book}" stays ${ctx().standalone ? 'in the file you downloaded' : 'in SillyTavern'}. This World Bible will be cleared; copy it first with "Copy as text" if you want to keep it.`
+                : 'Start a new world? This World Bible has not been saved as a lorebook yet, and it will be cleared.';
+            if (!window.confirm(msg)) return;
+        } else if (started) {
             const saved = d.card?.saved;
             const msg = saved
                 ? `Start a new card? "${saved.name}" stays saved ${ctx().standalone ? 'in the file you downloaded' : 'in SillyTavern'}. This Story Bible will be cleared; copy it first with "Copy as text" if you want to keep it.`
                 : 'Start a new card? This Story Bible has not been saved as a card yet, and it will be cleared.';
             if (!window.confirm(msg)) return;
         }
-        this.s.draft = structuredClone(DEFAULTS.draft); this.d = this.s.draft; this.undo = {};
+        const slot = this.kind === 'world' ? 'world' : 'draft';
+        this.s[slot] = structuredClone(DEFAULTS[slot]); this.d = this.s[slot]; this.undo = {};
         this.margin = { key: null, mode: null, items: [], loading: false, error: '' };
         this.root.querySelector('[data-act="name"]').value = '';
         save(); this.status(''); this.renderChapter();
@@ -359,7 +414,8 @@ class StoryBible {
         else if (act === 'fill') this.runFill(false);
         else if (act === 'fill-all') this.runFill(true);
         else if (act === 'new') this.newCard();
-        else if (act === 'copy') navigator.clipboard.writeText(asText(d)).then(() => this.status('Copied the Story Bible to the clipboard.'), () => this.status('Could not reach the clipboard.', true));
+        else if (act === 'kind') this.setKind(b.dataset.k);
+        else if (act === 'copy') navigator.clipboard.writeText(asText(d, this.kind)).then(() => this.status(`Copied the ${this.w.bible} to the clipboard.`), () => this.status('Could not reach the clipboard.', true));
     }
 
     onInput(e) {
@@ -384,7 +440,6 @@ class StoryBible {
     }
 }
 
-function questionOf(key) { return QUESTIONS.find(q => q.key === key); }
 
 function friendly(e) {
     const m = String(e?.message || e);
@@ -393,9 +448,9 @@ function friendly(e) {
     return m;
 }
 
-export function asText(d) {
-    const out = [`# ${d.name || 'Untitled character'}`];
-    for (const c of CHAPTERS) {
+export function asText(d, kind = 'card') {
+    const out = [`# ${d.name || (kind === 'world' ? 'Untitled world' : 'Untitled character')}`];
+    for (const c of chaptersOf(kind)) {
         const qs = c.questions.filter(q => d.answers[q.key]?.trim());
         if (!qs.length) continue;
         out.push(`\n## ${c.name}`);

@@ -26,6 +26,8 @@
 @media (prefers-reduced-motion: reduce) { .cs-root .fa-spin { animation: none; } }
 .cs-grow { flex: 1; }
 
+.cs-kind { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.cs-kind .menu_button { margin: 0; }
 .cs-head { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; }
 .cs-name { display: flex; flex-direction: column; gap: 4px; flex: 1 1 240px; font-size: 0.9em; color: var(--cs-dim); }
 .cs-name input { margin: 0; font-size: 1.1em; color: var(--cs-text); }

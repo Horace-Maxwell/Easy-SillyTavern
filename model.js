@@ -1,10 +1,10 @@
 // Prompts, the model call, and reading the model's JSON.
 // Pure functions here take plain data so they can run under Node tests;
 // only callModel() touches SillyTavern, through the context object it is given.
-import { CHAPTERS, QUESTIONS } from './chapters.js';
+import { chaptersOf, QUESTIONS, WORLD_QUESTIONS } from './chapters.js';
 
 const BASE_RULES = [
-    'You are the editor writing in the margin of a Story Bible for a SillyTavern roleplay character card.',
+    '',
     'The writer is the author. You only offer options; they choose.',
     'Write in the language the writer is using in their answers (English if there are none).',
     'Be concrete: names, objects, places, actions. Avoid stacks of adjectives.',
@@ -15,11 +15,20 @@ const BASE_RULES = [
     'Reply with one JSON object and nothing else: no commentary, no code fences.',
 ];
 
+const ROLE = {
+    card: 'You are the editor writing in the margin of a Story Bible for a SillyTavern roleplay character card.',
+    world: 'You are the editor writing in the margin of a World Bible: the setting for SillyTavern roleplay, which becomes a lorebook. Everything you write is about the world, its places, powers and people.',
+};
+const rules = (kind) => [ROLE[kind] ?? ROLE.card, ...BASE_RULES.slice(1)].join('\n');
+
+/** 'world' when the answers come from the World Bible, else 'card'. */
+export const kindOf = (answers) => (Object.keys(answers || {}).some(k => k.startsWith('w_')) ? 'world' : 'card');
+
 /** The writer's answers so far, as readable text for the prompt. Empty answers are left out. */
-export function bibleText(answers, name, { skipKey = null } = {}) {
+export function bibleText(answers, name, { skipKey = null, kind = kindOf(answers) } = {}) {
     const lines = [];
-    if (name?.trim()) lines.push(`Character name: ${name.trim()}`);
-    for (const c of CHAPTERS) {
+    if (name?.trim()) lines.push(`${kind === 'world' ? 'World' : 'Character'} name: ${name.trim()}`);
+    for (const c of chaptersOf(kind)) {
         const filled = c.questions.filter(q => q.key !== skipKey && answers[q.key]?.trim());
         if (!filled.length) continue;
         lines.push(`\n## ${c.name} (${c.sub})`);
@@ -29,7 +38,7 @@ export function bibleText(answers, name, { skipKey = null } = {}) {
 }
 
 export function questionByKey(key) {
-    const q = QUESTIONS.find(x => x.key === key);
+    const q = (key.startsWith('w_') ? WORLD_QUESTIONS : QUESTIONS).find(x => x.key === key);
     if (!q) throw new Error(`Unknown question ${key}`);
     return q;
 }
@@ -39,8 +48,8 @@ export function questionByKey(key) {
  * inspire: `count` clearly different takes on the answer, for the writer to pick one.
  */
 export function suggestPrompt({ mode, key, count, answers, name }) {
-    const q = questionByKey(key);
-    const ch = CHAPTERS[q.chapter];
+    const q = questionByKey(key); const kind = q.kind ?? 'card';
+    const ch = chaptersOf(kind)[q.chapter];
     const current = answers[key]?.trim();
     const task = mode === 'inspire'
         ? (current
@@ -55,35 +64,35 @@ export function suggestPrompt({ mode, key, count, answers, name }) {
         `QUESTION: ${ch.name} / ${q.label} (${q.hint})`,
         `CURRENT ANSWER: ${current || '(empty)'}`,
         '',
-        'THE STORY BIBLE SO FAR:',
-        bibleText(answers, name, { skipKey: key }),
+        `THE ${kind === 'world' ? 'WORLD' : 'STORY'} BIBLE SO FAR:`,
+        bibleText(answers, name, { skipKey: key, kind }),
         '',
         task,
         'Each "text" is what goes into the answer box: one to three sentences, written as the answer itself, not as advice.',
         `Reply exactly in this shape: {"items":[{"label":"...","text":"..."}]} with ${count} items.`,
     ].join('\n');
-    return { system: BASE_RULES.join('\n'), user, maxTokens: 220 + count * 140, temperature: mode === 'inspire' ? 1 : 0.85 };
+    return { system: rules(kind), user, maxTokens: 220 + count * 140, temperature: mode === 'inspire' ? 1 : 0.85 };
 }
 
 /** Fill the empty questions of one chapter, using everything already written. */
-export function fillPrompt({ chapter, answers, name }) {
-    const ch = CHAPTERS[chapter];
+export function fillPrompt({ chapter, answers, name, kind = 'card' }) {
+    const ch = chaptersOf(kind)[chapter];
     const empty = ch.questions.filter(q => !answers[q.key]?.trim());
     const user = [
         'TASK: fill',
         `KEYS: ${empty.map(q => q.key).join(',')}`,
-        `CHAPTER: ${ch.name}: ${ch.sub}. It goes into the card as ${ch.out}.`,
+        `CHAPTER: ${ch.name}: ${ch.sub}. It goes into the ${kind === 'world' ? 'lorebook' : 'card'} as ${ch.out}.`,
         '',
-        'THE STORY BIBLE SO FAR:',
-        bibleText(answers, name),
+        `THE ${kind === 'world' ? 'WORLD' : 'STORY'} BIBLE SO FAR:`,
+        bibleText(answers, name, { kind }),
         '',
         'Answer each of these empty questions so it fits what is already written:',
         ...empty.map(q => `- "${q.key}": ${q.label} (${q.hint})`),
         '',
-        'Each answer is one to three sentences, written as the answer itself.',
+        kind === 'world' ? 'Each answer is one to four sentences, written as the answer itself. Where a question asks for several items (places, factions, people), name each one and give it one line.' : 'Each answer is one to three sentences, written as the answer itself.',
         `Reply exactly in this shape: {"answers":{${empty.map(q => `"${q.key}":"..."`).join(',')}}}`,
     ].join('\n');
-    return { system: BASE_RULES.join('\n'), user, maxTokens: 250 + empty.length * 180, temperature: 0.8, keys: empty.map(q => q.key) };
+    return { system: rules(kind), user, maxTokens: 250 + empty.length * (kind === 'world' ? 320 : 180), temperature: 0.8, keys: empty.map(q => q.key) };
 }
 
 /** Pull one JSON object out of a model reply: drops reasoning tags and code fences, fixes common slips. */

@@ -80,6 +80,18 @@ The card is saved to SillyTavern with its lorebook attached. Then Cardsmith play
 
 Every finding links to the turn it came from. The transcripts show what you said, what the character replied, and which lorebook entries fired, so you can judge for yourself.
 
+### 5. Or make a world
+
+![A world written as a lorebook: an overview and rules that are always on, then places, powers and people](docs/5-world.png)
+
+Switch the top of the panel from **Character card** to **World**. The World Bible has its own ten chapters: Spark, Contract, Rules, Places, Powers, People, Past, Daily life, Player and Opening. The same **Fill every blank** and **Inspire me** work here. The last step writes a **lorebook**:
+
+- An overview and the world's rules are **always on**. The rules sit close to the latest messages, so their costs still hold in long chats.
+- Places, powers, people, customs, past events and hooks are sent only when they come up in the chat. People don't pull in other entries, and the secret is held back for the first few messages.
+- Checks in code flag ordinary keywords, Chinese keywords of one character, too many always-on entries, and entries that never name their subject (titles and keywords are not sent to the model).
+
+Inside SillyTavern, **Save to SillyTavern** adds it to your lorebooks and **Turn it on for every chat** makes it an active world, so any character can use it. **Download as .json** gives a standard World Info file that SillyTavern, RisuAI and Agnai import.
+
 ## FAQ
 
 **Which models work?** Any model connected under Chat Completion that can answer in JSON. It is tested with DeepSeek. Smaller local models have not been tested yet; reports are welcome.
@@ -92,7 +104,7 @@ Every finding links to the turn it came from. The transcripts show what you said
 
 **Can I edit the card afterwards?** Yes. Every field is a normal text box, and the card is an ordinary SillyTavern character. Your Story Bible answers are stored inside it (`extensions.cardsmith`), so they travel with the card if you share it.
 
-**Can I write a second card?** Press **New card** at the top. Cards you already saved stay in SillyTavern.
+**Can I write a second card?** Press **New card** at the top. Cards you already saved stay in SillyTavern. The card and the world keep separate drafts, so switching between them loses nothing.
 
 **Can I share the card or use it elsewhere?** Press **Download as PNG** after saving. You get a standard character card (V2) with the lorebook inside.
 
