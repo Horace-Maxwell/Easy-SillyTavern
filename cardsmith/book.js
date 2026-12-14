@@ -26,7 +26,8 @@ export function decodeBook(bytes) {
 const NUM = '0-9０-９零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟';
 // A heading line: 第十二章 / 第3回 / 卷一 / Chapter 12 / 序章 / 楔子 …, with an optional title after it.
 // Downloaded web novels add "正文 ", "☆、" or 【…】 around it, and often no space before the title.
-const HEADING = new RegExp(`^[ \\t　]*(?:正文[ \\t　]*|☆、?|【)?(?:第[${NUM}]+[章回节卷集部篇幕话]|卷[${NUM}]+|chapter\\s+[0-9ivxlc]+\\b|part\\s+[0-9ivxlc]+\\b|序章|序言|楔子|引子|尾声|后记|番外篇?[${NUM}]*)[^\\n]{0,60}$`, 'gim');
+const HEADING = new RegExp(`^[ \\t　]*(?:正文[ \\t　]*|☆、?|【)?(?:第[${NUM}]+[章回节卷集部篇幕话](?![分队落门合目奏点团题幅僚程长])|卷[${NUM}]+|chapter\\s+[0-9ivxlc]+\\b|part\\s+[0-9ivxlc]+\\b|(?:序章|序言|楔子|引子|尾声|后记)(?=$|[ \\t　:：—–·、【「《（(.-])|番外篇?[${NUM}]*)[^\\n]{0,60}$`, 'gim');
+const HAS_CHAPTER = new RegExp(`第[${NUM}]+[章回节篇幕话]`);
 // A heading for a volume only (第一卷 初入江湖), when the chapter heading follows right after it.
 const VOLUME = new RegExp(`^(?:正文[ \\t　]*|☆、?|【)?(?:第[${NUM}]+[卷部集]|卷[${NUM}]+)`);
 
@@ -42,7 +43,7 @@ export function splitChapters(text, { size = 8000 } = {}) {
     // 第一卷 初入江湖 straight above 第一章 …: one chapter, "第一卷 初入江湖 · 第一章 …".
     heads = heads.reduce((out, h) => {
         const prev = out[out.length - 1];
-        if (prev && !prev.joined && VOLUME.test(prev.title) && !VOLUME.test(h.title) && h.start - prev.start < 80 + prev.title.length) {
+        if (prev && !prev.joined && VOLUME.test(prev.title) && !HAS_CHAPTER.test(prev.title) && !VOLUME.test(h.title) && h.start - prev.start < 80 + prev.title.length) {
             out[out.length - 1] = { title: `${prev.title} · ${h.title}`, start: prev.start, joined: true };
         } else out.push(h);
         return out;
@@ -165,8 +166,13 @@ const squash = (s) => String(s).normalize('NFKC').toLowerCase().replace(/[\s\p{P
 function quoted(hay, quote) {
     const parts = String(quote).split(/…+|\.{3,}/).map(squash).filter(Boolean);
     if (parts.join('').length < 4) return false;
-    let at = 0;
-    for (const p of parts) { const i = hay.indexOf(p, at); if (i < 0) return false; at = i + p.length; }
+    if (parts.length > 1 && parts.some(p => p.length < 2)) return false;
+    let at = -1;
+    for (const p of parts) {
+        const i = hay.indexOf(p, Math.max(0, at));
+        if (i < 0 || (at >= 0 && i - at > 300)) return false; // the pieces are close together, as in one quote
+        at = i + p.length;
+    }
     return true;
 }
 
@@ -178,7 +184,7 @@ function quoted(hay, quote) {
 export function verifyExtract(entries, passage, known = []) {
     const hay = squash(passage);
     const inText = (n) => { const s = squash(n); return s.length > 0 && hay.includes(s); };
-    const knownSet = new Set(known.map(squash));
+    const knownSet = new Set(known.map(squash).filter(Boolean));
     let kept = 0; let dropped = 0;
     const out = entries.map(e => {
         const facts = e.facts.filter(f => {
@@ -189,9 +195,11 @@ export function verifyExtract(entries, passage, known = []) {
         // A name the passage never uses is the model's own invention (a translation, or a name it knows
         // from later in the book): drop it, and let one the passage does use stand as the name.
         const aliases = e.aliases.filter(inText);
-        if (inText(e.name) || knownSet.has(squash(e.name))) return { ...e, aliases, facts };
+        // A known name stands only with something from this passage behind it.
+        if (inText(e.name) || (knownSet.has(squash(e.name)) && (aliases.length || facts.length))) return { ...e, aliases, facts };
         if (!aliases.length) return null;
-        return { ...e, name: aliases[0], aliases: aliases.slice(1), facts };
+        const name = aliases.find(goodName) ?? aliases[0];
+        return { ...e, name, aliases: aliases.filter(a => a !== name), facts };
     }).filter(Boolean);
     return { entries: out, kept, dropped };
 }
@@ -210,11 +218,12 @@ const OFFICE = /(?:宗主|掌门|族长|家主|城主|帮主|阁主|殿主|教�
 /** A name good enough to identify something: not one Chinese character, not a common word or form of address. */
 const goodName = (n) => {
     const s = String(n).trim();
-    return s.length >= 2 && !commonKey(s) && !GENERIC_ZH.has(s) && !/^(他|她|它|你|我|您|they|he|she|it)$/i.test(s);
+    return squash(s).length >= 2 && !commonKey(s) && !GENERIC_ZH.has(s) && !/^(他|她|它|你|我|您|they|he|she|it)$/i.test(s);
 };
 
 // What may merge with what: a person never merges with a place or a family that shares a name with them.
-const GROUP = { person: 'p', place: 'l', faction: 'f' };
+// A sect or a city is a place in one chapter and a faction in the next: those two share a group.
+const GROUP = { person: 'p', place: 'lf', faction: 'lf' };
 const group = (kind) => GROUP[kind] ?? 'o';
 
 /**
@@ -231,8 +240,10 @@ export function mergeRecords(results) {
         for (const e of entries) {
             const names = [e.name, ...e.aliases].filter(goodName);
             if (!names.length) continue;
-            // An office (宗主) joins records only when it is the entry's own name.
-            const joins = names.filter(n => n === e.name || !OFFICE.test(n));
+            // An office (宗主) is held by different people over the book: it joins records only when the
+            // entry has no other name to go by.
+            const own = names.filter(n => !OFFICE.test(n));
+            const joins = own.length ? own : [names[0]];
             const hits = [...new Set(joins.map(n => byName.get(key(e.kind, n))).filter(r => r !== undefined))];
             let r;
             if (hits.length) {
@@ -303,7 +314,7 @@ export function aliasPrompt(recs) {
         'RECORDS:', ...list,
         'Reply exactly in this shape: {"same":[[3,17],[5,9,40]]}',
     ].join('\n');
-    return { system: 'You merge duplicate records in a lorebook. Reply with one JSON object and nothing else.', user, maxTokens: 1500, temperature: 0 };
+    return { system: 'You merge duplicate records in a lorebook. Reply with one JSON object and nothing else.', user, maxTokens: 3000, temperature: 0 };
 }
 
 export function readAliases(raw, ids) {
@@ -321,7 +332,8 @@ export function applyAliases(recs, groups) {
         const [head, ...rest] = members;
         for (const r of rest) {
             if (group(r.kind) !== group(head.kind)) continue; // a person and a place never become one
-            head.aliases = [...new Set([...head.aliases, r.name, ...r.aliases])].filter(n => n !== head.name);
+            // The other record's own name goes near the front: it is how much of the book calls this one.
+            head.aliases = [...new Set([...head.aliases.slice(0, 1), r.name, ...head.aliases.slice(1), ...r.aliases])].filter(n => n !== head.name);
             head.facts = tidyFacts([...head.facts, ...r.facts]);
             head.cids = [...new Set([...(head.cids ?? []), ...(r.cids ?? [])])];
             head.chunks = head.cids.length || head.chunks + r.chunks;
@@ -377,7 +389,7 @@ const WRITE_RULES = [
     'You write lorebook entries for SillyTavern roleplay from facts collected out of a book.',
     'Use only the facts given. Never add what you know about the book from elsewhere.',
     'Each entry is sent to the model on its own, so it starts with its subject\'s name ("萧炎是…", "Greymoor Station is…"), never "he" or "it".',
-    'Plain facts in the third person. Records marked [main]: 150 to 250 Chinese characters, or 100 to 170 words; the others: 50 to 130 Chinese characters, or 35 to 90 words, shorter when the facts are few. Identity first, then what matters in play: looks, abilities, ties to others, what they want, how they talk.',
+    'Plain facts in the third person. Records marked [main]: 140 to 210 Chinese characters, or 100 to 160 words; the others: 50 to 130 Chinese characters, or 35 to 90 words, shorter when the facts are few. Identity first, then what matters in play: looks, abilities, ties to others, what they want, how they talk.',
     'Facts carry their chapter. When something changed over the book, give the latest state and say briefly what it was before.',
     'Summarise in your own words; do not copy sentences from the book.',
     'Never write {{char}}, and never describe the player ({{user}}).',
@@ -430,7 +442,7 @@ export function overviewPrompt(recs, { title = '' } = {}) {
         'Use only these records. Plain facts, in the language of the records. Never write {{char}}.',
         'Reply exactly in this shape: {"overview":"…","rules":[{"title":"…","content":"…"}]}',
     ].join('\n');
-    return { system: 'You write the always-on part of a SillyTavern lorebook. Reply with one JSON object and nothing else.', user, maxTokens: 1500, temperature: 0.4 };
+    return { system: 'You write the always-on part of a SillyTavern lorebook. Reply with one JSON object and nothing else.', user, maxTokens: 3000, temperature: 0.4 };
 }
 
 export function readOverview(raw) {

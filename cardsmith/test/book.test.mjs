@@ -134,9 +134,11 @@ test('a name the passage never uses gives way to one it does', () => {
     const v = verifyExtract([
         { name: '古薰儿', kind: 'person', aliases: ['薰儿'], facts: [] },
         { name: 'Xiao Yan', kind: 'person', aliases: [], facts: [] },
-        { name: '药老', kind: 'person', aliases: [], facts: [] },
-    ], passage, ['药老']);
-    assert.deepEqual(v.entries.map(e => e.name), ['薰儿', '药老'], 'a known name may stand; an invented one with nothing in the text goes');
+        { name: '药老', kind: 'person', aliases: [], facts: [{ text: 'x', quote: '轻声叫了一声' }] },
+        { name: '萧战', kind: 'person', aliases: [], facts: [] },
+        { name: '某某', kind: 'person', aliases: ['少爷', '萧炎哥哥'], facts: [] },
+    ], passage, ['药老', '萧战']);
+    assert.deepEqual(v.entries.map(e => e.name), ['薰儿', '药老', '萧炎哥哥'], 'a known name stands with something from the passage behind it; a form of address is not promoted');
 });
 
 test('forms of address, offices and kinds do not snowball records together', () => {
@@ -161,4 +163,19 @@ test('aliases by use, facts from across the book, and long keys left out', () =>
     assert.ok(s.some(f => f.ch > 30 && f.ch < 70), 'the middle of the book is there too');
     const keys = pickKeys([{ id: 0, name: '萧炎', aliases: ['炎帝', '那个从加玛帝国走出来的少年'], facts: [], chunks: 3 }]);
     assert.deepEqual(keys.get(0), ['萧炎', '炎帝']);
+});
+
+test('round 2: sects that are places and factions, offices, scattered quotes, headings that are not', () => {
+    const recs = mergeRecords([
+        { chunk: chunk(0), entries: [{ name: '云岚宗', kind: 'place', aliases: [], facts: [{ text: 'a' }] }, { name: '云岚宗宗主', kind: 'person', aliases: ['云韵'], facts: [{ text: 'b' }] }] },
+        { chunk: chunk(1), entries: [{ name: '云岚宗', kind: 'faction', aliases: [], facts: [{ text: 'c' }] }, { name: '云岚宗宗主', kind: 'person', aliases: ['云山'], facts: [{ text: 'd' }] }] },
+    ]);
+    assert.equal(recs.filter(r => r.name === '云岚宗').length, 1, 'one record for the sect');
+    assert.ok(recs.some(r => [r.name, ...r.aliases].includes('云韵')) && recs.some(r => [r.name, ...r.aliases].includes('云山')) && recs.filter(r => r.kind === 'person').length === 2, 'two people who held the same office stay two');
+    const hay = '萧炎是乌坦城萧家的人，'.repeat(1) + '无关的话'.repeat(200) + '他是天才';
+    assert.equal(verifyExtract([{ name: '萧炎', aliases: [], facts: [{ text: 'x', quote: '萧…是…的…人' }, { text: 'y', quote: '萧炎是乌坦城……他是天才' }] }], hay).kept, 0);
+    const ch = splitChapters(['第一章 开始', '正文。', '第一部分：修炼等级', '尾声渐起', '第一回合：试探', '第二章 继续', '正文。'].join('\n'));
+    assert.deepEqual(ch.map(c => c.title), ['第一章 开始', '第二章 继续']);
+    const vol = splitChapters(['第一卷 初入江湖 第一章 楔子', '短。', '第二章 下山', '正文。'].join('\n'));
+    assert.deepEqual(vol.map(c => c.title), ['第一卷 初入江湖 第一章 楔子', '第二章 下山'], 'a volume line that already has its chapter is not merged into the next');
 });

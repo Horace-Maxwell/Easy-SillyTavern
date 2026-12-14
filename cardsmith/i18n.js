@@ -429,6 +429,7 @@ export const STR = {
     'book.privacy': { en: 'The book stays on this computer; only the parts being read are sent to your model.', zh: '书只留在这台电脑上，只有正在读的那一段会发给你的模型。' },
     'book.pick': { en: 'Choose the book', zh: '选择这本书' },
     'book.pickHelp': { en: 'A plain text file (.txt); EPUB, Word and ZIP files are not read yet. Chapters are found by their headings, such as "Chapter 3" or 第三章. Old Chinese files (GBK) work too.', zh: '一个纯文本文件（TXT），电子书和压缩包暂时还读不了。会按「第三章」这样的标题分章，老的中文编码也能读。' },
+    'book.skip': { en: 'Skip the {n} failed parts and go on', zh: '跳过这 {n} 段，接着往下做' },
     'book.noHeads': { en: 'No chapter headings were found, so the book was cut into parts of about 8,000 characters.', zh: '没认出章节标题，所以按每段大约八千字切开了。' },
     'book.upTo': { en: 'Reading up to {ch}.', zh: '只读到 {ch}。' },
     'book.model': { en: 'Read by: {m}', zh: '读书用的模型：{m}' },

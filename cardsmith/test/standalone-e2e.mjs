@@ -22,7 +22,7 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 
 // Words on screen in the wrong language. Text the user or the model wrote (boxes, transcripts, quotes, the
 // reviewer's reasons, the model's name) is content, not UI: its words are allowed in either language.
-const ALLOWED = ['SillyTavern', 'DeepSeek', 'Ollama', 'LM', 'Studio', 'PNG', 'JSON', 'API', 'Cardsmith', 'CORS'];
+const ALLOWED = ['SillyTavern', 'DeepSeek', 'Ollama', 'LM', 'Studio', 'PNG', 'JSON', 'API', 'Cardsmith', 'CORS', 'TXT'];
 const strays = (page, lang) => page.evaluate(([lang, allowed]) => {
     const content = [...document.querySelectorAll('textarea, input:not([type=checkbox])')].map(e => e.value)
         .concat([...document.querySelectorAll('.cs-transcript, q, blockquote, .cs-report li > .cs-dim, #sa-conn-label, #sa-msg')].map(e => e.textContent)).join(' ');
@@ -189,7 +189,7 @@ try {
         await zp.click('#sa-test');
         await zp.waitForFunction(() => /已连接/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 });
         check(true, 'connecting says so in Chinese');
-        for (const [sel, name] of [['.cs-tab[data-i="3"]', 'a chapter'], ['.cs-card-tab', 'the card step'], ['[data-act="kind"][data-k="world"]', 'a world'], ['.cs-card-tab', 'the lorebook step']]) {
+        for (const [sel, name] of [['.cs-tab[data-i="3"]', 'a chapter'], ['.cs-card-tab', 'the card step'], ['[data-act="kind"][data-k="book"]', 'the book page'], ['[data-act="kind"][data-k="world"]', 'a world'], ['.cs-card-tab', 'the lorebook step']]) {
             await zp.locator(`.cs-root ${sel}`).click();
             s = await strays(zp, 'zh');
             check(!s.length, `no English words on ${name} in Chinese${s.length ? `: ${s.join(', ')}` : ''}`);

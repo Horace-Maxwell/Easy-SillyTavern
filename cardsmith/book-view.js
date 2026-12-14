@@ -9,8 +9,11 @@ const ctx = () => SillyTavern.getContext();
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 const BATCH = 8;      // entries written per call
 const ALIAS_MAX = 200; // records shown to the alias call
-// Errors that every other chunk will hit too: stop at once instead of sending hundreds of doomed requests.
-const FATAL = /no model|not connected|status (401|402|403|404)|unauthori[sz]ed|forbidden|api key|insufficient|balance|quota|billing|not found|failed to fetch|networkerror|load failed|cors|tokens thinking|empty answer/i;
+// Errors that every other chunk will hit too (no model, wrong key, no money left): stop at once.
+const FATAL = /no model|not connected|status (401|402)\b|unauthori[sz]ed|invalid.{0,20}api key|insufficient[ _]?(quota|balance)|balance/i;
+// Errors that may be about this one part only (a content filter, a network blip): stop at once only
+// when nothing has been read yet, which means the set-up is wrong; later, only after 5 in a row.
+const SETUP = /status (403|404)\b|forbidden|not found|failed to fetch|networkerror|load failed|cors|tokens thinking|empty answer/i;
 
 // ---------- storage: the book's text once, the progress after every step ----------
 
@@ -134,6 +137,7 @@ export class BookStep {
                 ${s.stage === 'done'
                     ? `<button class="menu_button cs-primary" data-cact="open" ${busy ? 'disabled' : ''}>${t('book.open')}</button>`
                     : `<button class="menu_button cs-primary" data-cact="run" ${busy ? 'disabled' : ''}>${t(started || failed ? 'book.continue' : 'book.start')}</button>`}
+                ${failed && done && s.stage === 'read' && !busy ? `<button class="menu_button" data-cact="skip">${t('book.skip', { n: failed })}</button>` : ''}
                 <button class="menu_button" data-cact="forget" ${busy ? 'disabled' : ''}>${t('book.forget')}</button>
             </div>
             ${s.stage === 'done' ? `<p class="cs-good">${t('book.done', { n: s.lore.length })}</p>` : ''}
@@ -190,9 +194,11 @@ export class BookStep {
         const tick = setInterval(() => { const el = this.el?.querySelector('.cs-elapsed'); if (el) el.textContent = `${Math.round((Date.now() - this.startedAt) / 1000)}s`; }, 1000);
         const step = (key, vars) => { this.working = t(key, vars); this.render(); };
         try {
-            this.text ??= await load('text');
-            if (!this.text) throw new Error('The book is no longer stored here. Choose the file again.');
-            if (s.stage === 'read') await this.read(s, signal, step);
+            if (s.stage === 'read') {
+                this.text ??= await load('text');
+                if (!this.text) throw new Error('The book is no longer stored here. Choose the file again.');
+                await this.read(s, signal, step);
+            }
             if (signal.aborted) throw new Error('Stopped.');
             if (s.todo.some(id => !s.results[id])) { await store('state', s); return; }
             if (s.stage === 'read') { s.recs = null; s.stage = 'merge'; await store('state', s); }
@@ -235,8 +241,11 @@ export class BookStep {
     }
 
     async read(s, signal, step) {
-        const left = s.todo.filter(id => !s.results[id]);
+        // Parts that failed last time go last, so one part a content filter refuses does not block the rest.
+        const before = s.failed ?? {};
+        const left = s.todo.filter(id => !s.results[id]).sort((a, b) => Boolean(before[a]) - Boolean(before[b]));
         s.failed = {};
+        const anyRead = () => s.todo.some(x => s.results[x]);
         let known = this.knownNames(s);
         let since = 0; let inRow = 0; let savedAt = 0;
         const names = new Set(Object.values(s.results).flatMap(r => r.entries.map(e => e.name)));
@@ -257,7 +266,8 @@ export class BookStep {
                 s.failed[id] = String(e?.message || e).slice(0, 200);
                 console.warn('[Cardsmith] chunk failed', id, e);
                 // No model, a wrong key, no balance: every chunk will fail the same way. Stop and say why.
-                if (FATAL.test(String(e?.message)) || ++inRow >= 5) { this.fatal = e; this.ctl.abort(); return; }
+                const m = String(e?.message);
+                if (FATAL.test(m) || (SETUP.test(m) && !anyRead()) || ++inRow >= 5) { this.fatal = e; this.ctl.abort(); return; }
             }
             if (++since >= 8) { since = 0; known = this.knownNames(s); }
             s.found = names.size;
@@ -294,6 +304,13 @@ export class BookStep {
         if (!signal.aborted) { s.stage = 'overview'; await store('state', s); }
     }
 
+    /** Leave out the parts that keep failing (a content filter, say) and make the lorebook from the rest. */
+    async skip() {
+        const s = this.state; if (this.working || !s) return;
+        s.todo = s.todo.filter(id => s.results[id]); s.failed = {};
+        await store('state', s); this.run();
+    }
+
     async forget() {
         if (this.working) return;
         if (!window.confirm(t('book.forgetConfirm'))) return;
@@ -310,6 +327,7 @@ export class BookStep {
         const act = btn.dataset.cact;
         if (act === 'run') this.run();
         else if (act === 'stop') this.ctl?.abort();
+        else if (act === 'skip') this.skip();
         else if (act === 'forget') this.forget();
         else if (act === 'open') this.open();
     }

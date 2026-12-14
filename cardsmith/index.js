@@ -396,7 +396,7 @@ class StoryBible {
     newCard() {
         if (this.filling || this.busy || this.cardStep.working) { this.status(t('wait'), true); return; }
         if (this.kind === 'book') { this.steps.book.forget(); return; }
-        const d = this.d; const started = Object.values(d.answers).some(v => v?.trim());
+        const d = this.d; const started = Object.values(d.answers).some(v => v?.trim()) || (this.kind === 'world' && Boolean(d.world?.lore?.length));
         if (started && this.kind === 'world') {
             const saved = d.world?.saved;
             const msg = saved ? t('new.world.saved', { book: saved.book, where: { t: ctx().standalone ? 'new.where.file' : 'new.where.st' } }) : t('new.world.unsaved');
@@ -410,7 +410,7 @@ class StoryBible {
         this.s[slot] = structuredClone(DEFAULTS[slot]); this.d = this.s[slot]; this.undo = {};
         this.margin = { key: null, mode: null, items: [], loading: false, error: '' };
         this.root.querySelector('[data-act="name"]').value = '';
-        save(); this.status(''); this.renderChapter();
+        save(); this.status(''); this.renderKind(); this.renderChapter();
     }
 
     // ----- events -----
