@@ -59,6 +59,16 @@ Everything works the same, except that step 4 **downloads a PNG character card**
 
 macOS may say the .command file is from an unidentified developer. Right-click it and choose **Open**.
 
+### Or let your AI app use it (MCP)
+
+Cardsmith is also an MCP server, so an AI app that supports MCP (Claude Desktop, Claude Code, Cursor, Cherry Studio and others) can write cards and worlds the Cardsmith way: the AI asks you a few Story Bible questions, writes with Cardsmith's own instructions, runs its checks, fixes what they find and saves the files SillyTavern imports. It needs [Node.js](https://nodejs.org) 18+ and this repository on your computer. Add it to your app's MCP settings:
+
+```json
+{ "mcpServers": { "cardsmith": { "command": "node", "args": ["/path/to/SillyTavern-Cardsmith/mcp/server.mjs"] } } }
+```
+
+Then ask for "make-character" or "make-world" (or just say "make me a SillyTavern character with Cardsmith"). Tools: `story_bible_questions`, `writing_instructions`, `check_card`, `save_card_png`, `read_card_png`, `check_world`, `save_world_json`. Files go to your Downloads folder (set `CARDSMITH_OUT` to change it) and are never overwritten.
+
 ## Why not just write the card by hand?
 
 | | By hand | With Cardsmith |

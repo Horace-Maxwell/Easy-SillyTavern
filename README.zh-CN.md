@@ -59,6 +59,16 @@ Cardsmith 也有桌面版：不用开酒馆，不用装 Node.js，什么都不�
 
 Mac 可能提示 .command 文件「来自身份不明的开发者」：右键点它，选「打开」就行。
 
+### 也可以让 AI 软件来用（MCP）
+
+Cardsmith 同时是一个 MCP 服务，所以支持 MCP 的 AI 软件（比如 Cherry Studio、Cursor）可以按 Cardsmith 的方法写卡和世界：AI 先问你几个故事设定集里的问题，再按 Cardsmith 自己的写作要求来写，跑一遍检查，改掉问题，最后存成酒馆能导入的文件。需要电脑上有 [Node.js](https://nodejs.org) 18 以上和这个仓库。在 AI 软件的 MCP 设置里加上：
+
+```json
+{ "mcpServers": { "cardsmith": { "command": "node", "args": ["/path/to/SillyTavern-Cardsmith/mcp/server.mjs"] } } }
+```
+
+然后选 “make-character” 或 “make-world”（或者直接说“用 Cardsmith 帮我做一个酒馆角色”）。工具有：`story_bible_questions`、`writing_instructions`、`check_card`、`save_card_png`、`read_card_png`、`check_world`、`save_world_json`。文件存到“下载”文件夹（设置 `CARDSMITH_OUT` 可以换位置），不会覆盖已有的文件。
+
 ## 为什么不自己手写？
 
 | | 手写 | 用 Cardsmith |
