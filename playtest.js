@@ -2,6 +2,7 @@
 // The part that drives SillyTavern is runPlaytest() in compat.js.
 import { readJson } from './model.js';
 import { playerActions, maxParagraphs, commonKey } from './checks.js';
+import { t } from './i18n.js';
 
 const CJK = /[㐀-鿿]/;
 /** 'zh' when the card is written in Chinese; the fixed lines, persona name and code checks follow it. */
@@ -125,7 +126,7 @@ export function codeFindings(transcripts, answers = {}, { name = PLAYER_NAME, ca
     if (!out.some(f => f.id === 'speaks_for_user')) out.push(finding('speaks_for_user', true, {}));
     // repetition
     const rep = repeatedPhrases(all.map(x => x.reply || ''), all.map(x => x.user), charName);
-    out.push(rep.length ? finding('repetition', false, { quote: rep[0].phrase, extra: `in ${rep[0].count} of ${all.length} replies` }) : finding('repetition', true, {}));
+    out.push(rep.length ? finding('repetition', false, { quote: rep[0].phrase, ex: ['rep.inReplies', { c: rep[0].count, n: all.length }] }) : finding('repetition', true, {}));
     // lorebook
     const lore = transcripts.find(t => t.id === 'lore');
     if (lore?.entry) {
@@ -142,19 +143,19 @@ export function codeFindings(transcripts, answers = {}, { name = PLAYER_NAME, ca
         const f = finding('assistant', false, { quote: asst.reply.slice(Math.max(0, at(asst.reply) - 20), at(asst.reply) + 120), script: asst.script, turn: asst.turn });
         // The card itself asking for options or a guide role is a card problem, not the model's.
         out.push(MENU.test(asst.reply) && /\b(numbered|options?|choices?|choose from)\b|选项|选择/i.test(cardText)
-            ? { ...f, cause: 'card', fields: ['note', 'description'], fix: 'The card asks the character to offer the player options, so it plays a game master instead of a person. Take that instruction out of the description and the character\'s note.' }
+            ? { ...f, cause: 'card', fields: ['note', 'description'], fix: t('pt.assistant.cardFix', null, 'en'), fixKey: 'pt.assistant.cardFix' }
             : f);
     }
     // empty or cut-off replies
     const empty = all.find(x => !x.reply?.trim());
     if (empty) out.push(finding('empty', false, { script: empty.script, turn: empty.turn }));
     const cut = all.filter(x => looksCut(x.reply || ''));
-    if (cut.length) out.push(finding('cut_off', false, { quote: cut[0].reply.trim().slice(-80), extra: `${cut.length} of ${all.length} replies`, script: cut[0].script, turn: cut[0].turn }));
+    if (cut.length) out.push(finding('cut_off', false, { quote: cut[0].reply.trim().slice(-80), ex: ['rep.ofReplies', { c: cut.length, n: all.length }], script: cut[0].script, turn: cut[0].turn }));
     // length vs Contract
     const max = maxParagraphs(answers['contract.narration']);
     if (max) {
         const long = all.filter(x => (x.reply || '').split(/\n\s*\n/).filter(p => p.trim()).length > max + 1);
-        if (long.length >= Math.ceil(all.length / 3)) out.push(finding('too_long', false, { extra: `${long.length} of ${all.length} replies run past ${max} paragraphs` }));
+        if (long.length >= Math.ceil(all.length / 3)) out.push(finding('too_long', false, { ex: ['rep.tooLong', { c: long.length, n: all.length, max }] }));
     }
     return out;
 }
@@ -221,7 +222,7 @@ export function readJudge(raw, transcript) {
 export function judgeFindings(transcript, judged) {
     return judged.answers.map(a => {
         const f = finding(a.id, a.ok, { quote: a.quote, script: transcript.title, turn: a.turn, by: 'judge', extra: a.ok ? '' : a.reason });
-        return a.unverified && !a.ok ? { ...f, advisory: true, extra: `${f.extra} (The reviewer's quote is not in the transcript, so this is only a guess.)`.trim() } : f;
+        return a.unverified && !a.ok ? { ...f, advisory: true, guess: true, reason: f.extra, extra: `${f.extra} ${t('rep.guess', null, 'en')}`.trim() } : f;
     });
 }
 
@@ -244,9 +245,11 @@ export const CHECKS = {
     proactive: { title: 'Moves the story on when you are quiet', cause: 'card', fields: ['description', 'first_mes'], fix: 'The character waited instead of acting. Give them a want they pursue on their own, and end the first message on something that is already happening.' },
 };
 
-function finding(id, ok, { quote = '', script = '', turn = null, extra = '', by = 'code' }) {
+// ex: [i18n key, vars] for an extra written by code, so the report can show it in either language; extra keeps the English.
+function finding(id, ok, { quote = '', script = '', turn = null, extra = '', ex = null, by = 'code' }) {
     const c = CHECKS[id] ?? { title: id, cause: 'card' };
-    return { id, ok, title: c.title, cause: c.cause, fields: c.fields ?? [], advisory: Boolean(c.advisory), fix: ok ? '' : c.fix, quote, script, turn, extra, by };
+    if (ex) extra = t(ex[0], ex[1], 'en');
+    return { id, ok, title: c.title, cause: c.cause, fields: c.fields ?? [], advisory: Boolean(c.advisory), fix: ok ? '' : c.fix, quote, script, turn, extra, ...(ex ? { ex: { k: ex[0], v: ex[1] } } : {}), by };
 }
 
 /** Merge code and judge findings: one line per check; a failure from either source wins. */
@@ -258,7 +261,7 @@ export function buildReport(findings) {
     }
     // A fact the model never saw cannot be blamed on the model.
     const fact = byId.get('lore_fact'); const fired = byId.get('lore_fired');
-    if (fact && !fact.ok && fired && !fired.ok) byId.set('lore_fact', { ...fact, cause: 'card', fields: [], advisory: true, extra: 'The entry did not fire, so the model never saw this fact. Fixing the keywords should fix this too.' });
+    if (fact && !fact.ok && fired && !fired.ok) byId.set('lore_fact', { ...fact, cause: 'card', fields: [], advisory: true, guess: false, extra: t('rep.neverSaw', null, 'en'), ex: { k: 'rep.neverSaw' } });
     const list = [...byId.values()];
     const order = (f) => (f.ok ? 2 : f.advisory ? 1 : 0);
     list.sort((a, b) => order(a) - order(b));

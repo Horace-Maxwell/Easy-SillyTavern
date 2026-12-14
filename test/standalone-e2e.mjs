@@ -20,6 +20,19 @@ process.on('exit', done);
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 
+// Words on screen in the wrong language. Text the user or the model wrote (boxes, transcripts, quotes, the
+// reviewer's reasons, the model's name) is content, not UI: its words are allowed in either language.
+const ALLOWED = ['SillyTavern', 'DeepSeek', 'Ollama', 'LM', 'Studio', 'PNG', 'JSON', 'API', 'Cardsmith', 'CORS'];
+const strays = (page, lang) => page.evaluate(([lang, allowed]) => {
+    const content = [...document.querySelectorAll('textarea, input:not([type=checkbox])')].map(e => e.value)
+        .concat([...document.querySelectorAll('.cs-transcript, q, blockquote, .cs-report li > .cs-dim, #sa-conn-label, #sa-msg')].map(e => e.textContent)).join(' ');
+    const text = document.body.innerText.replace(/\{\{\w+\}\}|<START>|https?:\/\/\S+|\/v1\/chat\/completions/g, ' ');
+    if (lang === 'en') return [...new Set(text.match(/[\u3400-\u9fff]+/g) ?? [])].filter(w => w !== '中文' && !content.includes(w));
+    const ok = new Set([...allowed, ...(content.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [])].map(w => w.toLowerCase()));
+    return [...new Set((text.match(/[A-Za-z][A-Za-z'’-]*/g) ?? []).filter(w => !ok.has(w.toLowerCase())))];
+}, [lang, ALLOWED]);
+const setCn = (page, on) => page.locator('.cs-root [data-act="cn"]').setChecked(on);
+
 const browser = await chromium.launch({ headless: !process.argv.includes('--headed') });
 try {
     const page = await browser.newPage({ acceptDownloads: true, viewport: { width: 1280, height: 860 } });
@@ -77,6 +90,16 @@ try {
     const apply = R('[data-cact="apply"]');
     if (await apply.count()) { await apply.first().click(); await idle(); check(/Download the card again/.test(await R('#cs-step-5').innerText()), 'Apply a fix works and says to download again'); }
 
+    // ---- 中文: the whole page switches language at once, report included ----
+    await R('[data-fold="tx"] summary').click();
+    await setCn(page, true);
+    check(/项通过/.test(await R('#cs-step-5').innerText()) && /写角色卡/.test(await R('.cs-chapter h3').innerText()), '中文 switches the card page and the report to Chinese');
+    let stray = await strays(page, 'zh');
+    check(!stray.length, `no English words left on the Chinese card page${stray.length ? `: ${stray.join(', ')}` : ''}`);
+    await setCn(page, false);
+    stray = await strays(page, 'en');
+    check(!stray.length && /passed/.test(await R('#cs-step-5').innerText()), `and back to English, with no Chinese left${stray.length ? `: ${stray.join(', ')}` : ''}`);
+
     // ---- a world ----
     await R('[data-act="kind"][data-k="world"]').click();
     check(/World name/.test(await R('.cs-name').innerText()) && await page.inputValue('.cs-root input[data-act="name"]') === '', 'World switches to an empty World Bible');
@@ -102,6 +125,35 @@ try {
     await R('[data-act="kind"][data-k="card"]').click();
     check(await page.inputValue('.cs-root input[data-act="name"]') === 'Maren Holt', 'switching back keeps the character card');
     check(!errors.length, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
+
+    // ---- a Chinese browser: Chinese from the first visit, connection panel included ----
+    {
+        const zp = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1200, height: 850 } });
+        await zp.goto(`http://127.0.0.1:${PAGE}/`); await zp.waitForSelector('.cs-root');
+        check(/还没有连接模型/.test(await zp.locator('.cs-root').innerText()) && await zp.locator('#sa-conn').isVisible(), 'a Chinese browser gets Chinese by default');
+        let s = await strays(zp, 'zh');
+        check(!s.length, `no English words on the first Chinese page${s.length ? `: ${s.join(', ')}` : ''}`);
+        check(!(await zp.locator('#sa-preset').innerText()).match(/OpenAI|OpenRouter/), 'the Chinese service list does not offer OpenAI');
+        if (process.env.SHOTS) await zp.screenshot({ path: path.join(process.env.SHOTS, 'zh-1-start.png') });
+        await zp.selectOption('#sa-preset', 'custom');
+        await zp.fill('#sa-url', `http://127.0.0.1:${LLM}/v1`); await zp.fill('#sa-model', 'demo-model'); await zp.locator('#sa-model').dispatchEvent('change');
+        await zp.click('#sa-test');
+        await zp.waitForFunction(() => /已连接/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 });
+        check(true, 'connecting says so in Chinese');
+        for (const [sel, name] of [['.cs-tab[data-i="3"]', 'a chapter'], ['.cs-card-tab', 'the card step'], ['[data-act="kind"][data-k="world"]', 'a world'], ['.cs-card-tab', 'the lorebook step']]) {
+            await zp.locator(`.cs-root ${sel}`).click();
+            s = await strays(zp, 'zh');
+            check(!s.length, `no English words on ${name} in Chinese${s.length ? `: ${s.join(', ')}` : ''}`);
+            if (process.env.SHOTS) await zp.screenshot({ path: path.join(process.env.SHOTS, `zh-${name.replace(/\W+/g, '-')}.png`) });
+        }
+        await setCn(zp, false);
+        s = await strays(zp, 'en');
+        check(!s.length && /Write the lorebook/.test(await zp.locator('.cs-root .cs-chapter h3').innerText()), `unticking 中文 switches everything to English${s.length ? `: ${s.join(', ')}` : ''}`);
+        if (process.env.SHOTS) await zp.screenshot({ path: path.join(process.env.SHOTS, 'en-the-lorebook-step.png') });
+        await zp.reload(); await zp.waitForSelector('.cs-root');
+        check(/Write the lorebook/.test(await zp.locator('.cs-root').innerText()) && /Model|demo-model/.test(await zp.locator('#sa-conn-btn').innerText()), 'the choice of English is kept after a reload');
+        await zp.close();
+    }
 
     // ---- the hosted web version: plain static files, no relay, so the browser calls the model itself ----
     const site = fs.mkdtempSync(path.join(os.tmpdir(), 'cardsmith-site-')); copyWeb(site);

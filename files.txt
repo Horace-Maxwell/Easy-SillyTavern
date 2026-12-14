@@ -11,3 +11,4 @@ style.css
 export.js
 world.js
 world-view.js
+i18n.js
