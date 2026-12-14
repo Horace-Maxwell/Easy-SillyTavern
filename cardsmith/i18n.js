@@ -430,7 +430,6 @@ export const STR = {
     'book.pickHelp': { en: 'A plain text file (.txt). Chapters are found by their headings, such as "Chapter 3" or 第三章. Old Chinese files (GBK) work too.', zh: '一个纯文本文件。会按「第三章」这样的标题分章，老的中文编码也能读。' },
     'book.choose': { en: 'Choose a file…', zh: '选择文件…' },
     'book.stats': { en: '{chars} characters, {ch} chapters, {chunks} parts to read.', zh: '共 {chars} 字，{ch} 章，要读 {chunks} 段。' },
-    'book.upTo': { en: 'Up to {n}: {title}', zh: '到第 {n} 节：{title}' },
     'book.cutoff': { en: 'Read up to', zh: '读到' },
     'book.cutoffHelp': { en: 'Stop where your roleplay starts: nothing after that point gets into the lorebook, so it cannot spoil what comes next.', zh: '读到你想开始玩的地方就停：之后的内容不会进世界书，也就不会剧透。' },
     'book.estimate': { en: 'About {calls} model calls, {inp}k tokens in and {out}k out, roughly {min} min. At DeepSeek\'s listed prices a million characters costs about one to two dollars.', zh: '大约 {calls} 次模型调用，输入约 {inp} 千、输出约 {out} 千个词元，约 {min} 分钟。按 DeepSeek 的官方价格，一百万字大约七到十五元人民币。' },

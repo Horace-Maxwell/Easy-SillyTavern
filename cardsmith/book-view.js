@@ -104,7 +104,7 @@ export class BookStep {
         const pct = Math.round(100 * (done / Math.max(1, total)) * (s.stage === 'read' ? 0.85 : 1));
         const est = s.estimate;
         const started = done > 0 || s.stage !== 'read';
-        const cutoffOpts = s.chapters.map((c, i) => `<option value="${i + 1}" ${i + 1 === s.cutoff ? 'selected' : ''}>${esc(t('book.upTo', { n: i + 1, title: c.title }))}</option>`).join('');
+        const cutoffOpts = s.chapters.map((c, i) => `<option value="${i + 1}" ${i + 1 === s.cutoff ? 'selected' : ''}>${esc(c.title)}</option>`).join('');
         return `<section class="cs-step ${s.stage === 'done' ? '' : 'cs-current'}">
             <h4>${esc(s.title)}</h4>
             <p>${t('book.stats', { chars: s.chars.toLocaleString(), ch: s.chapters.length, chunks: total })}</p>
@@ -114,12 +114,12 @@ export class BookStep {
                 <p class="cs-dim">${t('book.estimate', { calls: est.calls, inp: Math.round(est.input / 1000), out: Math.round(est.output / 1000), min: Math.max(1, Math.round(est.calls * 25 / 60 / parallel())) })}</p>`}
             <div class="cs-bookbar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
             <p>${t(`book.stage.${s.stage}`, { done, total })}${started ? ` · ${t('book.found', { n: s.found ?? 0, facts, dropped })}` : ''}</p>
-            ${failed && !busy ? `<p class="cs-error">${t('book.failed', { n: failed })}</p>` : ''}
+            ${failed && !busy ? `<p class="cs-error">${t('book.failed', { n: failed })} <span class="cs-dim">${esc(errText(Object.values(s.failed)[0]))}</span></p>` : ''}
             ${this.working ? `<div class="cs-loading" role="status"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <span>${esc(this.working)}</span> <span class="cs-elapsed cs-dim"></span> <button class="cs-link" data-cact="stop">${t('stop')}</button></div>` : ''}
             <div class="cs-row">
                 ${s.stage === 'done'
                     ? `<button class="menu_button cs-primary" data-cact="open" ${busy ? 'disabled' : ''}>${t('book.open')}</button>`
-                    : `<button class="menu_button cs-primary" data-cact="run" ${busy ? 'disabled' : ''}>${t(started ? 'book.continue' : 'book.start')}</button>`}
+                    : `<button class="menu_button cs-primary" data-cact="run" ${busy ? 'disabled' : ''}>${t(started || failed ? 'book.continue' : 'book.start')}</button>`}
                 <button class="menu_button" data-cact="forget" ${busy ? 'disabled' : ''}>${t('book.forget')}</button>
             </div>
             ${s.stage === 'done' ? `<p class="cs-good">${t('book.done', { n: s.lore.length })}</p>` : ''}
