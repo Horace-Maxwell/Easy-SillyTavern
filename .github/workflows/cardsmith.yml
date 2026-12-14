@@ -1,0 +1,30 @@
+name: cardsmith
+# Cardsmith's tests, run here before a change reaches main. The full set (real SillyTavern, desktop build)
+# runs again in the SillyTavern-Cardsmith repo after the mirror pushes it.
+on:
+  push:
+    branches: [main]
+    paths: ['cardsmith/**', '.github/workflows/cardsmith.yml']
+  pull_request:
+    paths: ['cardsmith/**', '.github/workflows/cardsmith.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: cardsmith-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: cardsmith
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e:standalone

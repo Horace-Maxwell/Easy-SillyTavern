@@ -20,6 +20,12 @@
 - README 中英文两份里的安装命令必须逐字相同；Windows 那一行不能出现 `$`（在「命令提示符」里也要能用）。
 - 本地测试：`bash tests/smoke.sh`（Mac / Linux），`powershell -NoProfile -ExecutionPolicy Bypass -File tests\smoke.ps1`（Windows）。测试会在用户目录下新建「酒馆 测试」文件夹安装，不碰你已有的酒馆。提 PR 后，CI 会在 macOS、Ubuntu、Termux、Windows 上各跑一遍，也会原样跑 README 里的安装命令。
 
+## 改写卡助手 Cardsmith
+
+- 写卡助手的代码在 [cardsmith/](cardsmith/) 文件夹里，只在这里改。[SillyTavern-Cardsmith](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith) 仓库是它的自动副本：酒馆「按网址安装扩展」、桌面版自动更新和网页版都要用到那里。改动合进 main 后会自动同步过去，不要直接往那个仓库提交。
+- 本地测试：在 `cardsmith/` 里运行 `npm test` 和 `npm run e2e:standalone`。
+- 发新版本：先把 `cardsmith/manifest.json`、`cardsmith/src-tauri/tauri.conf.json` 和 `cardsmith/src-tauri/Cargo.toml` 里的版本号改成一样，再在这里打 `cardsmith-v1.4.0` 这样的标签。同步时会在 Cardsmith 仓库打上 `v1.4.0`，自动打包桌面版、更新网页版。
+
 ## 提 PR
 
 - 一个 PR 只做一件事，写清楚改了什么、在哪些系统上试过。
@@ -45,6 +51,8 @@ Thanks for helping. This is an unofficial installer with no connection to the Si
 - A release bumps the version in both scripts to the same value and adds a matching section to [CHANGELOG.md](CHANGELOG.md).
 - The install commands must be identical in both READMEs, and the Windows one must not contain `$` (it has to work in Command Prompt).
 - Test locally with `bash tests/smoke.sh` (macOS / Linux) or `powershell -NoProfile -ExecutionPolicy Bypass -File tests\smoke.ps1` (Windows). The tests install into a separate test folder and leave your existing install alone. CI runs the smoke tests on macOS, Ubuntu, Termux and Windows, and runs the README install commands as written.
+
+**Changing Cardsmith.** The card-writing extension lives in [cardsmith/](cardsmith/); change it only here. The [SillyTavern-Cardsmith](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith) repo is an automatic copy, kept because SillyTavern's install-from-URL, the desktop app's self-update and the web version need it at a repo root. Changes merged to main are synced there; never commit to it directly. Test with `npm test` and `npm run e2e:standalone` inside `cardsmith/`. To release, set the same version in `cardsmith/manifest.json`, `cardsmith/src-tauri/tauri.conf.json` and `cardsmith/src-tauri/Cargo.toml`, then push a tag such as `cardsmith-v1.4.0` here; the sync tags `v1.4.0` there, which builds the desktop app and updates the web version.
 
 **Pull requests.** Keep each PR to one change, say what changed and which systems you tried it on, and never commit logs, backups, diagnostic reports, keys or chat content.
 

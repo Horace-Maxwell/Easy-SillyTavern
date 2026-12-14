@@ -3,7 +3,10 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # cardsmith/ has its own workflow (cardsmith.yml); the installers don't change when only it does
+    paths-ignore: ['cardsmith/**', '.github/workflows/cardsmith*.yml']
   pull_request:
+    paths-ignore: ['cardsmith/**', '.github/workflows/cardsmith*.yml']
   workflow_dispatch:
   # 每周一早上（北京时间）跑一遍：酒馆、Node.js、Termux 的包随时会变，
   # 安装器哪天被上游弄坏了，要比用户先知道

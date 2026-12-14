@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Cardsmith app icon: SillyTavern's dark panel, a character card on top of another. Flat, no effects. -->
+  <rect x="100" y="100" width="824" height="824" rx="180" fill="#1e1e1e"/>
+  <rect x="100" y="100" width="824" height="824" rx="180" fill="none" stroke="#3c3c3c" stroke-width="8"/>
+  <rect x="330" y="232" width="380" height="540" rx="22" fill="#2e2e2e" stroke="#5a5a5a" stroke-width="10" transform="rotate(9 520 502)"/>
+  <rect x="300" y="262" width="380" height="540" rx="22" fill="#dcdcd2"/>
+  <rect x="300" y="262" width="380" height="250" rx="22" fill="#e18a24"/>
+  <rect x="300" y="480" width="380" height="32" fill="#e18a24"/>
+  <circle cx="490" cy="372" r="58" fill="#1e1e1e"/>
+  <path d="M398 512 a92 80 0 0 1 184 0 z" fill="#1e1e1e"/>
+  <rect x="345" y="568" width="290" height="26" rx="5" fill="#6b6b66"/>
+  <rect x="345" y="626" width="250" height="26" rx="5" fill="#9a9a94"/>
+  <rect x="345" y="684" width="200" height="26" rx="5" fill="#9a9a94"/>
+</svg>
