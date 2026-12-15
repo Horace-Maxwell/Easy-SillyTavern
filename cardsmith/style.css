@@ -163,6 +163,8 @@ details.cs-field > summary { cursor: pointer; padding: 4px 0; }
 .cs-n-fail { color: var(--warning, rgb(230, 120, 100)); }
 .cs-n-out { color: var(--cs-acc); }
 .cs-group { margin: 12px 0 2px; }
+.cs-fold { font: inherit; font-weight: inherit; text-decoration: none; min-height: 32px; padding: 4px 2px; }
+.cs-find { margin: 8px 0 0; }
 .cs-passed { margin: 8px 0; }
 .cs-passed > summary { cursor: pointer; padding: 6px 0; }
 .cs-turn { color: var(--cs-acc); font-size: 0.85em; }

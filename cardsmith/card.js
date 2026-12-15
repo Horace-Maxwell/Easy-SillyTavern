@@ -140,7 +140,8 @@ export function readLore(raw) {
 }
 
 // ---- assembly ----
-export const hasCjk = (s) => /[㐀-鿿]/.test(s);
+/** Written without spaces between words, or with endings glued on (Chinese, Japanese, Korean): keywords match inside words. */
+export const hasCjk = (s) => /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(s);
 
 export function creatorNotes(answers) {
     const lines = [];
