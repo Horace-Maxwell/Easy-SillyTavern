@@ -1,6 +1,6 @@
 [package]
 name = "cardsmith"
-version = "1.4.0"
+version = "1.4.1"
 description = "Write SillyTavern character cards and worlds"
 license = "MIT"
 repository = "https://github.com/Horace-Maxwell/SillyTavern-Cardsmith"
