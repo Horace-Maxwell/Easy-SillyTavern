@@ -155,6 +155,11 @@ require('http').createServer((q, r) => {
 
     # 工具箱 10：装写卡助手 Cardsmith（从 GitHub 下载，要等它的仓库公开以后才过得了）
     $csExt = "$env:EST_HOME\data\default-user\extensions\SillyTavern-Cardsmith"
+    check '写卡助手是装酒馆时一起装好的，更新后还在' (Test-Path -LiteralPath "$csExt\manifest.json")
+    Remove-Item -LiteralPath $csExt -Recurse -Force
+    [void](run 'update2' @('update'))
+    [void](run 'install2' @('install'))
+    check '用户删掉的写卡助手不会自己装回来' (-not (Test-Path -LiteralPath $csExt))
     [void](run 'cardsmith' @('cardsmith'))
     check '装上写卡助手' (Test-Path -LiteralPath "$csExt\manifest.json")
     check '写卡助手的文件齐全' (Test-Path -LiteralPath "$csExt\compat.js")

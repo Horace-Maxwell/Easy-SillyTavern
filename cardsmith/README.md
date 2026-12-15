@@ -25,7 +25,7 @@ https://github.com/Horace-Maxwell/SillyTavern-Cardsmith
 
 Refresh the page. Cardsmith is in the magic-wand menu next to the message box.
 
-Using [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern)? Open the toolbox and pick **10, Install or update Cardsmith**. It works in mainland China too. No item 10? Choose **2, Check for updates** first, then reopen the toolbox.
+Using [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern)? New installs already include Cardsmith. On an older one, open the toolbox and pick **10, Install or update Cardsmith**. It works in mainland China too. No item 10? Choose **2, Check for updates** first, then reopen the toolbox.
 
 ### Download the app
 

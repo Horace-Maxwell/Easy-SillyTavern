@@ -25,7 +25,7 @@ https://github.com/Horace-Maxwell/SillyTavern-Cardsmith
 
 刷新页面，在输入框旁边的魔法棒菜单里就能找到 Cardsmith。
 
-用 [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern) 的话更简单：打开酒馆工具箱，选 **10「安装或更新写卡助手 Cardsmith」**，国内网络也能直接装。菜单里没有第 10 项，就先选 **2 检查更新**，再重新打开工具箱。
+用 [Easy SillyTavern](https://github.com/Horace-Maxwell/Easy-SillyTavern) 的话更简单：新装的酒馆里已经带着它。以前装的，打开酒馆工具箱，选 **10「安装或更新写卡助手 Cardsmith」**，国内网络也能直接装。菜单里没有第 10 项，就先选 **2 检查更新**，再重新打开工具箱。
 
 ### 下载桌面版
 

@@ -47,6 +47,8 @@ if ! run install > "$work/install.log" 2>&1; then
 fi
 pass "安装"
 check "酒馆程序在" test -f "$EST_HOME/app/server.js"
+cs_ext="$EST_HOME/data/default-user/extensions/SillyTavern-Cardsmith"
+check "写卡助手一起装好了" test -s "$cs_ext/manifest.json"
 check "酒馆日志级别不是 DEBUG" grep -q '^  minLogLevel: 1' "$EST_HOME/config.yaml"
 
 case "$(uname -s)" in
@@ -168,7 +170,17 @@ run update > "$work/update.log" 2>&1
 check "检查更新" grep -q '更新完成' "$work/update.log"
 
 # 工具箱 10：装写卡助手 Cardsmith（从 GitHub 下载，要等它的仓库公开以后才过得了）
-cs_ext="$EST_HOME/data/default-user/extensions/SillyTavern-Cardsmith"
+check "更新时写卡助手还在" test -s "$cs_ext/manifest.json"
+rm -rf "$cs_ext"
+run update > "$work/update2.log" 2>&1
+run install > "$work/install2.log" 2>&1
+check "用户删掉的写卡助手不会自己装回来" test ! -e "$cs_ext"
+# 下载不到写卡助手时（这里换成一个不存在的仓库），酒馆照样装完
+sed 's#^CARDSMITH_REPO=.*#CARDSMITH_REPO="Horace-Maxwell/no-such-repo"#' "$script" > "$work/no-cardsmith.sh"
+grep -v '^CARDSMITH=' "$EST_HOME/state.env" > "$work/state" && cp "$work/state" "$EST_HOME/state.env"
+bash "$work/no-cardsmith.sh" install > "$work/no-cardsmith.log" 2>&1 < /dev/null
+check "写卡助手下载失败会提醒" grep -q '写卡助手这次没装上' "$work/no-cardsmith.log"
+check "写卡助手下载失败不影响装酒馆" grep -q '安装完成' "$work/no-cardsmith.log"
 run cardsmith > "$work/cardsmith.log" 2>&1
 check "装上写卡助手" test -s "$cs_ext/manifest.json"
 check "写卡助手的文件齐全" test -s "$cs_ext/compat.js"
