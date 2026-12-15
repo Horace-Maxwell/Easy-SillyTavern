@@ -38,7 +38,23 @@ async function kv(mode, fn) {
 }
 const load = (k) => kv('readonly', s => s.get(k));
 const store = (k, v) => kv('readwrite', s => s.put(v, k));
-const drop = () => kv('readwrite', s => { s.delete('text'); s.delete('state'); });
+const drop = () => kv('readwrite', s => { s.clear(); });
+// The parts' results are the bulk of the progress (tens of MB for a long novel), so each is written once under
+// its own key, and the small rest ("state") is what gets written again and again.
+const partKey = (id) => `part:${id}`;
+const storePart = (r) => store(partKey(r.chunk), r);
+const storeState = (s) => { const { results, ...rest } = s; return store('state', rest); };
+async function loadState() {
+    const s = await load('state');
+    if (!s) return null;
+    // Saved by 1.4.1 or older: everything in one value. Move it over once.
+    if (s.results) {
+        await kv('readwrite', st => { for (const r of Object.values(s.results)) st.put(r, partKey(r.chunk)); const { results, ...rest } = s; st.put(rest, 'state'); });
+        return s;
+    }
+    const parts = await kv('readonly', st => st.getAll(IDBKeyRange.bound('part:', 'part:\uffff')));
+    return { ...s, results: Object.fromEntries(parts.map(r => [r.chunk, r])) };
+}
 
 // How many chunks to read at once: SillyTavern's text-completion path goes through its own generate queue.
 const parallel = () => (ctx().standalone ? 3 : ctx().mainApi === 'openai' ? 2 : 1);
@@ -85,7 +101,7 @@ export class BookStep {
     async ensureLoaded() {
         if (this.loaded) return;
         this.loaded = true;
-        try { this.state = await load('state') ?? null; } catch (e) { this.state = null; this.notice = esc(errText(e.message || e)); }
+        try { this.state = await loadState(); } catch (e) { this.state = null; this.notice = esc(errText(e.message || e)); }
         this.render();
     }
 
@@ -171,7 +187,7 @@ export class BookStep {
                 estimate: estimate(chunks.reduce((n, c) => n + c.tok, 0), chunks.length), found: 0,
             };
             this.d.name = title; ctx().saveSettingsDebounced(); this.b.renderKind();
-            await store('text', text); await store('state', this.state);
+            await drop(); await store('text', text); await storeState(this.state);
         } catch (e) { this.notice = `<span class="cs-error">${esc(errText(e.message || e))}</span>`; }
         this.render();
     }
@@ -181,7 +197,7 @@ export class BookStep {
         s.cutoff = Math.max(1, Math.min(s.chapters.length, Number(n) || s.chapters.length));
         s.todo = s.chunks.filter(c => c.from < s.cutoff).map(c => c.id);
         s.estimate = estimate(s.todo.reduce((n, id) => n + s.chunks[id].tok, 0), s.todo.length);
-        store('state', s); this.render();
+        storeState(s); this.render();
     }
 
     // ----- the pipeline -----
@@ -200,8 +216,8 @@ export class BookStep {
                 await this.read(s, signal, step);
             }
             if (signal.aborted) throw new Error('Stopped.');
-            if (s.todo.some(id => !s.results[id])) { await store('state', s); return; }
-            if (s.stage === 'read') { s.recs = null; s.stage = 'merge'; await store('state', s); }
+            if (s.todo.some(id => !s.results[id])) { await storeState(s); return; }
+            if (s.stage === 'read') { s.recs = null; s.stage = 'merge'; await storeState(s); }
             this.text = null; // read: the book itself is not needed any more
             if (s.stage === 'merge') {
                 step('book.run.merge');
@@ -212,7 +228,7 @@ export class BookStep {
                     recs = applyAliases(recs, groups);
                 } catch (e) { if (signal.aborted) throw e; console.warn('[Cardsmith] alias merge skipped', e); }
                 s.recs = pickRecords(recs, { chunks: s.todo.length }); s.written = {}; s.stage = 'write'; s.found = s.recs.length;
-                await store('state', s);
+                await storeState(s);
             }
             if (s.stage === 'write') await this.write(s, signal, step);
             if (signal.aborted) throw new Error('Stopped.');
@@ -221,14 +237,14 @@ export class BookStep {
                 const ov = await ask(overviewPrompt(s.recs, { title: s.title }), readOverview, signal);
                 const keys = pickKeys(s.recs);
                 s.lore = bookLore({ title: s.title, ...ov, recs: s.recs, written: new Map(Object.entries(s.written).map(([k, v]) => [Number(k), v])), keys });
-                s.stage = 'done'; await store('state', s);
+                s.stage = 'done'; await storeState(s);
             }
         } catch (e) {
             if (this.fatal) e = this.fatal;
             const stopped = !this.fatal && (signal.aborted || e?.message === 'Stopped.');
             this.ctl?.abort();
             this.notice = `<span class="cs-error">${esc(stopped ? t('book.paused') : t('run.failed', { e: errText(e.message || e) }))}</span>`;
-            try { await store('state', s); } catch { /* keep going */ }
+            try { await storeState(s); } catch { /* keep going */ }
         } finally {
             clearInterval(tick); this.working = ''; this.render();
         }
@@ -269,12 +285,13 @@ export class BookStep {
                 const m = String(e?.message);
                 if (FATAL.test(m) || (SETUP.test(m) && !anyRead()) || ++inRow >= 5) { this.fatal = e; this.ctl.abort(); return; }
             }
+            if (s.results[id]) await storePart(s.results[id]);
             if (++since >= 8) { since = 0; known = this.knownNames(s); }
             s.found = names.size;
-            if (Date.now() - savedAt > 3000) { savedAt = Date.now(); await store('state', s); }
+            if (Date.now() - savedAt > 3000) { savedAt = Date.now(); await storeState(s); }
             step('book.run.read', { done: s.todo.filter(x => s.results[x]).length, total: s.todo.length });
         }, signal);
-        await store('state', s);
+        await storeState(s);
     }
 
     /** The names found so far that come up most, so later chunks use the same spelling. */
@@ -297,11 +314,11 @@ export class BookStep {
             await pool(batches, parallel(), async (batch) => {
                 const got = await ask(entriesPrompt(batch, { title: s.title, chapterTitle: title }), raw => readEntries(raw, batch.map(r => r.id)), signal);
                 for (const [id, content] of got) s.written[id] = content;
-                await store('state', s);
+                await storeState(s);
                 step('book.run.write', { done: ++done, total: batches.length });
             }, signal);
         }
-        if (!signal.aborted) { s.stage = 'overview'; await store('state', s); }
+        if (!signal.aborted) { s.stage = 'overview'; await storeState(s); }
     }
 
     /** Leave out the parts that keep failing (a content filter, say) and make the lorebook from the rest. */
@@ -311,7 +328,7 @@ export class BookStep {
         const todo = s.todo.filter(id => !s.failed?.[id]);
         if (!todo.length) return;
         s.todo = todo; s.failed = {};
-        await store('state', s); this.run();
+        await storeState(s); this.run();
     }
 
     async forget() {

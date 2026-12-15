@@ -9,6 +9,9 @@ const ctx = () => SillyTavern.getContext();
 const alone = () => Boolean(ctx().standalone);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 
+const LONG = 25; // more entries than this are folded by kind, with a box to find one
+const NOTES = 8;  // warnings shown before the rest are folded away
+
 export class WorldStep {
     constructor(bible) {
         this.b = bible;
@@ -17,6 +20,8 @@ export class WorldStep {
         this.workingStep = 0;
         this.notice = '';
         this.constTokens = null;
+        this.find = '';
+        this.unfolded = new Set(['overview', 'rule']);
     }
     get d() { return this.b.d; }
     get w() {
@@ -66,7 +71,7 @@ export class WorldStep {
 
             ${has ? `<section class="cs-step ${problems.some(p => p.level === 'error') ? 'cs-current' : ''}" id="cs-step-2">
                 <h4>2. ${t('step.check')}</h4>
-                ${problems.length ? `<ul class="cs-problems">${problems.map(p => `<li class="cs-${p.level}"><b>${t(p.level === 'error' ? 'p.fix' : 'p.look')}</b> ${esc(p.key ? t(p.key, p.vars) : p.text)}</li>`).join('')}</ul>
+                ${problems.length ? `${this.problemsHtml(problems)}
                     ${fromBook ? `<p class="cs-dim">${t('ws.fixBook')}</p>` : `<div class="cs-row"><button class="menu_button" data-cact="fix" ${busy ? 'disabled' : ''}>${t('ws.fix')}</button> <span class="cs-dim">${t('ws.fixHelp')}</span></div>`}`
                     : `<p class="cs-good">${t('p.none')}</p>`}
                 <p class="cs-dim">${t('ws.checksHelp')}</p>
@@ -90,13 +95,34 @@ export class WorldStep {
         if (has) this.countTokens();
     }
 
+    /** What must be fixed, then the first few notes; a book can have a hundred, and those are folded away. */
+    problemsHtml(problems) {
+        const li = (p) => `<li class="cs-${p.level}"><b>${t(p.level === 'error' ? 'p.fix' : 'p.look')}</b> ${esc(p.key ? t(p.key, p.vars) : p.text)}</li>`;
+        const errors = problems.filter(p => p.level === 'error'); const notes = problems.filter(p => p.level !== 'error');
+        const rest = notes.length > NOTES + 2 ? notes.slice(NOTES) : [];
+        return `<ul class="cs-problems">${[...errors, ...notes.slice(0, notes.length - rest.length)].map(li).join('')}</ul>
+            ${rest.length ? `<button class="cs-link cs-fold" data-cact="notes" aria-expanded="${Boolean(this.allNotes)}">${this.allNotes ? '▾' : '▸'} ${t('p.more', { n: rest.length })}</button>
+                ${this.allNotes ? `<ul class="cs-problems">${rest.map(li).join('')}</ul>` : ''}` : ''}`;
+    }
+
     entriesHtml() {
-        const lore = this.w.lore;
-        return TYPE_ORDER.map(type => {
-            const idx = lore.map((e, i) => (e.type === type ? i : -1)).filter(i => i >= 0);
+        const long = this.w.lore.length > LONG;
+        if (!long) this.find = '';
+        return `${long ? `<input type="search" class="text_pole cs-find" id="cs-lore-find" data-lore="find" value="${esc(this.find)}" placeholder="${t('lore.find')}" aria-label="${t('lore.find')}">` : ''}
+            <div class="cs-lorelist">${this.listHtml()}</div>
+            <div class="cs-row"><button class="menu_button" data-cact="lore-add">${t('lore.add')}</button></div>`;
+    }
+
+    listHtml() {
+        const lore = this.w.lore; const long = lore.length > LONG; const find = this.find.trim().toLowerCase();
+        const match = (e) => !find || [e.comment, ...e.keys, e.content].some(s => String(s).toLowerCase().includes(find));
+        const html = TYPE_ORDER.map(type => {
+            const idx = lore.map((e, i) => (e.type === type && match(e) ? i : -1)).filter(i => i >= 0);
             if (!idx.length) return '';
-            return `<h5 class="cs-group">${esc(t(`type.${type}`))} <span class="cs-dim">${esc(t(`type.${type}.help`))}</span></h5>
-                ${idx.map(i => { const e = lore[i]; return `<div class="cs-lore">
+            const open = !long || find || this.unfolded.has(type);
+            const label = `${esc(t(`type.${type}`))}${long ? ` (${idx.length})` : ''}`;
+            return `<h5 class="cs-group">${long && !find ? `<button class="cs-link cs-fold" data-cact="fold" data-type="${type}" aria-expanded="${open}">${open ? '▾' : '▸'} ${label}</button>` : label} <span class="cs-dim">${esc(t(`type.${type}.help`))}</span></h5>
+                ${!open ? '' : idx.map(i => { const e = lore[i]; return `<div class="cs-lore">
                     <input class="text_pole" id="cs-l-${i}-comment" data-lore="${i}" data-part="comment" value="${esc(e.comment)}" aria-label="${t('lore.title')}">
                     <select class="text_pole cs-type" id="cs-l-${i}-type" data-lore="${i}" data-part="type" aria-label="${t('lore.type')}">${TYPE_ORDER.map(k => `<option value="${k}" ${k === e.type ? 'selected' : ''}>${esc(t(`type.${k}`))}</option>`).join('')}</select>
                     <input class="text_pole" id="cs-l-${i}-keys" data-lore="${i}" data-part="keys" value="${esc(e.keys.join(', '))}" aria-label="${t('lore.keys')}" title="${t('lore.keys')}" placeholder="${t(e.constant ? 'lore.noKeys' : 'lore.keys')}">
@@ -104,7 +130,8 @@ export class WorldStep {
                     <label class="cs-toggle" title="${t('lore.always.title')}"><input type="checkbox" id="cs-l-${i}-constant" data-lore="${i}" data-part="constant" ${e.constant ? 'checked' : ''}> ${t('lore.always')}</label>
                     <button class="cs-link" data-cact="lore-del" data-i="${i}">${t('lore.remove')}</button>
                 </div>`; }).join('')}`;
-        }).join('') + `<div class="cs-row"><button class="menu_button" data-cact="lore-add">${t('lore.add')}</button></div>`;
+        }).join('');
+        return html || `<p class="cs-dim">${t('lore.none')}</p>`;
     }
 
     loadingHtml(n) {
@@ -183,7 +210,13 @@ export class WorldStep {
         else if (act === 'activate') this.run(t('run.turningOn'), async () => { await activateWorld(w.saved.book); w.saved.active = true; }, 3);
         else if (act === 'stop') this.ctl?.abort();
         else if (act === 'book') this.b.setKind('book');
+        else if (act === 'notes') { this.allNotes = !this.allNotes; this.render(); }
+        else if (act === 'fold') {
+            const k = btn.dataset.type; if (!this.unfolded.delete(k)) this.unfolded.add(k);
+            this.render(); this.el.querySelector(`[data-cact="fold"][data-type="${k}"]`)?.focus({ preventScroll: true });
+        }
         else if (act === 'lore-add') {
+            this.find = ''; this.unfolded.add('custom');
             w.lore.push({ type: 'custom', comment: t('lore.new'), keys: [], content: '', constant: false }); w.edited = true; this.save(); this.render();
             // Entries are grouped by kind, so the new one may land above the button: take the user to it.
             const n = this.el.querySelector(`#cs-l-${w.lore.length - 1}-comment`); n?.scrollIntoView({ block: 'center', behavior: 'smooth' }); n?.focus({ preventScroll: true }); n?.select();
@@ -193,6 +226,8 @@ export class WorldStep {
     }
 
     onInput(t) {
+        // Only the list is drawn again, never the box being typed in: that would break a Chinese input method.
+        if (t.dataset.lore === 'find') { this.find = t.value; this.el.querySelector('.cs-lorelist').innerHTML = this.listHtml(); return; }
         const e = this.w.lore[Number(t.dataset.lore)]; if (!e) return;
         this.w.edited = true;
         if (t.dataset.part === 'keys') e.keys = t.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
@@ -202,6 +237,7 @@ export class WorldStep {
             const was = TYPES[e.type] && (e.type === 'overview' || e.type === 'rule');
             e.type = t.value;
             if (e.type === 'overview' || e.type === 'rule') e.constant = true; else if (was) e.constant = false;
+            this.unfolded.add(e.type); // it moves to another group: keep it in view
             this.save(); this.render(); return;
         }
         else e[t.dataset.part] = t.value;

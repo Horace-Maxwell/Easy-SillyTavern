@@ -37,7 +37,8 @@ function translate() {
     if (said) say(...said);
 }
 
-function show(open) { panel.hidden = !open; btn.setAttribute('aria-expanded', String(open)); if (open) $('sa-url').focus(); }
+// Until a model has been connected, the panel sits above the page instead of covering its start (and the 中文 switch).
+function show(open) { panel.hidden = !open; panel.classList.toggle('sa-first', !conn.ok); btn.setAttribute('aria-expanded', String(open)); if (open) $('sa-url').focus(); }
 function label() {
     const ok = Boolean(conn.url && conn.model && conn.ok);
     $('sa-conn-label').textContent = ok ? conn.model : t('sa.connect');

@@ -10,6 +10,7 @@ export const TYPES = {
     place: { label: 'Places', cn: '地点', help: 'Sent when a place is named in the chat.' },
     faction: { label: 'Powers', cn: '势力', help: 'Sent when a group or its leader is named.' },
     person: { label: 'People', cn: '人物', help: 'Sent when someone is named.' },
+    item: { label: 'Things', cn: '物件', help: 'Sent when a named object, weapon or technique comes up.' },
     custom: { label: 'Daily life', cn: '日常', help: 'Customs, money, invented words.' },
     history: { label: 'Past', cn: '往事', help: 'Past events people still talk about.' },
     secret: { label: 'Secret', cn: '秘密', help: 'Held back for the first few messages so it cannot come out at once.' },
@@ -71,7 +72,7 @@ export function worldPeoplePrompt({ answers, name, core = [], problems = [] }) {
 }
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-const ALIAS = { overview: 'overview', summary: 'overview', rule: 'rule', rules: 'rule', law: 'rule', place: 'place', location: 'place', faction: 'faction', power: 'faction', group: 'faction', person: 'person', npc: 'person', character: 'person', people: 'person', custom: 'custom', term: 'custom', culture: 'custom', history: 'history', event: 'history', past: 'history', secret: 'secret', hook: 'hook', trouble: 'hook' };
+const ALIAS = { overview: 'overview', summary: 'overview', rule: 'rule', rules: 'rule', law: 'rule', place: 'place', location: 'place', faction: 'faction', power: 'faction', group: 'faction', person: 'person', npc: 'person', character: 'person', people: 'person', item: 'item', object: 'item', weapon: 'item', artifact: 'item', technique: 'item', custom: 'custom', term: 'custom', culture: 'custom', history: 'history', event: 'history', past: 'history', secret: 'secret', hook: 'hook', trouble: 'hook' };
 
 export function readWorld(raw) {
     const j = readJson(raw);
@@ -134,7 +135,7 @@ export function checkWorld(list, { tokens = null } = {}) {
     });
     // The title and keywords are never sent, so an entry that only says "she" or "it" leaves the model guessing.
     for (const e of list) {
-        if (!['person', 'place', 'faction', 'history', 'custom'].includes(e.type) || !e.comment) continue;
+        if (!['person', 'place', 'faction', 'item', 'history', 'custom'].includes(e.type) || !e.comment) continue;
         const names = [e.comment.replace(/[（(].*?[)）]/g, '').trim(), ...e.keys].filter(Boolean);
         if (!names.some(n => e.content.toLowerCase().includes(n.toLowerCase()))) add('lore', 'warn', 'wchk.noName', { name: e.comment });
     }

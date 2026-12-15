@@ -166,16 +166,38 @@ const EXTRACT_RULES = [
 ];
 const EXTRACT_SHAPE = '{"entries":[{"name":"…","kind":"person|place|faction|item|term|rule|event","aliases":["…"],"facts":[{"text":"…","quote":"…"}]}]}';
 
+// Words that go with a revealed identity: strong ones say it, weak ones only may.
+const REVEAL = /本名|真名|原名|化名|假名|真实身份|真正的身份|[两三四]个字|改(?:了)?名|(?:随手|自己|给自己)(?:取|起)的|冒充|假扮|real name|true name|true identity|alias\b|in disguise|none other than|under the name|pretend(?:ed|ing)? to be/i;
+const MAY_REVEAL = /是我|我就是|你就是|[他她]就是|原来[你他她]?是|原来[是就]|竟然?是|名字(?:叫|是)|I am|I'm|was really|is really|you are|you're/i;
+
+/**
+ * Lines of the passage that may say two names are one person, for the model to check one by one: in a long
+ * passage a single line like 灰先生三个字，是我随手取的 is easily passed over. A line needs a name already known.
+ */
+export function revealLines(passage, known = [], max = 6) {
+    const names = known.filter(n => n.length > 1);
+    return passage.split('\n').map((s, i) => ({ s: s.trim(), i })).filter(({ s }) => s && names.some(n => s.includes(n)))
+        .map(l => ({ ...l, score: (REVEAL.test(l.s) ? 2 : 0) + (MAY_REVEAL.test(l.s) ? 1 : 0) })).filter(l => l.score)
+        .sort((a, b) => b.score - a.score || a.i - b.i).slice(0, max).sort((a, b) => a.i - b.i)
+        .map(({ s }) => {
+            if (s.length <= 120) return s;
+            const at = Math.max(0, (s.match(REVEAL) ?? s.match(MAY_REVEAL)).index - 60);
+            return `${at ? '…' : ''}${s.slice(at, at + 120)}…`;
+        });
+}
+
 /**
  * The prompt for one chunk. `known`: names already found earlier in the book, so the model uses the
  * same name for the same one instead of inventing a new spelling.
  */
 export function extractPrompt(passage, { known = [], title = '' } = {}) {
+    const reveals = revealLines(passage, known);
     const user = [
         'TASK: book_extract',
         ...(title ? [`BOOK: ${title}`] : []),
         ...(known.length ? [`NAMES ALREADY IN THE LOREBOOK (use exactly these names when the passage is about them): ${known.join('、')}`] : []),
         'PASSAGE:', '"""', passage, '"""',
+        ...(reveals.length ? ['Check these lines of the passage: does one say that two names are the same person? If so, record it as told above; if not, ignore them.', ...reveals.map(s => `- ${s}`)] : []),
         `Reply exactly in this shape: ${EXTRACT_SHAPE}`,
     ].join('\n');
     return { system: EXTRACT_RULES.join('\n'), user, maxTokens: 4000, temperature: 0.2 };
@@ -407,8 +429,8 @@ export function applyAliases(recs, groups) {
 
 // ---------- step 3: what goes into the lorebook ----------
 
-const KIND_TYPE = { person: 'person', place: 'place', faction: 'faction', item: 'custom', term: 'custom', rule: 'custom', event: 'history' };
-const CAPS = { person: 40, place: 25, faction: 20, custom: 30, history: 10 };
+const KIND_TYPE = { person: 'person', place: 'place', faction: 'faction', item: 'item', term: 'custom', rule: 'custom', event: 'history' };
+const CAPS = { person: 40, place: 25, faction: 20, item: 20, custom: 25, history: 10 };
 const MAIN = 15; // the most-mentioned records get longer entries
 const ENOUGH = 40; // below this many entries, things seen in one part only are let in too
 

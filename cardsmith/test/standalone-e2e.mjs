@@ -44,6 +44,8 @@ try {
     await page.waitForSelector('.cs-root');
     check(await page.locator('#sa-conn').isVisible(), 'connection panel opens on first visit');
     check(/No model is connected/.test(await page.locator('.cs-root').innerText()), 'Story Bible says no model is connected');
+    const under = async (sel) => { const a = await page.locator('#sa-conn').boundingBox(); const b = await page.locator(sel).boundingBox(); return b.y >= a.y + a.height; };
+    check(await under('.cs-root [data-act="cn"]'), 'on the first visit the connection panel does not cover the page');
     await page.selectOption('#sa-preset', 'custom');
     await page.fill('#sa-url', `http://127.0.0.1:${LLM}/v1`);
     await page.click('#sa-list');
@@ -156,6 +158,33 @@ try {
         await idle();
         await R('[data-cact="book"]').click();
         check(/Open the lorebook/.test(await R('.cs-chapter').innerText()), 'Back to the book returns to the finished book');
+        // Progress saved by 1.4.1 was one value; a long lorebook is folded by kind and can be searched.
+        const saved = (old) => page.evaluate((old) => new Promise((ok, no) => {
+            const o = indexedDB.open('cardsmith-books', 1); o.onerror = no;
+            o.onsuccess = () => {
+                const tx = o.result.transaction('kv', 'readwrite'); const st = tx.objectStore('kv'); const keys = st.getAllKeys(); const all = st.getAll();
+                all.onsuccess = () => {
+                    const at = (k) => all.result[keys.result.indexOf(k)]; const parts = keys.result.filter(k => k.startsWith('part:'));
+                    if (!old) return;
+                    const extra = Array.from({ length: 30 }, (_, i) => ({ type: 'item', comment: `古物${i + 1}号`, keys: [`古物${i + 1}号`], content: `古物${i + 1}号是盐场的旧东西。`, constant: false }));
+                    st.put({ ...at('state'), results: Object.fromEntries(parts.map(k => [at(k).chunk, at(k)])), lore: [...at('state').lore, ...extra] }, 'state');
+                    parts.forEach(k => st.delete(k));
+                };
+                tx.oncomplete = () => { o.result.close(); ok({ parts: keys.result.filter(k => k.startsWith('part:')).length, whole: 'results' in all.result[keys.result.indexOf('state')] }); };
+            };
+        }), old);
+        const before = await saved(true);
+        await page.reload(); await page.waitForSelector('.cs-root [data-cact="open"]');
+        const after = await saved(false);
+        check(before.parts > 0 && !before.whole && after.parts === before.parts && !after.whole, `progress is kept part by part, and the older one-value progress is moved over (${JSON.stringify({ before, after })})`);
+        const yes = (d) => d.accept(); page.on('dialog', yes);
+        await R('[data-cact="open"]').click(); await page.waitForSelector('.cs-root #cs-lore-find'); page.off('dialog', yes);
+        const folded = await R('.cs-lore').count();
+        await R('[data-cact="fold"][data-type="item"]').click();
+        check(await R('.cs-lore').count() >= folded + 30, 'a long lorebook is folded by kind, and a kind opens');
+        await R('#cs-lore-find').fill('古物17');
+        check(await R('.cs-lore').count() === 1 && await page.evaluate(() => document.activeElement.id) === 'cs-lore-find', 'an entry can be found by name');
+        await R('[data-cact="book"]').click();
         // A wrong key: every part would fail the same way, so it stops after the first answers and says why.
         page.once('dialog', d => d.accept());
         await R('[data-cact="forget"]').click();

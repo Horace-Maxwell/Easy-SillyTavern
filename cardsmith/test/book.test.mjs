@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore, spread } from '../book.js';
+import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore, spread, revealLines } from '../book.js';
 import { checkWorld, worldBook } from '../world.js';
 
 const BOOK = `斗气大陆
@@ -221,4 +221,14 @@ test('found by importing a real book: short books, same names, rules with many p
     const lu = mergeRecords([{ chunk: { id: 0, from: 0 }, entries: [e('陆师傅', ['陆瘸子'])] }, { chunk: { id: 1, from: 1 }, entries: [e('陆师傅', ['陆瘸子', '陆怀舟'])] }]);
     assert.deepEqual([lu.length, lu[0].name, lu[0].aliases.includes('陆师傅')], [1, '陆怀舟', true]);
     assert.equal(mergeRecords([{ chunk: { id: 0, from: 0 }, entries: [e('庞掌柜', [])] }])[0].name, '庞掌柜');
+});
+
+test('lines that may reveal an identity are pointed out to the model', () => {
+    const passage = ['贺九点了一盏灯。', '“是我。”贺九说，“灰先生三个字，是我随手取的。”', '河水很静。', '小满就是不肯走。', '沈砚秋说天要亮了。'].join('\n');
+    assert.deepEqual(revealLines(passage, ['贺九', '灰先生', '沈砚秋']), ['“是我。”贺九说，“灰先生三个字，是我随手取的。”']);
+    assert.deepEqual(revealLines(passage, []), []);
+    const long = `${'雨'.repeat(200)}贺九的本名叫贺青山${'雨'.repeat(200)}`;
+    assert.ok(revealLines(long, ['贺九'])[0].includes('本名') && revealLines(long, ['贺九'])[0].length < 125);
+    assert.match(extractPrompt(passage, { known: ['贺九'] }).user, /Check these lines[\s\S]*随手取的/);
+    assert.ok(!extractPrompt('河水很静。', { known: ['贺九'] }).user.includes('Check these lines'));
 });
