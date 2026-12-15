@@ -21,7 +21,7 @@
 ![Linux](https://img.shields.io/badge/Linux-glibc%202.28%2B-333?style=flat-square&logo=linux&logoColor=white)
 ![Android (Termux)](https://img.shields.io/badge/Android-Termux-3DDC84?style=flat-square&logo=android&logoColor=white)
 
-**[🍎 Mac](#-mac-安装)** · **[🪟 Windows](#-windows-安装)** · [🐧 Linux](#-linux-安装) · [📱 安卓手机](#-安卓手机安装) · [🍻 装好之后](#-装好之后) · [🧯 遇到问题](#-遇到问题) · [🔧 给懂行的人](#-给懂行的人)
+**[🍎 Mac](#-mac-安装)** · **[🪟 Windows](#-windows-安装)** · [🐧 Linux](#-linux-安装) · [📱 安卓手机](#-安卓手机安装) · [🍻 装好之后](#-装好之后) · [🃏 写卡助手](#-自带写卡助手) · [🧯 遇到问题](#-遇到问题) · [🔧 给懂行的人](#-给懂行的人)
 
 </div>
 
@@ -49,6 +49,7 @@ bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-S
 | 💻 **认得这台电脑** | Mac、Windows、Linux、安卓都能装；Apple 芯片 / Intel、x64 / ARM、系统版本，自动选对应的 Node.js；硬盘不够会提前说 |
 | 🍺 **认得旧酒馆** | 发现官方版、免安装包、STL 启动器留下的聊天记录，问你要不要复制过来，原文件不动 |
 | 🛟 **更新不丢记录** | 程序和聊天记录分开放；更新前自动备份，新版本有问题能一键退回 |
+| 🃏 **自带写卡助手** | 顺手装好 [Cardsmith](#-自带写卡助手)：一句话写出角色卡、世界书，也能把一本小说变成世界书 |
 | 🩺 **出问题有报告** | 「诊断」生成一份不含密钥和聊天内容的报告，直接发给帮你的人 |
 
 ### 和自己手动装比
@@ -230,6 +231,26 @@ bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-S
 
 > [!WARNING]
 > 备份文件里有你的聊天记录和 API 密钥，只拷给自己，别发到群里或者发给别人。要给别人看的是下面说的「诊断报告」。
+
+---
+
+<p align="right"><a href="#readme-top">⬆ 回到顶部</a></p>
+
+## 🃏 自带写卡助手
+
+装酒馆时会一起装好写卡助手 **Cardsmith**，不用另外下载。连上 AI 以后，点输入框旁边的**魔法棒** 🪄，选「Cardsmith: Story Bible」就能打开。中文系统里界面就是中文，也可以用右上角的「中文」勾选框切换。
+
+| 你想做什么 | 它怎么帮你 |
+| --- | --- |
+| **写一张角色卡** | 说一句想法，它一章一章地问，不想答的让 AI 补全，然后写卡、检查、存进酒馆，再自动试玩一遍，告诉你哪里有问题 |
+| **写一个世界** | 同样一步一步来，写成一本世界书，任何角色都能用 |
+| **把小说变成世界书** | 选一个 TXT 文件，它读完后整理出人物、地点、势力和规则，每条记录都拿原文核对过 |
+
+<img src="cardsmith/docs/demo.gif" alt="写卡助手从一句话写到一张试玩过的角色卡（界面为英文，已加速）" width="760">
+
+**更新**：工具箱选 **2 检查更新** 时会一起更新，也可以单独选 **10**。
+**不想要**：在酒馆的扩展面板里点「Manage extensions」删掉它，以后更新不会再装回来。
+**不开酒馆也能用**：有[网页版](https://horace-maxwell.github.io/SillyTavern-Cardsmith/)和[桌面版](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/releases/latest)。完整说明见[写卡助手的介绍](cardsmith/README.zh-CN.md)。
 
 ---
 

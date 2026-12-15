@@ -21,7 +21,7 @@ Never used a terminal? That's fine: paste one line, press Enter, and the officia
 ![Linux](https://img.shields.io/badge/Linux-glibc%202.28%2B-333?style=flat-square&logo=linux&logoColor=white)
 ![Android (Termux)](https://img.shields.io/badge/Android-Termux-3DDC84?style=flat-square&logo=android&logoColor=white)
 
-**[🍎 Mac](#-mac)** · **[🪟 Windows](#-windows)** · [🐧 Linux](#-linux) · [📱 Android](#-android) · [🍻 After installing](#-after-installing) · [🧯 Troubleshooting](#-troubleshooting) · [🔧 For developers](#-for-developers)
+**[🍎 Mac](#-mac)** · **[🪟 Windows](#-windows)** · [🐧 Linux](#-linux) · [📱 Android](#-android) · [🍻 After installing](#-after-installing) · [🃏 Cardsmith](#-cardsmith-is-included) · [🧯 Troubleshooting](#-troubleshooting) · [🔧 For developers](#-for-developers)
 
 </div>
 
@@ -49,6 +49,7 @@ bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-S
 | 💻 **Knows your machine** | Mac, Windows, Linux or Android; Apple silicon or Intel, x64 or ARM, OS version — picks the matching Node.js and checks disk space first |
 | 🍺 **Finds your old install** | Spots chats from an official install, a portable build or the STL launcher and offers to copy them over, leaving the originals untouched |
 | 🛟 **Safe updates** | App and data live apart; every update is preceded by a backup, and a bad version rolls back in one step |
+| 🃏 **Card-writing helper included** | Comes with [Cardsmith](#-cardsmith-is-included): write a character card or a world from one idea, or turn a novel into a lorebook |
 | 🩺 **Diagnostics** | Generates a report with no API keys or chat content, ready to share with whoever is helping you |
 
 ### Compared with a manual install
@@ -233,6 +234,26 @@ New computer: install, then Toolbox → **6 Restore** and pick the file. Backups
 ---
 
 <p align="right"><a href="#readme-top">⬆ back to top</a></p>
+
+## 🃏 Cardsmith is included
+
+The installer also sets up **Cardsmith**, a card-writing helper. Once an AI is connected, click the **magic wand** 🪄 next to the message box and choose "Cardsmith: Story Bible".
+
+| You want to | What it does |
+| --- | --- |
+| **Write a character card** | Start from one idea and answer short questions; the AI fills in what you skip. It writes the card, checks it, saves it, then plays test scenes and tells you what went wrong |
+| **Write a world** | The same steps, ending in a lorebook any character can use |
+| **Turn a novel into a lorebook** | Pick a .txt file: it collects the people, places, factions and rules, and checks every note against the text |
+
+<img src="cardsmith/docs/demo.gif" alt="Cardsmith goes from one sentence to a playtested character card (sped up)" width="760">
+
+**Updating:** Toolbox → **2** updates it along with SillyTavern; **10** updates it alone.
+**Don't want it?** Delete it under Extensions → Manage extensions. Later updates won't bring it back.
+**Without SillyTavern:** there is a [web version](https://horace-maxwell.github.io/SillyTavern-Cardsmith/) and a [desktop app](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith/releases/latest). More in [Cardsmith's own README](cardsmith/README.md).
+
+---
+
+<p align="right"><a href="#readme-top">⬆ Back to top</a></p>
 
 ## 🧯 Troubleshooting
 

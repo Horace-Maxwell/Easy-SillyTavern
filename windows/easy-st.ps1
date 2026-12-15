@@ -30,7 +30,7 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
 # 不关掉进度条的话 Invoke-WebRequest、Expand-Archive 会慢几十倍
 $ProgressPreference = 'SilentlyContinue'
 
-$EST_VERSION = '0.3.0'
+$EST_VERSION = '0.4.0'
 
 function env_or([string]$name, [string]$default) {
     $v = [Environment]::GetEnvironmentVariable($name)
@@ -1326,6 +1326,7 @@ function cmd_update {
     install_st
     write_config
     seed_tokenizers
+    bundle_cardsmith
     make_shortcuts
     state_set 'SETUP' 'done'
     remove_dir $TMP_ROOT
@@ -1472,16 +1473,11 @@ function cmd_uninstall {
 # Cardsmith：写角色卡、试玩体检的扩展。按仓库里 files.txt 的清单逐个下载，走和工具箱自更新一样的镜像，
 # 国内不用翻墙。装在 default-user 的扩展文件夹里，文件夹名和酒馆自己「Install extension」装的一样
 $CARDSMITH_REPO = 'Horace-Maxwell/SillyTavern-Cardsmith'
-function cmd_cardsmith {
-    if (-not (is_installed)) { die '酒馆还没装好，请重新运行安装命令。' 'SillyTavern is not installed yet.' }
+# 下载并装好。成功返回 true，失败返回 false，原因放在 $CS_FAIL 里，由调用的地方决定要不要停下来
+$CS_FAIL = @('', '')
+function get_cardsmith {
     $ext = "$DATA_DIR\default-user\extensions"
     $dest = "$ext\SillyTavern-Cardsmith"
-    if (Test-Path -LiteralPath "$dest\.git") {
-        info 'Cardsmith 是在酒馆里用「Install extension」装的。请在酒馆的扩展面板里点「Manage extensions」更新它。' 'Cardsmith was installed from inside SillyTavern. Update it there: Extensions, Manage extensions.'
-        return
-    }
-    detect_system
-    choose_sources
     step '下载写卡助手 Cardsmith' 'Downloading Cardsmith'
     # 放在工具箱自己的 tmp 里：和扩展文件夹在同一个盘，才能直接挪过去
     $tmp = new_tmp
@@ -1497,7 +1493,8 @@ function cmd_cardsmith {
     }
     if (-not (fetch "$tmp\files.txt" (gh_urls $CARDSMITH_REPO $ref 'files.txt') -Quiet)) {
         remove_dir $tmp
-        die '下载失败，请检查网络后再试一次。' 'Download failed. Check the network and try again.'
+        $script:CS_FAIL = @('下载失败，请检查网络后再试一次。', 'Download failed. Check the network and try again.')
+        return $false
     }
     foreach ($line in [IO.File]::ReadAllLines("$tmp\files.txt")) {
         $f = $line.Trim()
@@ -1506,30 +1503,63 @@ function cmd_cardsmith {
         ensure_dir (Split-Path -Parent $target)
         if (-not (fetch $target (gh_urls $CARDSMITH_REPO $ref $f) -Quiet)) {
             remove_dir $tmp
-            die "下载 $f 失败，请检查网络后再试一次。" "Could not download $f. Check the network and try again."
+            $script:CS_FAIL = @("下载 $f 失败，请检查网络后再试一次。", "Could not download $f. Check the network and try again.")
+            return $false
         }
     }
     if (-not (Test-Path -LiteralPath "$tmp\new\manifest.json")) {
         remove_dir $tmp
-        die '下载的文件不完整，请再试一次。' 'The download is incomplete. Try again.'
+        $script:CS_FAIL = @('下载的文件不完整，请再试一次。', 'The download is incomplete. Try again.')
+        return $false
     }
     ensure_dir $ext
     remove_dir "$dest.old"
     # 杀毒软件或打开着的资源管理器会短暂占住文件夹：挪不动就停下，绝不把新文件塞进旧文件夹里
     if ((Test-Path -LiteralPath $dest) -and -not (move_dir $dest "$dest.old")) {
         remove_dir $tmp
-        die '扩展文件夹正被别的程序占用。关掉打开着它的窗口，再试一次。' 'The extension folder is in use by another program. Close any window showing it and try again.'
+        $script:CS_FAIL = @('扩展文件夹正被别的程序占用。关掉打开着它的窗口，再试一次。', 'The extension folder is in use by another program. Close any window showing it and try again.')
+        return $false
     }
     if (-not (move_dir "$tmp\new" $dest)) {
         if (Test-Path -LiteralPath "$dest.old") { [void](move_dir "$dest.old" $dest) }
         remove_dir $tmp
-        die '装不进扩展文件夹。' 'Could not write to the extensions folder.'
+        $script:CS_FAIL = @('装不进扩展文件夹。', 'Could not write to the extensions folder.')
+        return $false
     }
     remove_dir "$dest.old"
     remove_dir $tmp
     $v = ((Get-Content -LiteralPath "$dest\manifest.json" -Raw -Encoding UTF8) | ConvertFrom-Json).version
+    state_set 'CARDSMITH' 'done'
     ok "写卡助手 Cardsmith $v 已装好" "Cardsmith $v is installed"
+    return $true
+}
+
+function cmd_cardsmith {
+    if (-not (is_installed)) { die '酒馆还没装好，请重新运行安装命令。' 'SillyTavern is not installed yet.' }
+    $dest = "$DATA_DIR\default-user\extensions\SillyTavern-Cardsmith"
+    if (Test-Path -LiteralPath "$dest\.git") {
+        info 'Cardsmith 是在酒馆里用「Install extension」装的。请在酒馆的扩展面板里点「Manage extensions」更新它。' 'Cardsmith was installed from inside SillyTavern. Update it there: Extensions, Manage extensions.'
+        return
+    }
+    detect_system
+    choose_sources
+    if (-not (get_cardsmith | Select-Object -Last 1)) { die $script:CS_FAIL[0] $script:CS_FAIL[1] }
     info '酒馆开着的话，刷新一下网页。然后点输入框旁边的魔法棒，选「Cardsmith: Story Bible」。' 'If SillyTavern is open, refresh the page. Then click the magic wand next to the message box and choose "Cardsmith: Story Bible".'
+}
+
+# 安装、更新酒馆时顺手装好或更新写卡助手。它只是附带的：下载失败提醒一句就接着走，绝不拖垮安装。
+# 装过一次以后被用户删掉的，不再自己装回来；在酒馆里装的（有 .git）也不碰。
+# -New：还没装过就装上（安装时）；不给就只更新已经有的（更新时）
+function bundle_cardsmith([switch]$New) {
+    if ($env:EST_NO_CARDSMITH -eq '1') { return }
+    $dest = "$DATA_DIR\default-user\extensions\SillyTavern-Cardsmith"
+    if (Test-Path -LiteralPath "$dest\.git") { return }
+    if (-not (Test-Path -LiteralPath $dest) -and (-not $New -or (state_get 'CARDSMITH') -eq 'done')) { return }
+    $done = $false
+    try { $done = get_cardsmith | Select-Object -Last 1 } catch { }
+    if (-not $done) {
+        warn '写卡助手这次没装上，不影响用酒馆。以后可以在工具箱里选 10 再装。' 'Cardsmith could not be installed this time; SillyTavern works without it. Choose 10 in the toolbox to try again.'
+    }
 }
 
 # ------------------------------------------------------------- 菜单 ---
@@ -1612,6 +1642,7 @@ function cmd_install {
     write_config
     seed_tokenizers
     if (-not (Test-Path -LiteralPath "$DATA_DIR\default-user")) { offer_import }
+    bundle_cardsmith -New
     make_shortcuts
     state_set 'SETUP' 'done'
     remove_dir $TMP_ROOT

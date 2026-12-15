@@ -19,7 +19,7 @@
 
 set -u
 
-EST_VERSION="0.3.0"
+EST_VERSION="0.4.0"
 EST_REPO="${EST_REPO:-Horace-Maxwell/Easy-SillyTavern}"
 EST_BRANCH="${EST_BRANCH:-main}"
 
@@ -1220,6 +1220,7 @@ cmd_update() {
     install_st
     write_config
     seed_tokenizers
+    bundle_cardsmith
     make_shortcuts
     state_set SETUP "done"
     unlock
@@ -1339,19 +1340,14 @@ cmd_uninstall() {
 # Cardsmith：写角色卡、试玩体检的扩展。按仓库里 files.txt 的清单逐个下载，走和工具箱自更新一样的镜像，
 # 国内不用翻墙。装在 default-user 的扩展文件夹里，文件夹名和酒馆自己「Install extension」装的一样
 CARDSMITH_REPO="Horace-Maxwell/SillyTavern-Cardsmith"
-cmd_cardsmith() {
-    is_installed || die "酒馆还没装好，请重新运行安装命令。" "SillyTavern is not installed yet."
+# 下载并装好。失败时返回 1，原因放在 CS_ZH / CS_EN 里，由调用的地方决定要不要停下来
+CS_ZH="" CS_EN=""
+cs_fail() { rm -rf "$1"; CS_ZH="$2"; CS_EN="$3"; return 1; }
+get_cardsmith() {
     local ext="$DATA_DIR/default-user/extensions" dest tmp f
     dest="$ext/SillyTavern-Cardsmith"
-    if [ -d "$dest/.git" ]; then
-        info "Cardsmith 是在酒馆里用「Install extension」装的。请在酒馆的扩展面板里点「Manage extensions」更新它。" \
-             "Cardsmith was installed from inside SillyTavern. Update it there: Extensions, Manage extensions."
-        return 0
-    fi
-    detect_system
-    choose_sources
     step "下载写卡助手 Cardsmith" "Downloading Cardsmith"
-    tmp="$(mktemp -d)" || die "建不了临时文件夹。" "Could not create a temporary folder."
+    tmp="$(mktemp -d)" || { cs_fail "" "建不了临时文件夹。" "Could not create a temporary folder."; return 1; }
     # 用最新发布的版本号（v1.2.3），这样所有文件都来自同一个版本；jsDelivr 对 @main 会缓存好几个小时，
     # 新旧文件混在一起扩展就打不开。查不到版本号才退回 main。
     local ref=main ver=""
@@ -1361,8 +1357,7 @@ cmd_cardsmith() {
     fi
     # shellcheck disable=SC2046
     if ! fetch_quiet "$tmp/files.txt" $(gh_urls "$CARDSMITH_REPO" "$ref" files.txt); then
-        rm -rf "$tmp"
-        die "下载失败，请检查网络后再试一次。" "Download failed. Check the network and try again."
+        cs_fail "$tmp" "下载失败，请检查网络后再试一次。" "Download failed. Check the network and try again."; return 1
     fi
     mkdir -p "$tmp/new"
     while IFS= read -r f || [ -n "$f" ]; do
@@ -1371,21 +1366,48 @@ cmd_cardsmith() {
         mkdir -p "$tmp/new/$(dirname "$f")"
         # shellcheck disable=SC2046
         if ! fetch_quiet "$tmp/new/$f" $(gh_urls "$CARDSMITH_REPO" "$ref" "$f"); then
-            rm -rf "$tmp"
-            die "下载 $f 失败，请检查网络后再试一次。" "Could not download $f. Check the network and try again."
+            cs_fail "$tmp" "下载 $f 失败，请检查网络后再试一次。" "Could not download $f. Check the network and try again."; return 1
         fi
     done < "$tmp/files.txt"
-    [ -s "$tmp/new/manifest.json" ] || { rm -rf "$tmp"; die "下载的文件不完整，请再试一次。" "The download is incomplete. Try again."; }
+    [ -s "$tmp/new/manifest.json" ] || { cs_fail "$tmp" "下载的文件不完整，请再试一次。" "The download is incomplete. Try again."; return 1; }
     mkdir -p "$ext"
     rm -rf "$dest.old"
     [ -d "$dest" ] && mv "$dest" "$dest.old"
-    mv "$tmp/new" "$dest" || { [ -d "$dest.old" ] && mv "$dest.old" "$dest"; rm -rf "$tmp"; die "装不进扩展文件夹。" "Could not write to the extensions folder."; }
+    mv "$tmp/new" "$dest" || { [ -d "$dest.old" ] && mv "$dest.old" "$dest"; cs_fail "$tmp" "装不进扩展文件夹。" "Could not write to the extensions folder."; return 1; }
     rm -rf "$dest.old" "$tmp"
+    state_set CARDSMITH "done"
     local v
     v="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$dest/manifest.json" | head -n 1)"
     ok "写卡助手 Cardsmith $v 已装好" "Cardsmith $v is installed"
+}
+
+cmd_cardsmith() {
+    is_installed || die "酒馆还没装好，请重新运行安装命令。" "SillyTavern is not installed yet."
+    if [ -d "$DATA_DIR/default-user/extensions/SillyTavern-Cardsmith/.git" ]; then
+        info "Cardsmith 是在酒馆里用「Install extension」装的。请在酒馆的扩展面板里点「Manage extensions」更新它。" \
+             "Cardsmith was installed from inside SillyTavern. Update it there: Extensions, Manage extensions."
+        return 0
+    fi
+    detect_system
+    choose_sources
+    get_cardsmith || die "$CS_ZH" "$CS_EN"
     info "酒馆开着的话，刷新一下网页。然后点输入框旁边的魔法棒，选「Cardsmith: Story Bible」。" \
          "If SillyTavern is open, refresh the page. Then click the magic wand next to the message box and choose \"Cardsmith: Story Bible\"."
+}
+
+# 安装、更新酒馆时顺手装好或更新写卡助手。它只是附带的：下载失败提醒一句就接着走，绝不拖垮安装。
+# 装过一次以后被用户删掉的，不再自己装回来；在酒馆里装的（有 .git）也不碰。
+# $1 = new：还没装过就装上（安装时）；不给就只更新已经有的（更新时）
+bundle_cardsmith() {
+    [ "${EST_NO_CARDSMITH:-}" = 1 ] && return 0
+    local dest="$DATA_DIR/default-user/extensions/SillyTavern-Cardsmith"
+    [ -d "$dest/.git" ] && return 0
+    if [ ! -d "$dest" ]; then
+        [ "${1:-}" = new ] && [ "$(state_get CARDSMITH)" != "done" ] || return 0
+    fi
+    get_cardsmith || warn "写卡助手这次没装上，不影响用酒馆。以后可以在工具箱里选 10 再装。" \
+        "Cardsmith could not be installed this time; SillyTavern works without it. Choose 10 in the toolbox to try again."
+    return 0
 }
 
 # ------------------------------------------------------------- 菜单 ---
@@ -1495,6 +1517,7 @@ EOF
     write_config
     seed_tokenizers
     [ -d "$DATA_DIR/default-user" ] || offer_import
+    bundle_cardsmith new
     make_shortcuts
     state_set SETUP "done"
     unlock
