@@ -178,7 +178,7 @@ export async function callModel(ctx, { system, user, maxTokens, temperature }, s
     if (ctx.cardsmithCall) return await ctx.cardsmithCall({ system, user, maxTokens, temperature }, signal); // standalone
     if (ctx.mainApi === 'openai') {
         const s = ctx.chatCompletionSettings;
-        const res = await ctx.ChatCompletionService.processRequest({
+        const send = (max) => ctx.ChatCompletionService.processRequest({
             stream: false,
             messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
             model: ctx.getChatCompletionModel(s),
@@ -186,12 +186,25 @@ export async function callModel(ctx, { system, user, maxTokens, temperature }, s
             custom_url: s.custom_url,
             reverse_proxy: s.reverse_proxy || undefined,
             proxy_password: s.proxy_password || undefined,
-            max_tokens: maxTokens,
+            max_tokens: max,
             temperature,
         }, {}, true, signal);
-        return res?.content ?? '';
+        let res = await send(maxTokens);
+        // A thinking model can spend the whole limit thinking: one more go with room to finish.
+        if (!String(res?.content ?? '').trim() && res?.reasoning && maxTokens && maxTokens < 8192) res = await send(Math.min(Math.max(maxTokens * 3, 4096), 8192)).catch(e => { if (signal?.aborted) throw e; return res; });
+        const content = res?.content ?? '';
+        // A thinking model (deepseek-reasoner, R1, QwQ…) can spend the whole limit thinking and answer nothing.
+        if (!String(content).trim()) throw new Error(res?.reasoning ? 'The model used all its tokens thinking and gave no answer. Pick a model that does not think first (for DeepSeek: deepseek-chat).' : 'The model gave an empty answer. If it is a thinking model, pick one that does not think first.');
+        return content;
     }
-    return await ctx.generateRaw({ prompt: user, systemPrompt: system, responseLength: maxTokens });
+    // Text completion goes through SillyTavern's own generation: Stop has to stop that too.
+    const stop = () => ctx.stopGeneration?.();
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+        const out = await ctx.generateRaw({ prompt: user, systemPrompt: system, responseLength: maxTokens });
+        if (signal?.aborted) throw new Error('Stopped.');
+        return out;
+    } finally { signal?.removeEventListener('abort', stop); }
 }
 
 /** callModel + parse; on a reply that will not parse, asks once more with a reminder. */

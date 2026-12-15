@@ -3,6 +3,7 @@
 // Usage: node mock-llm.mjs [port] [logfile]
 import http from 'node:http';
 import fs from 'node:fs';
+import { bookReply } from './book-replies.mjs';
 
 const port = Number(process.argv[2] || 8124);
 const logFile = process.argv[3] || '/dev/null';
@@ -28,6 +29,7 @@ function reply(body) {
     if (task === 'card_opening') return JSON.stringify({ first_mes: `*The lamp leans toward the table.* (${tag})\n\nYou climb the last step and hold out the letter.` });
     if (task === 'card_examples') return JSON.stringify({ mes_example: '<START>\n{{user}}: Who are you?\n{{char}}: *He sets down the oil can.* "The keeper. Sit."' });
     if (task === 'card_lore') return JSON.stringify({ entries: [{ comment: 'Lamps', keys: ['lamp', 'ledger'], content: `A lit lamp keeps a memory (${tag}).` }, { comment: 'Corin', keys: ['Corin'], content: "Elias's drowned brother." }] });
+    const book = bookReply(task, u, tag); if (book) return book;
     // A world: two calls. One place shares a keyword with a person and one person never names herself, so the checks show up.
     if (task === 'world_core') return JSON.stringify({ entries: [
         { type: 'overview', comment: 'Greymoor', content: `Greymoor is a fog-bound railway border where memories travel in glass vials (${tag}). {{user}} is a courier.` },
