@@ -185,3 +185,40 @@ test('round 3: a shortened quote whose first piece also occurs earlier; brackete
     assert.equal(verifyExtract([{ name: '萧炎', aliases: [], facts: [{ text: 'x', quote: '萧炎……走下了石台' }] }], hay).kept, 1);
     assert.deepEqual(splitChapters(['【楔子】', '正文。', '第一章 开始', '正文。'].join('\n')).map(c => c.title), ['【楔子】', '第一章 开始']);
 });
+
+test('numbered headings and a table of contents', () => {
+    const body = '　　他们沿着河走了很久，谁也没有说话，只听见水声。\n'.repeat(20);
+    const titles = (heads, pre = '') => splitChapters(pre + heads.map(h => `${h}\n\n${body}`).join('\n')).map(c => c.title);
+    assert.deepEqual(titles(['一　间隔', '二　旧账', '三　码头']), ['一 间隔', '二 旧账', '三 码头']);
+    assert.deepEqual(titles(['1. 雨夜', '2. 渡口', '3. 灯铺']), ['1. 雨夜', '2. 渡口', '3. 灯铺']);
+    assert.deepEqual(titles(['（九）', '（十）', '（十一）']), ['#1'], 'a run that does not start at 1 is not trusted');
+    assert.equal(titles(['一', '二', '三', '一', '二']).length, 5, 'numbers start over in the next volume');
+    assert.deepEqual(titles(['第一章 雨夜', '第二章 渡口'], '目录\n第一章 雨夜\n第二章 渡口\n\n'), ['第一章 雨夜', '第二章 渡口']);
+    assert.deepEqual(titles(['一　间隔', '二　旧账', '三　码头'], '目录\n一　间隔\n二　旧账\n三　码头\n\n'), ['一 间隔', '二 旧账', '三 码头']);
+    // A numbered list inside prose is not a set of chapters.
+    assert.equal(splitChapters(`${body}1. 米\n2. 盐\n3. 灯油\n`).length, 1);
+});
+
+test('found by importing a real book: short books, same names, rules with many parts', () => {
+    const rec = (id, name, kind, chunks, n, aliases = []) => ({ id, name, kind, aliases, chunks, cids: Array.from({ length: chunks }, (_, i) => i), first: 0, last: 1, facts: Array.from({ length: n }, (_, i) => ({ text: `${name}${id || ""}${i}`, ch: i })) });
+    // A short book keeps what one part alone tells about; a thing with a single fact is not worth an entry.
+    const short = pickRecords([rec(0, '沈砚秋', 'person', 9, 9), rec(1, '听雨楼', 'place', 1, 4), rec(2, '灯影', 'term', 1, 1)], { chunks: 9 });
+    assert.deepEqual(short.map(r => r.name), ['沈砚秋', '听雨楼']);
+    // A long one has enough without them.
+    const many = Array.from({ length: 30 }, (_, i) => rec(i, `人物${i}`, 'person', 5, 3)).concat(Array.from({ length: 20 }, (_, i) => rec(50 + i, `地方${i}`, 'place', 3, 3)), rec(99, '路边小店', 'place', 1, 4));
+    assert.ok(!pickRecords(many, { chunks: 200 }).some(r => r.name === '路边小店'));
+    // The same name noted as a thing and as a person is one record when the model says so; different names still are not.
+    const cat = applyAliases([rec(0, '墨团', 'item', 3, 2), rec(1, '墨团', 'person', 3, 2), rec(2, '青芦渡', 'place', 2, 2)], [[0, 1, 2]]);
+    assert.deepEqual(cat.map(r => [r.name, r.kind, r.facts.length]), [['墨团', 'person', 4], ['青芦渡', 'place', 2]]);
+    // Left apart, both keep their name as a keyword: without one an entry would be dropped without a word.
+    const keys = pickKeys([rec(0, '墨团', 'item', 3, 2), rec(1, '墨团', 'person', 3, 2)]);
+    assert.deepEqual([keys.get(0), keys.get(1)], [['墨团'], ['墨团']]);
+    // The always-on rules are written from every part of a rule (the third of 三不渡 was lost).
+    const user = overviewPrompt([rec(0, '三不渡', 'rule', 2, 6)], { title: 'x' }).user;
+    for (let i = 0; i < 6; i++) assert.ok(user.includes(`三不渡${i}`));
+    // Called 陆师傅 more often than 陆怀舟: the entry still goes by the real name, not the nickname.
+    const e = (name, aliases) => ({ name, kind: 'person', aliases, facts: [{ text: `${name}撑船` }] });
+    const lu = mergeRecords([{ chunk: { id: 0, from: 0 }, entries: [e('陆师傅', ['陆瘸子'])] }, { chunk: { id: 1, from: 1 }, entries: [e('陆师傅', ['陆瘸子', '陆怀舟'])] }]);
+    assert.deepEqual([lu.length, lu[0].name, lu[0].aliases.includes('陆师傅')], [1, '陆怀舟', true]);
+    assert.equal(mergeRecords([{ chunk: { id: 0, from: 0 }, entries: [e('庞掌柜', [])] }])[0].name, '庞掌柜');
+});
