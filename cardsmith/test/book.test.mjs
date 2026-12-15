@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore, spread, revealLines } from '../book.js';
+import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore, spread, revealLines, aliasCandidates } from '../book.js';
 import { checkWorld, worldBook } from '../world.js';
+import { commonKey } from '../checks.js';
 
 const BOOK = `斗气大陆
 第一章 陨落的天才
@@ -226,9 +227,121 @@ test('found by importing a real book: short books, same names, rules with many p
 test('lines that may reveal an identity are pointed out to the model', () => {
     const passage = ['贺九点了一盏灯。', '“是我。”贺九说，“灰先生三个字，是我随手取的。”', '河水很静。', '小满就是不肯走。', '沈砚秋说天要亮了。'].join('\n');
     assert.deepEqual(revealLines(passage, ['贺九', '灰先生', '沈砚秋']), ['“是我。”贺九说，“灰先生三个字，是我随手取的。”']);
-    assert.deepEqual(revealLines(passage, []), []);
+    assert.equal(revealLines(passage, []).length, 1, 'a line that plainly says it counts before any name is known');
     const long = `${'雨'.repeat(200)}贺九的本名叫贺青山${'雨'.repeat(200)}`;
     assert.ok(revealLines(long, ['贺九'])[0].includes('本名') && revealLines(long, ['贺九'])[0].length < 125);
     assert.match(extractPrompt(passage, { known: ['贺九'] }).user, /Check these lines[\s\S]*随手取的/);
+    // The other name may be in the line before; everyday lines with the same words are left alone.
+    assert.deepEqual(revealLines('裴照川不说话。\n“你有。你叫沈砚白，今年二十八岁。”\n她看着那三个字，一遍又一遍。\n“是我昨天夜里替她垫上的。”贺九说。\n“是我的错。”贺九说。', ['裴照川', '贺九']), ['“你有。你叫沈砚白，今年二十八岁。”']);
     assert.ok(!extractPrompt('河水很静。', { known: ['贺九'] }).user.includes('Check these lines'));
+});
+
+const R = (id, name, kind, chunks, facts, aliases = []) => ({ id, name, kind, aliases, chunks, cids: Array.from({ length: chunks }, (_, i) => i), first: 0, last: 1, facts: facts.map((f, i) => (typeof f === 'string' ? { text: f, ch: i } : f)) });
+
+test('review: lists, contents pages and odd numerals do not break the chapters', () => {
+    const body = '　　他们沿着河走了很久，谁也没有说话，只听见水声。\n'.repeat(20);
+    const titles = (text) => splitChapters(text).map(c => c.title);
+    const ch = (h, more = '') => `${h}\n\n${body}${more}`;
+    const four = ['一 雨夜', '二 渡口', '三 灯铺', '四 灭灯'];
+    assert.deepEqual(titles(ch(four[0]) + ch(four[1], '1. 米\n2. 盐\n3. 灯油\n' + body) + ch(four[2]) + ch(four[3])), four, 'a list inside a chapter, in other numerals');
+    assert.deepEqual(titles(ch('1. 雨夜') + ch('2. 渡口', '1. 米\n2. 盐\n3. 灯油\n' + body) + ch('3. 灯铺') + ch('4. 灭灯')), ['1. 雨夜', '2. 渡口', '3. 灯铺', '4. 灭灯'], 'and in the same numerals');
+    assert.deepEqual(titles('目录\n1. 雨夜\n2. 渡口\n3. 灯铺\n\n' + ch('1') + ch('2') + ch('3')), ['1', '2', '3'], 'the contents have titles, the chapters only numbers');
+    const vol = ['第一卷 青芦渡\n\n第一章 雨夜', '第二卷 临州城\n\n第二章 渡口'];
+    assert.deepEqual(titles('目录\n第一卷 青芦渡\n第一章 雨夜\n第二卷 临州城\n第二章 渡口\n\n' + vol.map(v => ch(v)).join('')), ['第一卷 青芦渡 · 第一章 雨夜', '第二卷 临州城 · 第二章 渡口']);
+    assert.deepEqual(titles('目录\n第一章 雨夜\n第二章 渡口\n第三章 灯铺\n\n' + ch('正文 第一章 雨夜') + ch('正文 第二章 渡口') + ch('正文 第三章 灯铺')), ['正文 第一章 雨夜', '正文 第二章 渡口', '正文 第三章 灯铺']);
+    const cn = (n) => { const d = '零一二三四五六七八九'; let s = ''; const u = [[1000, '千'], [100, '百'], [10, '十']]; let zero = false; for (const [v, w] of u) { const q = Math.floor(n / v) % 10; if (q) { s += (zero ? '零' : '') + d[q] + w; zero = false; } else if (s) zero = true; } if (n % 10) s += (zero ? '零' : '') + d[n % 10]; return s; };
+    assert.equal(splitChapters(Array.from({ length: 1030 }, (_, i) => ch(`${cn(i + 1)} 章名`)).join('')).length, 1030, 'past chapter one thousand and ten');
+    assert.deepEqual(titles(ch('一 雨夜') + ch('二 渡口', '陆 怀舟\n') + ch('三 灯铺')), ['一 雨夜', '二 渡口', '三 灯铺']);
+});
+
+test('review: a fact belongs to the chapter its quote is in', () => {
+    const a = '第十三章 沉灯\n柳三娘盯着账簿，自己的名字一个字也认不出来。\n'; const b = '第十四章 提灯人\n名字像雪一样飞了回来，柳三娘笑了。\n';
+    const v = verifyExtract([{ name: '柳三娘', kind: 'person', aliases: [], facts: [{ text: '想起了名字', quote: '名字像雪一样飞了回来' }, { text: '忘了名字', quote: '一个字也认不出来' }] }], a + b, [], [{ ch: 12, at: 0 }, { ch: 13, at: a.length }]);
+    assert.deepEqual(v.entries[0].facts.map(f => f.ch), [13, 12]);
+    const rec = mergeRecords([{ chunk: { id: 8, from: 12, to: 13 }, entries: v.entries }])[0];
+    assert.deepEqual(rec.facts.map(f => f.text), ['忘了名字', '想起了名字'], 'in book order');
+});
+
+test('review: names that look common, and common words that look like names', () => {
+    for (const n of ['Beijing', 'Ling', 'Sterling', 'Li', 'Ed']) assert.ok(!commonKey(n), n);
+    for (const n of ['running', 'li', 'He', 'So', 'No', 'XX']) assert.ok(commonKey(n), n);
+    const one = (name, aliases = []) => mergeRecords([{ chunk: chunk(0), entries: [{ name, kind: 'person', aliases, facts: [{ text: 'x' }] }] }]);
+    assert.equal(one('Li').length, 1);
+    for (const n of ['三小姐', '二长老', '左护法', '灰衣人', '黑袍人', '中年男子', '蒙面人', '西街']) assert.equal(one(n).length, 0, n);
+    const two = mergeRecords([{ chunk: chunk(0), entries: [{ name: '林清', kind: 'person', aliases: ['三小姐', '黑风寨寨主'], facts: [{ text: 'a' }] }] }, { chunk: chunk(400), entries: [{ name: '周瑶', kind: 'person', aliases: ['三小姐', '黑风寨寨主'], facts: [{ text: 'b' }] }] }]);
+    assert.equal(two.length, 2, 'two people of two clans stay two');
+});
+
+test('review: the entry goes by the real name', () => {
+    const name = (main, ...aliases) => mergeRecords([{ chunk: chunk(0), entries: [{ name: main, kind: 'person', aliases, facts: [{ text: 'x' }] }] }])[0].name;
+    assert.equal(name('陆瘸子', '陆怀舟', '陆师傅'), '陆怀舟');
+    assert.equal(name('阿砚姑娘', '沈砚秋', '阿砚'), '沈砚秋');
+    assert.equal(name('砚秋姑娘', '沈砚秋'), '沈砚秋');
+    assert.equal(name('灰先生', '贺九'), '贺九');
+    assert.equal(name('陆小姐', '陆惠子'), '陆惠子');
+    assert.equal(name('云岚宗主', '云韵'), '云韵');
+    assert.equal(name('庞掌柜', '芦花栈的人'), '庞掌柜');
+});
+
+test('review: what merges, and as what', () => {
+    const recs = mergeRecords([0, 1, 2, 3].map(i => ({ chunk: chunk(i), entries: [{ name: '照骨灯', kind: i === 2 ? 'person' : 'item', aliases: [], facts: [{ text: `f${i}` }] }] })));
+    assert.deepEqual(recs.map(r => [r.name, r.kind, r.facts.length]), [['照骨灯', 'item', 4]], 'one slip does not make a lamp a person');
+    const city = applyAliases([R(0, '临州城', 'place', 10, ['a']), R(1, '临州城', 'person', 1, ['b'])], [[0, 1]]);
+    assert.deepEqual(city.map(r => r.kind), ['place']);
+    const cat = applyAliases([R(0, '墨团', 'item', 4, ['a']), R(1, '墨团', 'person', 3, ['b']), R(2, '黑猫墨团', 'item', 1, ['c'])], [[0, 1, 2]]);
+    assert.deepEqual(cat.map(r => [r.kind, r.facts.length]), [['person', 3]]);
+    // A disguise worn for a few chapters of a long book is still shown to the model.
+    const many = Array.from({ length: 300 }, (_, i) => R(i, `人物${i}号`, 'person', 300 - i, ['路过']));
+    many[280] = R(280, '岩枭', 'person', 2, ['炼药师大会的黑马', '岩枭就是人物0号']);
+    const shown = aliasCandidates(many);
+    assert.equal(shown.length, 201); assert.ok(shown.some(r => r.name === '岩枭'));
+    assert.match(aliasPrompt(shown).user, /岩枭就是人物0号/);
+});
+
+test('review: what gets an entry in a short book', () => {
+    const recs = [R(0, '贺九', 'person', 9, ['a', 'b']), R(1, '巡河司', 'faction', 4, ['管着灯籍', '灯籍房在东厢', '翻灯籍要司主点头']),
+        R(2, '灯籍', 'term', 1, ['记着每盏名灯的册子']), R(3, '顾小山', 'person', 1, ['一个孩子', '被照出名字']), R(4, '灯影', 'term', 1, ['水里的影子'])];
+    const got = pickRecords(recs, { chunks: 9 });
+    assert.deepEqual(got.map(r => r.name), ['贺九', '巡河司', '灯籍'], 'a word others keep using stays, a walk-on does not');
+    assert.deepEqual(got.map(r => r.main), [true, true, false]);
+    assert.equal(pickRecords(recs, { chunks: 5 }).length, 5, 'in a short story everything may matter');
+});
+
+test('review: keywords someone would type', () => {
+    const k = pickKeys([
+        R(0, '沈砚秋', 'person', 9, ['渡口的人后来都叫她提灯人。', '她叫他师父，跟着学了很久'], ['阿砚', '阿砚姑娘']),
+        R(1, '《沉河杂记》', 'item', 3, ['一本书']), R(2, '萧炎', 'person', 3, ['x'], ['炎帝']), R(3, '炎帝', 'person', 2, ['y']),
+        R(4, '从加玛帝国走出来的少年', 'person', 2, ['z']),
+    ]);
+    assert.deepEqual(k.get(0), ['沈砚秋', '阿砚', '提灯人']);
+    assert.deepEqual(k.get(1), ['沉河杂记']);
+    assert.deepEqual([k.get(2), k.get(3)], [['萧炎'], ['炎帝']], 'a name belongs to the entry it names');
+    assert.equal(k.get(4).length, 1, 'never an entry without a keyword');
+    const twice = checkWorld([{ type: 'item', comment: '墨团', keys: ['墨团'], content: '墨团。' }, { type: 'person', comment: '墨团', keys: ['墨团'], content: '墨团。' }]);
+    assert.ok(twice.some(p => p.key === 'lore.shared'), 'two entries with one title and one keyword are pointed out');
+});
+
+test('review: facts from all over a long book, not one chapter or one wording', () => {
+    const facts = Array.from({ length: 1500 }, (_, i) => ({ text: i < 40 ? `萧炎是一名少年，住在萧家第${i}间屋子里` : `第${i}件事：${String.fromCharCode(0x4e00 + i * 7)}${String.fromCharCode(0x5e00 + i * 5)}${String.fromCharCode(0x6e00 + i * 3)}`, ch: Math.floor(i / 10) }));
+    facts[700] = { text: '岩枭的真实身份是萧炎', ch: 70 };
+    const s = spread(facts, 22);
+    assert.equal(s.length, 22);
+    assert.ok(s.filter(f => f.text.includes('住在萧家')).length <= 2, 'the same thing in other words is said once or twice');
+    assert.ok(s.some(f => f.ch === 70 && f.text.includes('真实身份')));
+    const per = new Map(); for (const f of s) per.set(f.ch, (per.get(f.ch) ?? 0) + 1);
+    assert.ok(Math.max(...per.values()) <= 3);
+});
+
+test('review: the always-on part hears about laws noted elsewhere; places bring in their people, one step', () => {
+    const recs = [R(0, '沉灯河', 'place', 5, ['灯灭了，人就忘了自己叫什么，旁人也会忘了他']), R(1, '名灯', 'item', 4, ['写着名字的灯']), R(2, '灯籍', 'term', 3, ['一本册子'])].map(r => ({ ...r, main: true }));
+    assert.match(overviewPrompt(recs).user, /LAWS OF THIS WORLD:\n- 沉灯河: 灯灭了/);
+    const written = new Map(recs.map(r => [r.id, `${r.name}。`]));
+    const lore = bookLore({ title: 'x', overview: 'y', rules: [{ title: '灯籍', content: 'z' }], recs, written, keys: pickKeys(recs) });
+    assert.deepEqual(lore.map(e => e.comment), ['x', '灯籍', '沉灯河', '名灯'], 'no second entry for a term that is always on');
+    const es = Object.values(worldBook(lore, {}).entries);
+    assert.deepEqual([es[2].preventRecursion, es[2].excludeRecursion], [undefined, true]);
+    assert.deepEqual([es[3].preventRecursion, es[3].excludeRecursion], [true, undefined]);
+    const many = Array.from({ length: 140 }, (_, i) => R(i, `某物${i}号`, 'item', 3, ['x']));
+    const orders = bookLore({ title: 'x', overview: 'y', recs: many, written: new Map(many.map(r => [r.id, 'c'])), keys: pickKeys(many) }).slice(1).map(e => e.order);
+    assert.equal(new Set(orders).size, 140); assert.ok(Math.max(...orders) < 150);
 });

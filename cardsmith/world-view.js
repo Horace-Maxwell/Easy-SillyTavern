@@ -20,9 +20,10 @@ export class WorldStep {
         this.workingStep = 0;
         this.notice = '';
         this.constTokens = null;
-        this.find = '';
-        this.unfolded = new Set(['overview', 'rule']);
+        this.listFor(null);
     }
+    /** Another lorebook: forget what was searched and unfolded in the last one. */
+    listFor(lore) { this.of = lore; this.find = ''; this.allNotes = false; this.unfolded = new Set(['overview', 'rule']); }
     get d() { return this.b.d; }
     get w() {
         this.d.world ??= { lore: [], saved: null };
@@ -39,6 +40,7 @@ export class WorldStep {
     }
 
     paint() {
+        if (this.of !== this.w.lore) this.listFor(this.w.lore);
         const w = this.w; const has = w.lore.length > 0; const busy = Boolean(this.working); const solo = alone();
         const fromBook = w.source === 'book'; // read out of a book: the World Bible is empty on purpose
         const empty = !fromBook && !Object.values(this.d.answers).some(v => v?.trim());

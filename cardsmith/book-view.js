@@ -2,18 +2,20 @@
 // opens in the World step for review, checks and saving. Progress is kept in the browser (IndexedDB) after
 // every chunk, so closing the window, a network error or Stop loses at most the chunks being read.
 import { askJson } from './model.js';
-import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore } from './book.js';
+import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, aliasCandidates, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore } from './book.js';
 import { t, errText } from './i18n.js';
 
 const ctx = () => SillyTavern.getContext();
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 const BATCH = 8;      // entries written per call
-const ALIAS_MAX = 200; // records shown to the alias call
 // Errors that every other chunk will hit too (no model, wrong key, no money left): stop at once.
-const FATAL = /no model|not connected|status (401|402)\b|unauthori[sz]ed|invalid.{0,20}api key|insufficient[ _]?(quota|balance)|\bbalance\b|余额/i;
+const FATAL = /no model|not connected|status (401|402)\b|unauthori[sz]ed|invalid.{0,20}api key|insufficient.{0,20}(quota|balance|credit)|(account|low|no|out of) balance|余额/i;
 // Errors that may be about this one part only (a content filter, a network blip): stop at once only
 // when nothing has been read yet, which means the set-up is wrong; later, only after 5 in a row.
 const SETUP = /status (403|404)\b|forbidden|not found|failed to fetch|networkerror|load failed|cors|tokens thinking|empty answer/i;
+
+// A gateway or the network hiccuped: worth trying again, once something has worked.
+const BLIP = /status 50[0234]\b|bad gateway|service unavailable|gateway timeout|failed to fetch|networkerror|load failed|fetch failed|econnreset|timed? ?out/i;
 
 // ---------- storage: the book's text once, the progress after every step ----------
 
@@ -39,6 +41,7 @@ async function kv(mode, fn) {
 const load = (k) => kv('readonly', s => s.get(k));
 const store = (k, v) => kv('readwrite', s => s.put(v, k));
 const drop = () => kv('readwrite', s => { s.clear(); });
+const PARTS = () => IDBKeyRange.bound('part:', 'part:\uffff');
 // The parts' results are the bulk of the progress (tens of MB for a long novel), so each is written once under
 // its own key, and the small rest ("state") is what gets written again and again.
 const partKey = (id) => `part:${id}`;
@@ -49,10 +52,11 @@ async function loadState() {
     if (!s) return null;
     // Saved by 1.4.1 or older: everything in one value. Move it over once.
     if (s.results) {
-        await kv('readwrite', st => { for (const r of Object.values(s.results)) st.put(r, partKey(r.chunk)); const { results, ...rest } = s; st.put(rest, 'state'); });
+        await kv('readwrite', st => { st.delete(PARTS()); for (const r of Object.values(s.results)) st.put(r, partKey(r.chunk)); const { results, ...rest } = s; st.put(rest, 'state'); });
         return s;
     }
-    const parts = await kv('readonly', st => st.getAll(IDBKeyRange.bound('part:', 'part:\uffff')));
+    if (s.stage === 'done' && s.counts) return { ...s, results: {} }; // finished: the parts are not needed to open the lorebook
+    const parts = await kv('readonly', st => st.getAll(PARTS()));
     return { ...s, results: Object.fromEntries(parts.map(r => [r.chunk, r])) };
 }
 
@@ -60,11 +64,12 @@ async function loadState() {
 const parallel = () => (ctx().standalone ? 3 : ctx().mainApi === 'openai' ? 2 : 1);
 const sleep = (ms, signal) => new Promise((ok, fail) => { const id = setTimeout(ok, ms); signal?.addEventListener('abort', () => { clearTimeout(id); fail(new Error('Stopped.')); }, { once: true }); });
 
-/** askJson, waiting and trying again when the service says "too many requests". */
-async function ask(prompt, parse, signal) {
+/** askJson, waiting and trying again when the service says "too many requests" or, with `blips`, when it is briefly out of reach. */
+async function ask(prompt, parse, signal, { blips = true } = {}) {
     for (let i = 0; ; i++) {
         try { return await askJson(ctx(), prompt, parse, signal); } catch (e) {
-            if (signal.aborted || i >= 3 || !/status 429|rate limit|too many/i.test(String(e?.message))) throw e;
+            const m = String(e?.message);
+            if (signal.aborted || i >= 3 || FATAL.test(m) || !(/status 429|rate limit|too many/i.test(m) || (blips && BLIP.test(m)))) throw e;
             await sleep(8000 * (i + 1), signal);
         }
     }
@@ -128,21 +133,22 @@ export class BookStep {
     }
 
     bookHtml(s, busy) {
-        const total = s.todo.length; const done = s.todo.filter(id => s.results[id]).length;
+        const total = s.todo.length; const { done, facts, dropped } = this.counts(s);
         const failed = s.todo.filter(id => s.failed?.[id]).length;
-        const facts = Object.values(s.results).reduce((n, r) => n + r.kept, 0);
-        const dropped = Object.values(s.results).reduce((n, r) => n + r.dropped, 0);
         const writ = s.recs ? Object.keys(s.written ?? {}).length / Math.max(1, s.recs.length) : 0;
         const pct = Math.round({ read: 85 * done / Math.max(1, total), merge: 87, write: 88 + 10 * writ, overview: 99, done: 100 }[s.stage] ?? 0);
         const est = s.estimate;
         const started = done > 0 || s.stage !== 'read';
-        const cutoffOpts = started ? '' : s.chapters.map((c, i) => `<option value="${i + 1}" ${i + 1 === s.cutoff ? 'selected' : ''}>${esc(c.title)}</option>`).join('');
+        const from = s.from ?? 1;
+        const opts = (on, ok) => (started ? '' : s.chapters.map((c, i) => (ok(i + 1) ? `<option value="${i + 1}" ${i + 1 === on ? 'selected' : ''}>${esc(c.title)}</option>` : '')).join(''));
         return `<section class="cs-step ${s.stage === 'done' ? '' : 'cs-current'}">
             <h4>${esc(s.title)}</h4>
-            <p>${t('book.stats', { chars: s.chars.toLocaleString(), ch: s.chapters.length, chunks: total })}${s.noHeads ? ` <span class="cs-dim">${t('book.noHeads')}</span>` : ''}${started && s.cutoff < s.chapters.length ? ` <span class="cs-dim">${t('book.upTo', { ch: esc(s.chapters[s.cutoff - 1].title) })}</span>` : ''}</p>
+            <p>${t('book.stats', { chars: s.chars.toLocaleString(), ch: s.chapters.length, chunks: total })}${s.noHeads ? ` <span class="cs-dim">${t('book.noHeads')}</span>` : ''}${started && from > 1 ? ` <span class="cs-dim">${t('book.since', { ch: esc(s.chapters[from - 1].title) })}</span>` : ''}${started && s.cutoff < s.chapters.length ? ` <span class="cs-dim">${t('book.upTo', { ch: esc(s.chapters[s.cutoff - 1].title) })}</span>` : ''}</p>
             ${this.modelHtml()}
-            ${started ? '' : `<label class="cs-row">${t('book.cutoff')}
-                <select class="text_pole" data-cfield="cutoff" ${busy ? 'disabled' : ''}>${cutoffOpts}</select></label>
+            ${started ? '' : `${s.chapters.length > 1 ? `<label class="cs-row">${t('book.from')}
+                <select class="text_pole" data-cfield="from" ${busy ? 'disabled' : ''}>${opts(from, n => n <= s.cutoff)}</select></label>` : ''}
+                <label class="cs-row">${t('book.cutoff')}
+                <select class="text_pole" data-cfield="cutoff" ${busy ? 'disabled' : ''}>${opts(s.cutoff, n => n >= from)}</select></label>
                 <p class="cs-dim">${t('book.cutoffHelp')}</p>
                 <p class="cs-dim">${t('book.estimate', { calls: est.calls, inp: Math.round(est.input / 1000), out: Math.round(est.output / 1000), min: Math.max(1, Math.round(est.calls * 25 / 60 / parallel())) })}</p>`}
             <div class="cs-bookbar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
@@ -156,7 +162,7 @@ export class BookStep {
                 ${failed && done && s.stage === 'read' && !busy ? `<button class="menu_button" data-cact="skip">${t('book.skip', { n: failed })}</button>` : ''}
                 <button class="menu_button" data-cact="forget" ${busy ? 'disabled' : ''}>${t('book.forget')}</button>
             </div>
-            ${s.stage === 'done' ? `<p class="cs-good">${t('book.done', { n: s.lore.length })}</p>` : ''}
+            ${s.stage === 'done' ? `<p class="cs-good">${t('book.done', { n: s.lore.length })}</p>${s.unwritten?.length ? `<p class="cs-dim">${t('book.unwritten', { n: s.unwritten.length, names: esc(s.unwritten.slice(0, 6).join(t('book.sep'))) })}</p>` : ''}` : ''}
         </section>`;
     }
 
@@ -180,24 +186,35 @@ export class BookStep {
             const chapters = splitChapters(text);
             const chunks = makeChunks(text, chapters);
             const title = file.name.replace(/\.[^.]+$/, '');
-            this.text = text;
-            this.state = {
+            const state = {
                 title, chars: text.length, chapters: chapters.map(c => ({ title: c.title.slice(0, 60), start: c.start, end: c.end })), noHeads: chapters[0]?.title === '#1',
-                chunks, cutoff: chapters.length, todo: chunks.map(c => c.id), results: {}, failed: {}, stage: 'read',
+                chunks, from: 1, cutoff: chapters.length, todo: chunks.map(c => c.id), results: {}, failed: {}, stage: 'read',
                 estimate: estimate(chunks.reduce((n, c) => n + c.tok, 0), chunks.length), found: 0,
             };
+            const { results, ...rest } = state;
+            await kv('readwrite', st => { st.clear(); st.put(text, 'text'); st.put(rest, 'state'); }); // all or nothing
+            this.text = text; this.state = state;
             this.d.name = title; ctx().saveSettingsDebounced(); this.b.renderKind();
-            await drop(); await store('text', text); await storeState(this.state);
         } catch (e) { this.notice = `<span class="cs-error">${esc(errText(e.message || e))}</span>`; }
         this.render();
     }
 
-    setCutoff(n) {
+    /** Which chapters to read: a player who starts in volume six need not read, or pay for, the first five. */
+    setRange({ from, cutoff }) {
         const s = this.state; if (!s) return;
-        s.cutoff = Math.max(1, Math.min(s.chapters.length, Number(n) || s.chapters.length));
-        s.todo = s.chunks.filter(c => c.from < s.cutoff).map(c => c.id);
+        const last = s.chapters.length;
+        s.cutoff = Math.max(1, Math.min(last, Number(cutoff ?? s.cutoff) || last));
+        s.from = Math.max(1, Math.min(s.cutoff, Number(from ?? s.from) || 1));
+        s.todo = s.chunks.filter(c => c.from < s.cutoff && c.to >= s.from - 1).map(c => c.id);
         s.estimate = estimate(s.todo.reduce((n, id) => n + s.chunks[id].tok, 0), s.todo.length);
-        storeState(s); this.render();
+        storeState(s).catch(e => console.warn('[Cardsmith] progress not saved', e)); this.render();
+    }
+
+    /** How much was read; kept as numbers once reading is over, so a finished book opens without its parts. */
+    counts(s) {
+        if (s.counts) return s.counts;
+        const all = Object.values(s.results);
+        return { done: s.todo.filter(id => s.results[id]).length, facts: all.reduce((n, r) => n + r.kept, 0), dropped: all.reduce((n, r) => n + r.dropped, 0) };
     }
 
     // ----- the pipeline -----
@@ -216,14 +233,17 @@ export class BookStep {
                 await this.read(s, signal, step);
             }
             if (signal.aborted) throw new Error('Stopped.');
-            if (s.todo.some(id => !s.results[id])) { await storeState(s); return; }
-            if (s.stage === 'read') { s.recs = null; s.stage = 'merge'; await storeState(s); }
+            if (s.stage === 'read') {
+                if (s.todo.some(id => !s.results[id])) { await storeState(s); return; }
+                s.counts = this.counts(s); s.recs = null; s.stage = 'merge'; await storeState(s);
+                await kv('readwrite', st => { st.delete('text'); }); // up to 15 MB, and it is on the user's disk anyway
+            }
             this.text = null; // read: the book itself is not needed any more
             if (s.stage === 'merge') {
                 step('book.run.merge');
                 let recs = mergeRecords(s.todo.map(id => s.results[id]).filter(Boolean).map(r => ({ chunk: this.clip(s, s.chunks[r.chunk]), entries: r.entries })));
                 try {
-                    const head = recs.filter(r => r.chunks >= 2 || recs.length < ALIAS_MAX).slice(0, ALIAS_MAX);
+                    const head = aliasCandidates(recs);
                     const groups = await ask(aliasPrompt(head), raw => readAliases(raw, head.map(r => r.id)), signal);
                     recs = applyAliases(recs, groups);
                 } catch (e) { if (signal.aborted) throw e; console.warn('[Cardsmith] alias merge skipped', e); }
@@ -250,10 +270,10 @@ export class BookStep {
         }
     }
 
-    /** A chunk as far as the chosen last chapter goes: a chunk can pack the last chapter together with the next ones. */
+    /** The part of a chunk inside the chosen chapters: a chunk can pack the last chapter together with the next ones. */
     clip(s, c) {
-        if (s.cutoff >= s.chapters.length || c.to < s.cutoff) return c;
-        return { ...c, to: s.cutoff - 1, end: Math.min(c.end, s.chapters[s.cutoff - 1].end) };
+        const a = (s.from ?? 1) - 1; const z = s.cutoff - 1;
+        return { ...c, from: Math.max(c.from, a), to: Math.min(c.to, z), start: c.from < a ? Math.max(c.start, s.chapters[a].start) : c.start, end: c.to > z ? Math.min(c.end, s.chapters[z].end) : c.end };
     }
 
     async read(s, signal, step) {
@@ -270,10 +290,11 @@ export class BookStep {
             const c = this.clip(s, s.chunks[id]);
             const passage = this.text.slice(c.start, c.end);
             try {
-                const got = await ask(extractPrompt(passage, { known, title: s.title }), readExtract, signal);
-                const v = verifyExtract(got, passage, known);
+                const got = await ask(extractPrompt(passage, { known: known.names, also: known.also, title: s.title }), readExtract, signal, { blips: anyRead() });
+                const marks = []; for (let i = c.from; i <= c.to; i++) marks.push({ ch: i, at: s.chapters[i].start - c.start });
+                const v = verifyExtract(got, passage, known.names, marks);
                 // The quotes have done their job: keep only the facts, so the saved progress stays small.
-                const entries = v.entries.map(e => ({ ...e, facts: e.facts.map(f => ({ text: f.text })) }));
+                const entries = v.entries.map(e => ({ ...e, facts: e.facts.map(f => ({ text: f.text, ch: f.ch })) }));
                 s.results[id] = { chunk: id, entries, kept: v.kept, dropped: v.dropped };
                 for (const e of entries) names.add(e.name);
                 inRow = 0;
@@ -286,7 +307,8 @@ export class BookStep {
                 if (FATAL.test(m) || (SETUP.test(m) && !anyRead()) || ++inRow >= 5) { this.fatal = e; this.ctl.abort(); return; }
             }
             if (s.results[id]) await storePart(s.results[id]);
-            if (++since >= 8) { since = 0; known = this.knownNames(s); }
+            // At the start every part brings new main characters; later a refresh now and then is enough.
+            if (++since >= (Object.keys(s.results).length < 16 ? 1 : 8)) { since = 0; known = this.knownNames(s); }
             s.found = names.size;
             if (Date.now() - savedAt > 3000) { savedAt = Date.now(); await storeState(s); }
             step('book.run.read', { done: s.todo.filter(x => s.results[x]).length, total: s.todo.length });
@@ -294,31 +316,47 @@ export class BookStep {
         await storeState(s);
     }
 
-    /** The names found so far that come up most, so later chunks use the same spelling. */
+    /**
+     * The names found so far, so later chunks use the same spelling: those that come up most in the whole book, and
+     * those of the last 20 parts, or the people of a late volume would never make the list. also: their other names.
+     */
     knownNames(s) {
         const results = Object.values(s.results);
-        if (!results.length) return [];
-        return mergeRecords(results.map(r => ({ chunk: s.chunks[r.chunk], entries: r.entries }))).slice(0, 60).map(r => r.name);
+        if (!results.length) return { names: [], also: [] };
+        const recs = mergeRecords(results.map(r => ({ chunk: s.chunks[r.chunk], entries: r.entries })), { names: true });
+        const lately = new Set(results.slice(-20).map(r => r.chunk));
+        const now = recs.map(r => ({ r, n: r.cids.filter(id => lately.has(id)).length })).filter(x => x.n).sort((a, b) => b.n - a.n).map(x => x.r);
+        const list = [...new Set([...recs.slice(0, 35), ...now.slice(0, 35), ...recs.slice(35)])].slice(0, 60);
+        return { names: list.map(r => r.name), also: list.flatMap(r => r.aliases.slice(0, 4)) };
     }
 
     async write(s, signal, step) {
         const title = (i) => s.chapters[i]?.title ?? `#${i + 1}`;
-        // Two passes: a model sometimes leaves a record out of a batch; the second pass asks for just those.
+        // Two passes: a model sometimes leaves a record out of a batch, and a service may refuse a whole batch over
+        // one of its records. The second pass asks for what is missing one by one; what fails there is left out.
         for (let pass = 0; pass < 2 && !signal.aborted; pass++) {
             const left = s.recs.filter(r => !s.written[r.id]);
             if (!left.length) break;
-            const batches = [];
-            for (let i = 0; i < left.length; i += BATCH) batches.push(left.slice(i, i + BATCH));
-            let done = 0;
+            const size = pass ? 1 : BATCH; const batches = [];
+            for (let i = 0; i < left.length; i += size) batches.push(left.slice(i, i + size));
+            let done = 0; let inRow = 0;
             step('book.run.write', { done, total: batches.length });
             await pool(batches, parallel(), async (batch) => {
-                const got = await ask(entriesPrompt(batch, { title: s.title, chapterTitle: title }), raw => readEntries(raw, batch.map(r => r.id)), signal);
-                for (const [id, content] of got) s.written[id] = content;
+                try {
+                    const got = await ask(entriesPrompt(batch, { title: s.title, chapterTitle: title }), raw => readEntries(raw, batch.map(r => r.id)), signal);
+                    for (const [id, content] of got) s.written[id] = content;
+                    inRow = 0;
+                } catch (e) {
+                    if (signal.aborted || FATAL.test(String(e?.message)) || ++inRow >= 5 || (pass && !Object.keys(s.written).length)) throw e;
+                    console.warn('[Cardsmith] entries not written', batch.map(r => r.name), e);
+                }
                 await storeState(s);
                 step('book.run.write', { done: ++done, total: batches.length });
             }, signal);
         }
-        if (!signal.aborted) { s.stage = 'overview'; await storeState(s); }
+        if (signal.aborted) return;
+        s.unwritten = s.recs.filter(r => !s.written[r.id]).map(r => r.name);
+        s.stage = 'overview'; await storeState(s);
     }
 
     /** Leave out the parts that keep failing (a content filter, say) and make the lorebook from the rest. */
@@ -354,7 +392,7 @@ export class BookStep {
 
     onInput(el) {
         if (el.dataset.cfield === 'file') this.pick(el.files?.[0]);
-        else if (el.dataset.cfield === 'cutoff') this.setCutoff(el.value);
+        else if (el.dataset.cfield === 'cutoff' || el.dataset.cfield === 'from') this.setRange({ [el.dataset.cfield]: el.value });
     }
 
     onIdle() {}

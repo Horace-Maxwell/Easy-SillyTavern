@@ -78,6 +78,7 @@ class StoryBible {
         this.steps = { card: new CardStep(this), world: new WorldStep(this), book: new BookStep(this) };
         this.root.addEventListener('click', e => this.onClick(e));
         this.root.addEventListener('input', e => this.onInput(e));
+        this.root.addEventListener('compositionend', e => this.onInput(e));
         this.root.addEventListener('change', e => this.onChange(e));
         this.root.addEventListener('focusin', e => {
             const key = e.target.closest('[data-key]')?.dataset.key;
@@ -447,8 +448,13 @@ class StoryBible {
     onInput(e) {
         const t = e.target;
         if (t.dataset.cfield || t.dataset.lore != null) {
+            clearTimeout(this._idle);
+            // While a Chinese input method is choosing a word, nothing may be drawn again: that would throw the word away.
+            const composing = e.type === 'input' && e.isComposing;
+            if (t.dataset.lore === 'find') { if (!composing) this.cardStep.onInput(t); return; } // searching changes nothing to check
             this.cardStep.onInput(t);
-            clearTimeout(this._idle); this._idle = setTimeout(() => this.cardStep.onIdle(), 900);
+            if (composing) return;
+            this._idle = setTimeout(() => this.cardStep.onIdle(), 900);
             return;
         }
         if (t.dataset.act === 'answer') {

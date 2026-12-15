@@ -104,6 +104,7 @@ export function worldBook(list, template, { name } = {}) {
             order: e.order ?? (t === 'overview' ? 200 : t === 'rule' ? 150 : 100),
             ...(t === 'rule' ? { position: 4, depth: 3, role: 0 } : {}),
             ...(t === 'overview' || t === 'rule' || t === 'person' || e.noChain ? { preventRecursion: true } : {}),
+            ...(e.noPull ? { excludeRecursion: true } : {}),
             ...(t === 'secret' ? { delay: 8, excludeRecursion: true } : {}),
             ...(e.keys?.some(hasCjk) ? { matchWholeWords: false } : {}),
             displayIndex: uid,

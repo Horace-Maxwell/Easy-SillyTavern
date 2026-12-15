@@ -77,7 +77,6 @@ main#sa-app { max-width: 1280px; margin: 0 auto; padding: 16px; }
     }
     .sa-conn.sa-first { position: static; flex: none; width: auto; border-width: 0 0 1px; border-radius: 0; box-shadow: none; }
     .sa-grid { grid-template-columns: 1fr 1fr; }
-    .sa-first .sa-grid { grid-template-columns: repeat(4, 1fr); }
 
     main#sa-app { flex: 1; min-height: 0; max-width: none; margin: 0; padding: 0;
         background: linear-gradient(to right, var(--SmartThemeBlurTintColor) 240px, rgba(255, 255, 255, 0.07) 240px 241px, transparent 241px); }
@@ -134,3 +133,4 @@ main#sa-app { max-width: 1280px; margin: 0 auto; padding: 16px; }
     #sa-app .cs-chapter > :last-child:not(.cs-ch-foot) { margin-bottom: 16px; }
     #sa-app .cs-step { scroll-margin-top: 56px; }
 }
+@media (min-width: 1200px) and (min-height: 560px) { .sa-first .sa-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

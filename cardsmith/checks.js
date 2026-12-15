@@ -19,7 +19,12 @@ const COMMON_ZH = '记忆 秘密 真相 车站 酒馆 城市 街道 先生 小�
 const STOP_KEYS = new Set([...COMMON, ...COMMON_ZH, 'the', 'a', 'an', 'he', 'she', 'it', 'they', 'you', 'i', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'is', 'was', 'night', 'day', 'man', 'woman', 'house', 'door', 'room', 'water', 'light', 'time', '他', '她', '你', '我', '的']);
 
 /** A lorebook keyword so ordinary it would fire on almost every message. */
-export const commonKey = (k) => { const low = String(k).toLowerCase().trim(); return STOP_KEYS.has(low) || /^[a-z]+ing$/.test(low) || (!/[㐀-鿿]/.test(low) && low.length < 3); };
+// A name may look like one: Beijing and Ling end in -ing, Li and Ed have two letters. The capital letter tells them apart.
+const SMALL = new Set('am as be by do go hi if me my no oh ok so up us we'.split(' '));
+export const commonKey = (k) => {
+    const s = String(k).trim(); const low = s.toLowerCase();
+    return STOP_KEYS.has(low) || SMALL.has(low) || /^[a-z]+ing$/.test(s) || (!/[㐀-鿿]/.test(s) && s.length < 3 && !/^[A-Z][a-z]$/.test(s));
+};
 
 const outsideQuotes = (s) => s.replace(/"[^"]*"|“[^”]*”|「[^」]*」|『[^』]*』/g, ' ');
 // A closing quote after 。！？ stays with its sentence; pieces with no letters (a stray ” or ……) are dropped.
@@ -131,7 +136,6 @@ export function checkLore(lore, add, field = 'lore', { skipMacros = [] } = {}) {
     const seen = new Map();
     lore.forEach((e, i) => {
         const name = e.comment || { t: 'chk.entryN', v: { n: i + 1 } };
-        const label = e.comment || `Entry ${i + 1}`;
         // Macro slips, said with the entry's name: a lorebook can have twenty entries.
         checkMacros(e.content, (level, key, vars) => add(field, level, key.replace('chk.', 'lore.'), { ...vars, name }), { skip: skipMacros });
         if (!e.content?.trim()) add(field, 'error', 'lore.empty', { name });
@@ -141,10 +145,10 @@ export function checkLore(lore, add, field = 'lore', { skipMacros = [] } = {}) {
         if (!e.keys?.length) add(field, 'error', 'lore.noKeysErr', { name });
         for (const k of e.keys || []) {
             const low = k.toLowerCase();
-            if (STOP_KEYS.has(low) || /^[a-z]+ing$/.test(low) || (!/[㐀-鿿]/.test(k) && k.length < 3)) add(field, 'warn', 'lore.common', { name, k });
+            if (commonKey(k)) add(field, 'warn', 'lore.common', { name, k });
             else if (/^[㐀-鿿]$/.test(k.trim())) add(field, 'warn', 'lore.oneChar', { name, k });
-            if (seen.has(low) && seen.get(low).label !== label) add(field, 'warn', 'lore.shared', { a: seen.get(low).name, name, k });
-            seen.set(low, { name, label });
+            if (seen.has(low) && seen.get(low).i !== i) add(field, 'warn', 'lore.shared', { a: seen.get(low).name, name, k });
+            seen.set(low, { name, i });
         }
         // Keywords only match when typed exactly: long phrases and descriptions of the entry are never typed.
         const typed = (k) => !(/\b(lore|backstory|background|history of|secret of)\b|设定|背景资料|背景故事|设定资料/i.test(k) || (/[㐀-鿿]/.test(k) ? k.length > 8 : k.trim().split(/\s+/).length >= 4));
