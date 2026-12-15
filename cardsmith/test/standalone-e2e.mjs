@@ -48,6 +48,7 @@ try {
     await page.fill('#sa-url', `http://127.0.0.1:${LLM}/v1`);
     await page.click('#sa-list');
     await page.waitForFunction(() => /models\./.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 });
+    check(await page.inputValue('#sa-model') === 'demo-model', 'switching to another service drops the old default model and picks a listed one');
     check(await page.inputValue('#sa-model') !== '', 'List models fills in a model');
     await page.fill('#sa-model', 'demo-model'); await page.locator('#sa-model').dispatchEvent('change');
     await page.click('#sa-test');

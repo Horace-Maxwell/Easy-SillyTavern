@@ -66,7 +66,10 @@ function say(what, vars = null, bad = false) {
 btn.addEventListener('click', () => show(panel.hidden));
 $('sa-preset').addEventListener('change', () => {
     const p = PRESETS[$('sa-preset').value];
-    $('sa-url').value = p.url; if (p.model || $('sa-preset').value !== 'custom') $('sa-model').value = p.model;
+    $('sa-url').value = p.url;
+    // "Other" keeps a model typed by hand, but not another service's default: "List models" then picks one that exists.
+    const typed = $('sa-model').value.trim() && !Object.values(PRESETS).some(x => x.model === $('sa-model').value.trim());
+    if (p.model || $('sa-preset').value !== 'custom' || !typed) $('sa-model').value = p.model ?? '';
     read(); say(p.model ? '' : 'sa.pick');
 });
 // Saved as you type, so closing the window right after an edit keeps it.
