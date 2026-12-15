@@ -20,7 +20,8 @@ const NOT_CHAT = /embed|rerank|whisper|tts|asr|speech|audio|moderation|bge-|cosy
 const $ = (id) => document.getElementById(id);
 const panel = $('sa-conn'); const btn = $('sa-conn-btn'); const msg = $('sa-msg');
 let connected = Boolean(conn.ok); // a model has worked here before
-let typed = Boolean(conn.model) && conn.model !== PRESETS[conn.preset]?.model; // the model was typed by hand, not filled in
+// conn.typed: the model was typed by hand, not filled in for the user.
+conn.typed ??= Boolean(conn.model) && Boolean(PRESETS[conn.preset]?.model) && conn.model !== PRESETS[conn.preset].model;
 let said = null; // the last message, so it can be shown again in the other language
 const services = [...$('sa-preset').options];
 // Zhipu does not accept calls from web pages, so on the hosted page it is shown but cannot be picked.
@@ -55,7 +56,11 @@ function fill() {
 /** Takes what is in the boxes; a changed address, key or model has to be tested (or used) again. */
 function read() {
     const was = [conn.url, conn.key, conn.model].join('\n');
-    conn.preset = $('sa-preset').value; conn.url = $('sa-url').value.trim(); conn.key = $('sa-key').value.trim(); conn.model = $('sa-model').value.trim();
+    conn.url = $('sa-url').value.trim();
+    // A service the Chinese list leaves out shows as "Other" there: it is still the same service.
+    const shown = $('sa-preset').value; const hidden = services.find(o => o.value === conn.preset && !o.isConnected);
+    if (!(shown === 'custom' && hidden && conn.url === PRESETS[conn.preset]?.url)) conn.preset = shown;
+    conn.key = $('sa-key').value.trim(); conn.model = $('sa-model').value.trim();
     if ([conn.url, conn.key, conn.model].join('\n') !== was) conn.ok = false;
     saveConn(); label();
 }
@@ -71,10 +76,10 @@ $('sa-preset').addEventListener('change', () => {
     const p = PRESETS[$('sa-preset').value];
     $('sa-url').value = p.url;
     // "Other" keeps a model typed by hand, but not another service's default: "List models" then picks one that exists.
-    if ($('sa-preset').value !== 'custom' || !typed) { $('sa-model').value = p.model; typed = false; }
+    if ($('sa-preset').value !== 'custom' || !conn.typed) { $('sa-model').value = p.model; conn.typed = false; }
     read(); say(p.model ? '' : 'sa.pick');
 });
-$('sa-model').addEventListener('input', () => { typed = Boolean($('sa-model').value.trim()); });
+$('sa-model').addEventListener('input', () => { conn.typed = Boolean($('sa-model').value.trim()); });
 // Saved as you type, so closing the window right after an edit keeps it.
 for (const id of ['sa-url', 'sa-key', 'sa-model']) { $(id).addEventListener('input', read); $(id).addEventListener('change', read); }
 $('sa-remember').addEventListener('change', () => { conn.remember = $('sa-remember').checked; saveConn(); });
@@ -90,7 +95,7 @@ $('sa-list').addEventListener('click', async () => {
         $('sa-models').replaceChildren(...ids.map(id => Object.assign(document.createElement('option'), { value: id })));
         // Lists mix in embedding, rerank and speech models, which cannot chat: never pick one of those for the user.
         const chatty = ids.find(id => !NOT_CHAT.test(id));
-        if (chatty && (!conn.model || (!typed && !ids.includes(conn.model)))) { $('sa-model').value = chatty; read(); }
+        if (chatty && (!conn.model || (!conn.typed && !ids.includes(conn.model)))) { $('sa-model').value = chatty; read(); }
         say(ids.length ? 'sa.models' : 'sa.noModels', { n: ids.length });
     } catch (e) { say(e, null, true); }
 });

@@ -239,6 +239,8 @@ export class WorldStep {
             const was = TYPES[e.type] && (e.type === 'overview' || e.type === 'rule');
             e.type = t.value;
             if (e.type === 'overview' || e.type === 'rule') e.constant = true; else if (was) e.constant = false;
+            // A book's entries: places and powers bring in their people, the others bring in nothing (see bookLore).
+            if (e.noPull || e.noChain) { const opens = e.type === 'place' || e.type === 'faction'; delete e.noPull; delete e.noChain; e[opens ? 'noPull' : 'noChain'] = true; }
             this.unfolded.add(e.type); // it moves to another group: keep it in view
             this.save(); this.render(); return;
         }

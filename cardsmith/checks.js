@@ -21,9 +21,11 @@ const STOP_KEYS = new Set([...COMMON, ...COMMON_ZH, 'the', 'a', 'an', 'he', 'she
 /** A lorebook keyword so ordinary it would fire on almost every message. */
 // A name may look like one: Beijing and Ling end in -ing, Li and Ed have two letters. The capital letter tells them apart.
 const SMALL = new Set('am as be by do go hi if me my no oh ok so up us we'.split(' '));
+const WIDE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/; // Chinese, Japanese, Korean
+const DOING = new Set('being coming doing eating evening fighting getting going having looking making morning nothing running saying sitting sleeping something speaking standing taking talking thinking trying waiting walking'.split(' '));
 export const commonKey = (k) => {
     const s = String(k).trim(); const low = s.toLowerCase();
-    return STOP_KEYS.has(low) || SMALL.has(low) || /^[a-z]+ing$/.test(s) || (!/[㐀-鿿]/.test(s) && s.length < 3 && !/^[A-Z][a-z]$/.test(s));
+    return STOP_KEYS.has(low) || SMALL.has(low) || DOING.has(low) || /^[a-z]+ing$/.test(s) || (!WIDE.test(s) && s.length < 3 && !/^\p{Lu}\p{L}$/u.test(s));
 };
 
 const outsideQuotes = (s) => s.replace(/"[^"]*"|“[^”]*”|「[^」]*」|『[^』]*』/g, ' ');
@@ -146,7 +148,7 @@ export function checkLore(lore, add, field = 'lore', { skipMacros = [] } = {}) {
         for (const k of e.keys || []) {
             const low = k.toLowerCase();
             if (commonKey(k)) add(field, 'warn', 'lore.common', { name, k });
-            else if (/^[㐀-鿿]$/.test(k.trim())) add(field, 'warn', 'lore.oneChar', { name, k });
+            else if (k.trim().length === 1 && WIDE.test(k)) add(field, 'warn', 'lore.oneChar', { name, k });
             if (seen.has(low) && seen.get(low).i !== i) add(field, 'warn', 'lore.shared', { a: seen.get(low).name, name, k });
             seen.set(low, { name, i });
         }
@@ -160,7 +162,7 @@ export function checkLore(lore, add, field = 'lore', { skipMacros = [] } = {}) {
     // An entry with any Chinese keyword is saved without whole-word matching, so all its keywords match inside words.
     const keyed = lore.map((e, i) => {
         const keys = e.constant ? [] : (e.keys || []).map(k => k.toLowerCase().trim()).filter(Boolean);
-        return { name: e.comment || { t: 'chk.entryN', v: { n: i + 1 } }, keys, loose: keys.some(k => /[㐀-鿿]/.test(k)) };
+        return { name: e.comment || { t: 'chk.entryN', v: { n: i + 1 } }, keys, loose: keys.some(k => WIDE.test(k)) };
     });
     for (const a of keyed) {
         const short = a.loose && a.keys.find(k => /^[a-z0-9 .'-]{1,4}$/.test(k));
@@ -169,7 +171,7 @@ export function checkLore(lore, add, field = 'lore', { skipMacros = [] } = {}) {
     for (const a of keyed) for (const b of keyed) {
         if (a === b) continue;
         const hit = a.keys.flatMap(k => b.keys.filter(long => k !== long && !b.keys.includes(k) && long.includes(k)).map(long => ({ k, long })))
-            .find(({ k, long }) => a.loose || /[㐀-鿿]/.test(k) || new RegExp(`(^|[^\\p{L}\\p{N}])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(long));
+            .find(({ k, long }) => a.loose || WIDE.test(k) || new RegExp(`(^|[^\\p{L}\\p{N}])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(long));
         // One warning per pair of entries is enough to send the user to them.
         if (hit) add(field, 'warn', 'lore.overlap', { a: a.name, name: b.name, k: hit.k, long: hit.long });
     }

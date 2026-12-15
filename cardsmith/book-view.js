@@ -47,15 +47,21 @@ const PARTS = () => IDBKeyRange.bound('part:', 'part:\uffff');
 const partKey = (id) => `part:${id}`;
 const storePart = (r) => store(partKey(r.chunk), r);
 const storeState = (s) => { const { results, ...rest } = s; return store('state', rest); };
+const READING = (s) => s.stage === 'read' || s.stage === 'merge'; // later steps no longer need the parts
+const tally = (s) => {
+    const all = Object.values(s.results);
+    return { done: s.todo.filter(id => s.results[id]).length, facts: all.reduce((n, r) => n + r.kept, 0), dropped: all.reduce((n, r) => n + r.dropped, 0) };
+};
 async function loadState() {
     const s = await load('state');
     if (!s) return null;
     // Saved by 1.4.1 or older: everything in one value. Move it over once.
     if (s.results) {
+        if (!READING(s)) { const { results, ...rest } = s; const n = { ...rest, counts: s.counts ?? tally(s) }; await store('state', n); return { ...n, results: {} }; }
         await kv('readwrite', st => { st.delete(PARTS()); for (const r of Object.values(s.results)) st.put(r, partKey(r.chunk)); const { results, ...rest } = s; st.put(rest, 'state'); });
         return s;
     }
-    if (s.stage === 'done' && s.counts) return { ...s, results: {} }; // finished: the parts are not needed to open the lorebook
+    if (!READING(s) && s.counts) return { ...s, results: {} };
     const parts = await kv('readonly', st => st.getAll(PARTS()));
     return { ...s, results: Object.fromEntries(parts.map(r => [r.chunk, r])) };
 }
@@ -211,11 +217,7 @@ export class BookStep {
     }
 
     /** How much was read; kept as numbers once reading is over, so a finished book opens without its parts. */
-    counts(s) {
-        if (s.counts) return s.counts;
-        const all = Object.values(s.results);
-        return { done: s.todo.filter(id => s.results[id]).length, facts: all.reduce((n, r) => n + r.kept, 0), dropped: all.reduce((n, r) => n + r.dropped, 0) };
-    }
+    counts(s) { return s.counts ?? tally(s); }
 
     // ----- the pipeline -----
     async run() {
@@ -249,6 +251,7 @@ export class BookStep {
                 } catch (e) { if (signal.aborted) throw e; console.warn('[Cardsmith] alias merge skipped', e); }
                 s.recs = pickRecords(recs, { chunks: s.todo.length }); s.written = {}; s.stage = 'write'; s.found = s.recs.length;
                 await storeState(s);
+                await kv('readwrite', st => { st.delete(PARTS()); }); s.results = {};
             }
             if (s.stage === 'write') await this.write(s, signal, step);
             if (signal.aborted) throw new Error('Stopped.');
@@ -334,6 +337,7 @@ export class BookStep {
         const title = (i) => s.chapters[i]?.title ?? `#${i + 1}`;
         // Two passes: a model sometimes leaves a record out of a batch, and a service may refuse a whole batch over
         // one of its records. The second pass asks for what is missing one by one; what fails there is left out.
+        let lastErr = null;
         for (let pass = 0; pass < 2 && !signal.aborted; pass++) {
             const left = s.recs.filter(r => !s.written[r.id]);
             if (!left.length) break;
@@ -343,11 +347,12 @@ export class BookStep {
             step('book.run.write', { done, total: batches.length });
             await pool(batches, parallel(), async (batch) => {
                 try {
-                    const got = await ask(entriesPrompt(batch, { title: s.title, chapterTitle: title }), raw => readEntries(raw, batch.map(r => r.id)), signal);
+                    const got = await ask(entriesPrompt(batch, { title: s.title, chapterTitle: title, all: s.recs }), raw => readEntries(raw, batch.map(r => r.id)), signal);
                     for (const [id, content] of got) s.written[id] = content;
                     inRow = 0;
                 } catch (e) {
-                    if (signal.aborted || FATAL.test(String(e?.message)) || ++inRow >= 5 || (pass && !Object.keys(s.written).length)) throw e;
+                    if (signal.aborted || FATAL.test(String(e?.message)) || ++inRow >= 5) throw e;
+                    lastErr = e;
                     console.warn('[Cardsmith] entries not written', batch.map(r => r.name), e);
                 }
                 await storeState(s);
@@ -355,6 +360,7 @@ export class BookStep {
             }, signal);
         }
         if (signal.aborted) return;
+        if (lastErr && !Object.keys(s.written).length) throw lastErr;
         s.unwritten = s.recs.filter(r => !s.written[r.id]).map(r => r.name);
         s.stage = 'overview'; await storeState(s);
     }
