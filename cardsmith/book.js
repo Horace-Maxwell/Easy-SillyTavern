@@ -24,25 +24,26 @@ export function decodeBook(bytes) {
 }
 
 const NUM = '0-9０-９零〇一二三四五六七八九十百千万萬两兩壹贰貳叁參肆伍陆陸柒捌玖拾佰仟';
-const PART = '章回节節卷集部篇幕话話';
+// 第一节课, 第一部手机, 第一回来 and the like are no headings; 第三章来客 is one.
+const UNIT = '(?:章(?!程)|回(?![合来家目])|[节節](?![课課目奏点])|卷|集(?![团合])|部(?![分队门长手电落作])|篇(?!幅)|幕(?!僚)|[话話](?![题題]))';
 const WORDS = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
 const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
 const WORD = `(?:(?:${TENS.join('|')})(?:[- ](?:${WORDS.slice(0, 9).join('|')}))?|${[...WORDS].reverse().join('|')})`;
 // A heading line: 第十二章 / 第3回 / 卷一 / Chapter 12 / Chapter Twenty-One / 序章 / 楔子 …, with an optional title after it.
 // Downloaded web novels add "正文 ", "☆、" or 【…】 around it, and often no space before the title.
-const HEADING = new RegExp(`^[ \\t　]*(?:正文[ \\t　]*|☆、?|【)?(?:第[${NUM}]+[${PART}](?![分队落门合目奏点团题幅僚程长])|卷[${NUM}]+|(?:chapter|part|book|volume)[ \\t]+(?:[0-9]+|[ivxlc]+|${WORD})\\b|(?:序章|序言|前言|楔子|引子|尾声|尾聲|终章|終章|后记|後記)(?=$|[ \\t　:：—–·、【】「《（(.-])|(?:prologue|epilogue|foreword|afterword)(?=[ \\t]*(?:$|[:.—–-]))|番外篇?[${NUM}]*)[^\\n]{0,60}$`, 'gim');
+const HEADING = new RegExp(`^[ \\t　]*(?:正文[ \\t　]*|☆、?|【)?(?:第[${NUM}]+${UNIT}|卷[${NUM}]+|(?:chapter|part|book|volume)[ \\t]+(?:[0-9]+|[ivxlc]+|${WORD})\\b|(?:序章|序言|前言|楔子|引子|尾声|尾聲|终章|終章|后记|後記)(?=$|[ \\t　:：—–·、【】「《（(.-])|(?:prologue|epilogue|foreword|afterword)(?=[ \\t]*(?:$|[:.—–-]))|番外篇?[${NUM}]*)[^\\n]{0,60}$`, 'gim');
 const HAS_CHAPTER = new RegExp(`第[${NUM}]+[章回节節篇幕话話]|\\bchapter\\s`, 'i');
 // A heading for a volume only (第一卷 初入江湖), when the chapter heading follows right after it.
 const VOLUME = new RegExp(`^(?:正文[ \\t　]*|☆、?|【)?(?:第[${NUM}]+[卷部集]|卷[${NUM}]+|(?:part|book|volume)\\s)`, 'i');
-const ENGLISH = new RegExp(`^\\s*(?:chapter|part|book|volume)\\s+(?:([0-9]+)|[ivxlc]+|${WORD})\\b(.*)$`, 'i');
+const ENGLISH = new RegExp(`^\\s*(?:chapter|part|book|volume)\\s+(?:[0-9]+|[ivxlc]+|${WORD})\\b(.*)$`, 'i');
 
 /** Is this line a heading, or prose that happens to start like one (第一回、第二回他都忍了。 / Chapter I had copied the day before)? */
-function isHeading(line, before) {
-    const en = line.match(ENGLISH);
-    if (!en) return !/[。！？!?，,；;”」』…]\s*$/.test(line);
+function isHeading(line) {
+    const en = line.match(ENGLISH)?.[1];
+    if (en === undefined) return !/[。！？!?，,；;”」』…]\s*$/.test(line);
     if (/[,;]\s*$/.test(line)) return false;
-    // A title starts with a capital or after a colon; a number alone on its own paragraph may have a small-letter title.
-    return /^\s*$|^\s*[:.|—–-]|^\s+["“'‘([]?[\p{Lu}0-9]/u.test(en[2]) || (Boolean(en[1]) && /(?:^|\n)\s*$/.test(before));
+    // A title comes after a colon or the like, or starts with a capital and does not end like a sentence.
+    return /^\s*$|^\s*[:.|—–-]/.test(en) || (/^\s+["“'‘([]?[\p{Lu}0-9]/u.test(en) && !/[.!?…”"']\s*$/.test(en));
 }
 
 // A bare number, with or without a title: 一　间隔 / 1. 雨夜 / 01 雨夜 / （三） / II. The Ferry. Only used when a book has no other chapters.
@@ -70,7 +71,7 @@ function toNumber(s) {
 
 const SHORT = 40; // a heading with less text than this under it may be a line in a table of contents
 const bodies = (heads, end) => heads.map((h, i) => (heads[i + 1]?.start ?? end) - h.start - (h.len ?? h.title.length));
-const KEYS = new RegExp(`第([${NUM}]+)([${PART}])(?![分队落门合目奏点团题幅僚程长])|卷([${NUM}]+)|\\b(chapter|part|book|volume)\\s+([0-9]+|[ivxlc]+|${WORD})\\b|番外篇?([${NUM}]*)`, 'gi');
+const KEYS = new RegExp(`第([${NUM}]+)(${UNIT})|卷([${NUM}]+)|\\b(chapter|part|book|volume)\\s+([0-9]+|[ivxlc]+|${WORD})\\b|番外篇?([${NUM}]*)`, 'gi');
 const CHAPTER_KEY = /^[章回节篇幕话]/;
 /** What a heading is, whatever its title says: 正文 第2章【斗之气】 and 第二章 -> 章2. "第一卷 · 第一章", or a contents line with three chapters on it, gives them all. */
 const headKeys = (title) => {
@@ -89,8 +90,9 @@ const headKeys = (title) => {
  * is elsewhere; inside a run of three or more such lines the number is enough (a contents page may give a title
  * the chapter itself lacks, or the other way round). A line with several chapters on it is always contents.
  */
-function dropContents(heads, end) {
-    const body = bodies(heads, end);
+function dropContents(heads, text) {
+    // What is under a heading, not counting lines like "3. 灯铺": a contents page lists those under its volumes.
+    const body = heads.map((h, i) => text.slice(h.start + h.title.length, heads[i + 1]?.start ?? text.length).replace(NUMBERED, '').trim().length);
     const keys = heads.map(h => headKeys(h.title));
     const row = keys.map(k => k.filter(x => CHAPTER_KEY.test(x)).length >= 2);
     const real = (k) => body[k] >= SHORT && !row[k];
@@ -137,7 +139,7 @@ function numberedHeads(text) {
  * @returns {{title: string, start: number, end: number}[]}
  */
 export function splitChapters(text, { size = 8000 } = {}) {
-    let heads = [...text.matchAll(HEADING)].filter(m => isHeading(m[0], text.slice(Math.max(0, m.index - 80), m.index).replace(/\n$/, '')))
+    let heads = [...text.matchAll(HEADING)].filter(m => isHeading(m[0]))
         .map(m => ({ title: m[0].trim().replace(/\s+/g, ' '), start: m.index }));
     // Chapters that are only numbered, with nothing but 楔子, 尾声 or volumes (or one stray 第一回 in the prose) written out.
     const numbered = numberedHeads(text);
@@ -150,7 +152,7 @@ export function splitChapters(text, { size = 8000 } = {}) {
         } else out.push(h);
         return out;
     }, []);
-    heads = dropContents(heads, text.length);
+    heads = dropContents(heads, text);
     let out;
     if (heads.length >= 2) {
         out = heads.map((h, i) => ({ title: h.title, start: h.start, end: i + 1 < heads.length ? heads[i + 1].start : text.length }));
@@ -198,9 +200,9 @@ export function makeChunks(text, chapters, { size = 6000 } = {}) {
     return out.map(c => ({ ...c, tok: bookTokens(text.slice(c.start, c.end)) }));
 }
 
-/** Characters and rough tokens: Chinese is about 0.6 tokens a character, other text about 4 characters a token. */
+/** Characters and rough tokens: Chinese, Japanese and Korean are about 0.6 tokens a character, other text about 4 characters a token. */
 export function bookTokens(text) {
-    const cjk = (text.match(/[㐀-鿿]/g) ?? []).length;
+    const cjk = (text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g) ?? []).length;
     return Math.round(cjk * 0.6 + (text.length - cjk) / 4);
 }
 
@@ -624,9 +626,9 @@ export function pickRecords(recs, { chunks }) {
 
 const bare = (n) => String(n).replace(/[《》「」『』【】〈〉“”]/g, '').trim(); // nobody types the marks of 《沉河杂记》
 // 渡口的人都叫她提灯人。: what people call someone, when a fact says so and nothing follows it.
-// Only what people in general say: 低声叫她阿砚 is one person speaking to another.
-const CALLED = /(?:人称|外号|绰号|称号是?|(?:人|众人|人们|大家)(?:便|就|后来|如今)*都?叫[她他][为作]?|都叫[她他][为作]?|被?叫[作做]|被称[为作]|称[她他][为作])[“「『]?([\u3400-\u9fff]{2,6})(?=[”」』。，,；;]|$)/g;
-const ORDER = /[去来跑走滚快别不要把给回进出开住]/; // 大家都叫他快跑 is no name
+// Only what people in general say: 低声叫她阿砚 is one person speaking to another, 女人叫他闭嘴 is an order.
+const CALLED = /(?:人称|外号|绰号|称号是?|(?:人|众人|人们|大家)(?:便|就|后来|如今)*叫[她他][为作]|都叫[她他][为作]?|被?叫[作做]|被称[为作]|称[她他][为作])[“「『]?([\u3400-\u9fff]{2,6})(?=[”」』。，,；;]|$)/g;
+const ORDER = /[去来跑走滚快别不要把给回进出开住闭坐跪停退]|小心|放心|当心|动手|松手|留步|认罪/; // 大家都叫他快跑 is no name
 
 
 /**
@@ -641,16 +643,16 @@ export function pickKeys(recs) {
     const usable = (n) => goodName(n) && !(hasCjk(n) && (n.length < 2 || n.length > (/[\u3040-\u30ff\uac00-\ud7af]/.test(n) ? 16 : 8)));
     const taken = new Set(recs.flatMap(r => [r.name, ...r.aliases]).map(squash));
     const called = (r) => (r.kind === 'person' ? r.facts.flatMap(f => [...f.text.matchAll(CALLED)].map(m => m[1])).filter(n => !OFFICE.test(n) && !ORDER.test(n) && !taken.has(squash(n))) : []);
-    const main = recs.map(r => [r.id, bare(r.name)]).filter(([, n]) => hasCjk(n) && usable(n));
     const names = new Map(recs.map(r => [r.id, [r.name, ...r.aliases, ...called(r)].map(bare).filter(usable)]));
     for (const r of recs) if (usable(bare(r.name)) && !owner.has(squash(r.name))) owner.set(squash(r.name), r.id);
     for (const r of recs) for (const n of names.get(r.id)) if (!owner.has(squash(n))) owner.set(squash(n), r.id); // recs are sorted by mentions
+    const others = [...owner].filter(([n]) => hasCjk(n)).map(([n, id]) => [id, n]);
     const out = new Map();
     for (const r of recs) {
         const self = squash(r.name);
         const own = names.get(r.id).filter((n, i, a) => (owner.get(squash(n)) === r.id || squash(n) === self) && a.findIndex(x => squash(x) === squash(n)) === i);
         // Nor is an alias with another entry's name in it (照名灯 of 照骨灯 would bring up 名灯 as well).
-        const keys = own.filter(n => squash(n) === self || !hasCjk(n) || !(own.some(x => x !== n && hasCjk(x) && n.includes(x)) || main.some(([id, x]) => id !== r.id && x !== n && n.includes(x))));
+        const keys = own.filter(n => squash(n) === self || !hasCjk(n) || !(own.some(x => x !== n && hasCjk(x) && n.includes(x)) || others.some(([id, x]) => id !== r.id && x !== squash(n) && squash(n).includes(x))));
         // A name too long to be typed, with nothing shorter: better a keyword that the checks point at than none.
         if (!keys.length && goodName(bare(r.name))) keys.push(bare(r.name));
         out.set(r.id, keys.slice(0, 8));
@@ -665,22 +667,30 @@ const WRITE_RULES = [
     'Plain facts in the third person. Records marked [main]: 140 to 210 Chinese characters, or 100 to 160 words; the others: 50 to 130 Chinese characters, or 35 to 90 words, shorter when the facts are few. Identity first, then what matters in play: looks, abilities, ties to others, what they want, how they talk, what things cost, what a visitor finds. What matters is the world a player walks into, not a retelling of what the main character did.',
     'Facts carry their chapter. When something changed over the book, give the latest state and say briefly what it was before. A trouble that was put right later is over. When a later fact confirms a rumour or a secret, state it plainly and drop "reportedly" (据说).',
     'For a place or a group, name the main people and things found there (listed as "found here"), so that mentioning the place brings them in.',
-    'Write about the world, not about the source: never mention the book, the text, chapters, records or facts, and never say that sources disagree. Where facts contradict each other about something that does not change (where a building stands, someone\'s age), use the later one and drop the other without a word: never invent a move or a change to explain both. Use 她 or 他 as the latest facts do.',
+    'Write about the world, not about the source: never mention the novel, the passage, chapters, records or facts, and never say that sources disagree. A book, a legend or a rumour inside the story is part of the world: keep whose claim it is (古籍说…) as long as nothing confirms it. Where facts contradict each other about something that does not change (where a building stands, someone\'s age), use the later one and drop the other without a word: never invent a move or a change to explain both. Use 她 or 他 as the latest facts do.',
     'Summarise in your own words; do not copy sentences from the book. Keep names, numbers, prices and inscriptions exactly as the facts give them.',
     'Never write {{char}}, and never describe the player ({{user}}).',
     'Write in the language of the facts.',
     'Reply with one JSON object and nothing else.',
 ];
 
-/** The people and things noted as belonging to a place or a group: those with the largest share of their facts about it. */
+const ROLE = /掌柜|老板|店主|司主|首领|头目|会长|帮主|掌门|宗主|城主|管事|学徒|伙计|弟子|成员|驻|经营|掌管|看守|住在|藏|\b(?:owner|leader|head|master|captain|keeper|runs?|keeps?|leads?|lives?|works?|member|apprentice|guards?)\b/i;
+/** Does the text name one of these? Alphabetic names as whole words, in any case: "the inn", not "inner". */
+function namer(names) {
+    const wide = names.filter(hasCjk); const words = names.filter(n => !hasCjk(n)).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const re = words.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})(?![\\p{L}\\p{N}])`, 'iu') : null;
+    return (text) => wide.some(n => text.includes(n)) || Boolean(re?.test(text));
+}
+/** The people and things of a place or a group: those with a part in it first, then those whose facts are most about it. */
 function foundAt(r, all) {
     if (r.kind !== 'place' && r.kind !== 'faction') return [];
-    const names = [r.name, ...r.aliases].filter(n => n.length >= 2);
+    const named = namer([r.name, ...r.aliases].filter(n => n.length >= 2));
     return all.filter(o => o !== r && ['person', 'item'].includes(o.kind)).map(o => {
-        const about = o.facts.filter(f => names.some(n => f.text.includes(n)));
-        return { o, about, share: about.length / o.facts.length };
-    }).filter(x => x.about.length).sort((a, b) => b.share - a.share || b.o.chunks - a.o.chunks).slice(0, 6)
-        .map(({ o, about }) => `${o.name} (${about[0].text.slice(0, 50)})`);
+        const about = o.facts.filter(f => named(f.text)); const part = about.filter(f => ROLE.test(f.text));
+        // The latest word on it; a share, so the main character is not "found" everywhere, but not one that favours walk-ons.
+        return { o, best: part.at(-1) ?? about.at(-1), score: about.length / Math.sqrt(o.facts.length + 4) + (part.length ? 0.5 : 0) };
+    }).filter(x => x.best).sort((a, b) => b.score - a.score || b.o.chunks - a.o.chunks).slice(0, 6)
+        .map(({ o, best }) => `${[o.name, ...o.aliases.slice(0, 1)].join('/')} (${best.text.slice(0, 50)})`);
 }
 
 /** One call writes up to 8 entries. chapterTitle(i) names chapter i for the facts; all: every record, to say who is found where. */
@@ -754,8 +764,10 @@ export function bookLore({ title, overview, rules = [], recs, written, keys }) {
     const lore = [{ type: 'overview', comment: title || 'Overview', keys: [], content: overview, constant: true }];
     for (const r of rules) lore.push({ type: 'rule', comment: r.title || 'Rule', keys: [], content: r.content, constant: true });
     const always = new Set(rules.map(r => squash(r.title)).filter(Boolean));
-    const said = pairs(rules.map(r => squash(r.content)).join('\n'));
-    const repeats = (text) => { const p = [...pairs(squash(text))]; return p.length > 0 && p.filter(x => said.has(x)).length / p.length > 0.4; };
+    // Pieces of the text that the rules have too: two characters of Chinese say a lot, two letters nothing.
+    const pieces = (text, n) => { const s = squash(text); return new Set(Array.from({ length: Math.max(0, s.length - n + 1) }, (_, i) => s.slice(i, i + n))); };
+    const ruled = rules.map(r => r.content).join(' '); const said = { 2: pieces(ruled, 2), 5: pieces(ruled, 5) };
+    const repeats = (text) => { const n = hasCjk(text) ? 2 : 5; const p = [...pieces(text, n)]; return p.length > 0 && p.filter(x => said[n].has(x)).length / p.length > 0.4; };
     let i = 0;
     for (const r of recs) {
         const content = written.get(r.id); const k = keys.get(r.id) ?? [];

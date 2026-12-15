@@ -402,3 +402,30 @@ test('review 2: a short quote that occurs twice, laws late in a record, who is f
     const { user } = entriesPrompt([place], { all }); assert.match(user, /found here: 许老头/); assert.ok(!user.includes('陆怀舟'));
     assert.deepEqual(revealLines('"I\'m tired," Harry said.', ['Harry']), []);
 });
+
+test('review 3: English books: prose is no heading, a term is not lost for sharing letters with a rule', () => {
+    const en = 'They walked along the river for a long time and nobody spoke a word to the others.\n\n'.repeat(10);
+    const titles = (text) => splitChapters(text).map(c => c.title);
+    assert.deepEqual(titles(`Chapter 1: What Now?\n\n${en}Book 1 was burned in the great fire of Linzhou.\n\n${en}Part 2 had never been translated into the common tongue.\n\n${en}Chapter 2\n\n${en}Part I Harry had read the night before made no sense at all.\n\n${en}Volume 3 sat unopened on the master's oak desk.\n\n${en}Chapter 3 The Lamp\n\n${en}`), ['Chapter 1: What Now?', 'Chapter 2', 'Chapter 3 The Lamp']);
+    const rules = [{ title: 'Lanterns and Names', content: 'Anyone who crosses the river at night must light a lantern with their own name written on it. When the lantern goes out, the person forgets their name and everyone else forgets them too.' }, { title: 'Three Refusals', content: 'The ferryman takes nobody without a lantern, no mourners, and never two people of the same name on one boat.' }];
+    const texts = { 'Silver Florin': 'The silver florin is the common coin of the river towns. Ten copper bits make one florin, and a night at the inn costs three.', 'Night Watch': 'The night watch rings the curfew bell from the north tower and arrests anyone found in the streets after the third stroke.', 'Lost Name': 'When the lantern goes out, the person forgets their name and everyone else forgets them too. Anyone who crosses the river at night must light a lantern.' };
+    const recs = Object.keys(texts).map((n, i) => R(i, n, 'term', 3, ['x']));
+    assert.deepEqual(bookLore({ title: 'x', overview: 'y', rules, recs, written: new Map(recs.map(r => [r.id, texts[r.name]])), keys: pickKeys(recs) }).slice(3).map(e => e.comment), ['Silver Florin', 'Night Watch']);
+});
+
+test('review 3: contents with volumes over numbered chapters, 第一节课, orders, who leads a place', () => {
+    const body = '　　他们沿着河走了很久，谁也没有说话，只听见水声。\n'.repeat(20);
+    const titles = (text) => splitChapters(text).map(c => c.title);
+    const names = ['雨夜来客', '三不渡', '贺记灯铺', '灭灯的人', '渡河的人', '铁面司主', '听雨楼里', '灰先生的信', '白骨滩上', '小满的手势'].map((n, i) => `${i + 1}. ${n}`);
+    const vols = [['第一卷 青芦渡', names.slice(0, 5)], ['第二卷 临州城', names.slice(5)]];
+    const got = titles(`目录\n${vols.map(([v, n]) => `${v}\n${n.join('\n')}`).join('\n')}\n\n${vols.map(([v, n]) => `${v}\n\n${n.map(h => `${h}\n\n${body}`).join('')}`).join('')}`);
+    assert.equal(got.length, 10); assert.equal(got[0], '第一卷 青芦渡 · 1. 雨夜来客'); assert.equal(got[5], '第二卷 临州城 · 6. 铁面司主');
+    assert.deepEqual(titles(`第一章来客\n${body}第一节课下课的时候外面还在下大雨\n${body}第一部手机是他上个月才攒钱买的\n${body}第一回来渡口的人都会被河面上的雾吓住\n${body}第二章点灯\n${body}`), ['第一章来客', '第二章点灯']);
+    const k = pickKeys([R(0, '沈砚秋', 'person', 9, ['渡口的人后来都叫她提灯人。', '女人叫他闭嘴。', '老人叫他坐下，先喝口热茶。', '黑衣人叫他跪下。', '众人叫他小心，河上有雾。', '大家叫她放心。'], ['阿砚']), R(1, '旧箱子', 'item', 2, ['y'], ['阿砚的旧物'])]);
+    assert.deepEqual([k.get(0), k.get(1)], [['沈砚秋', '阿砚', '提灯人'], ['旧箱子']]);
+    const city = R(0, '临州城', 'place', 5, ['a']); const boss = R(1, '沈砚白', 'person', 8, ['临州城里查不到他的名字', '临州城巡河司的司主', ...Array.from({ length: 10 }, (_, i) => `别的事${i}`)], ['裴照川']);
+    const { user } = entriesPrompt([city], { all: [city, ...Array.from({ length: 6 }, (_, i) => R(i + 2, `路人${i}号`, 'person', 2, ['曾经路过临州城一次'])), boss] });
+    assert.match(user, /found here: 沈砚白\/裴照川 \(临州城巡河司的司主\)/);
+    const inn = R(0, 'The Inn', 'place', 5, ['a'], ['Inn']);
+    assert.match(entriesPrompt([inn], { all: [inn, R(1, 'Arthur', 'person', 3, ['He slept in the inn by the river.', 'He had an inner strength.'])] }).user, /Arthur \(He slept/);
+});
