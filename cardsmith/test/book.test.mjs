@@ -429,3 +429,8 @@ test('review 3: contents with volumes over numbered chapters, 第一节课, orde
     const inn = R(0, 'The Inn', 'place', 5, ['a'], ['Inn']);
     assert.match(entriesPrompt([inn], { all: [inn, R(1, 'Arthur', 'person', 3, ['He slept in the inn by the river.', 'He had an inner strength.'])] }).user, /Arthur \(He slept/);
 });
+
+test('a saying gets no entry: nobody types it', () => {
+    const recs = [R(0, '握拳是心，张开是亮', 'term', 3, ['灯铺的手势']), R(1, '名灯', 'item', 3, ['x'])];
+    assert.deepEqual(pickRecords(recs, { chunks: 9 }).map(r => r.name), ['名灯']);
+});

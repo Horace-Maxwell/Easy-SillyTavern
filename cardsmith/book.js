@@ -609,7 +609,8 @@ export function pickRecords(recs, { chunks }) {
     const count = {};
     const fits = (r) => {
         const type = KIND_TYPE[r.kind] ?? 'custom';
-        if (!r.facts.length || (count[type] ?? 0) >= CAPS[type]) return false;
+        // A saying (握拳是心，张开是亮) is nothing anybody types as a keyword.
+        if (!r.facts.length || [r.name, ...r.aliases].every(n => /[，。；！？]/.test(n)) || (count[type] ?? 0) >= CAPS[type]) return false;
         count[type] = (count[type] ?? 0) + 1;
         return true;
     };
