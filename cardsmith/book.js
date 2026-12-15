@@ -298,7 +298,18 @@ export function readExtract(raw) {
 // Compare text without spaces, punctuation or quote styles, in one width and one case: models change those when copying.
 const squash = (s) => String(s).normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
 
-/** The places where the quote is in the passage. A quote the model shortened with … counts when its pieces are there, in order. */
+/** The same, and for each character left over the place in the text it came from: the quotes are found again by it. */
+function squashMap(text) {
+    let out = ''; const from = [];
+    // A letter with its marks at a time: NFKC joins those (ｶﾞ -> ガ).
+    for (const m of String(text).matchAll(/[^\p{M}\uff9e\uff9f][\p{M}\uff9e\uff9f]*|[\p{M}\uff9e\uff9f]+/gu)) {
+        const s = squash(m[0]); out += s;
+        for (let i = 0; i < s.length; i++) from.push([m.index, m.index + m[0].length]);
+    }
+    return { out, from };
+}
+
+/** The places [start, end] where the quote is in the passage. A quote the model shortened with … counts when its pieces are there, in order. */
 function quoted(hay, quote) {
     const parts = String(quote).split(/…+|\.{3,}/).map(squash).filter(Boolean);
     if (parts.join('').length < 4) return [];
@@ -312,7 +323,7 @@ function quoted(hay, quote) {
             if (i < 0 || i - at > 300) { ok = false; break; } // the pieces are close together, as in one quote
             at = i + p.length;
         }
-        if (ok && found.push(s) >= 20) break;
+        if (ok && found.push([s, at]) >= 20) break;
     }
     return found;
 }
@@ -321,16 +332,18 @@ function quoted(hay, quote) {
  * Keep only facts whose quote really is in the passage, and the names that occur in it.
  * known: names already in the lorebook, which may stand as a name even where this passage uses another one.
  * chapters: where each chapter starts in the passage ({ch, at}), so a fact knows the chapter its quote is in.
+ * Each fact gets at: [start, end], where its quote is in the passage.
  * @returns {{entries: object[], kept: number, dropped: number}}
  */
 export function verifyExtract(entries, passage, known = [], chapters = []) {
-    const hay = squash(passage);
+    const hay = squash(passage); const map = squashMap(passage);
+    const where = ([a, z]) => (map.out === hay ? { at: [map.from[a][0], map.from[z - 1][1]] } : {});
     const marks = chapters.map(c => ({ ch: c.ch, at: squash(passage.slice(0, Math.max(0, c.at))).length }));
     // A short quote can occur twice: the place whose surroundings sound most like the fact is meant.
     const place = (found, text) => {
         if (found.length < 2 || marks.length < 2) return found[0];
-        const p = [...pairs(squash(text))]; const near = (at) => { const s = hay.slice(Math.max(0, at - 30), at + 80); return p.filter(x => s.includes(x)).length; };
-        return found.reduce((best, at) => (near(at) > near(best) ? at : best));
+        const p = [...pairs(squash(text))]; const near = ([at]) => { const s = hay.slice(Math.max(0, at - 30), at + 80); return p.filter(x => s.includes(x)).length; };
+        return found.reduce((best, f) => (near(f) > near(best) ? f : best));
     };
     const chapterAt = (at) => marks.reduce((ch, m) => (m.at <= at ? m.ch : ch), marks[0]?.ch);
     const inText = (n) => { const s = squash(n); return s.length > 0 && hay.includes(s); };
@@ -340,7 +353,8 @@ export function verifyExtract(entries, passage, known = [], chapters = []) {
         const facts = e.facts.flatMap(f => {
             const found = quoted(hay, f.quote);
             if (!found.length) { dropped++; return []; }
-            kept++; return [marks.length ? { ...f, ch: chapterAt(place(found, f.text)) } : f];
+            kept++; const hit = place(found, f.text);
+            return [{ ...f, ...where(hit), ...(marks.length ? { ch: chapterAt(hit[0]) } : {}) }];
         });
         // A name the passage never uses is the model's own invention (a translation, or a name it knows
         // from later in the book): drop it, and let one the passage does use stand as the name.
@@ -385,7 +399,8 @@ const group = (kind) => GROUP[kind] ?? 'o';
  * a name or alias (after squashing) and are the same sort of thing; a later model call merges what only a
  * reader can tell apart.
  * results: [{chunk: {id, from, to}, entries}]. names: only the names are wanted, so the facts are left out.
- * @returns {Rec[]} Rec: {id, name, kind, aliases (most used first), facts: [{text, ch}] (in book order), chunks, cids, first, last}
+ * @returns {Rec[]} Rec: {id, name, kind, aliases (most used first), facts: [{text, ch, at, n, c}] (in book order), chunks, cids, first, last}
+ * A fact's at: where its quote is in the book; n: the name it was noted under; c: the chunk.
  */
 export function mergeRecords(results, { names: namesOnly = false } = {}) {
     const recs = []; const byName = new Map();
@@ -411,7 +426,7 @@ export function mergeRecords(results, { names: namesOnly = false } = {}) {
             for (const n of names) rec.names.set(n, (rec.names.get(n) ?? 0) + (n === e.name ? 2 : 1));
             for (const n of joins) if (!byName.has(key(e.kind, n))) byName.set(key(e.kind, n), r);
             rec.kinds.set(e.kind, (rec.kinds.get(e.kind) ?? 0) + 1);
-            if (!namesOnly) for (const f of e.facts) rec.facts.push({ text: f.text, ch: f.ch ?? chunk.from });
+            if (!namesOnly) for (const f of e.facts) rec.facts.push({ text: f.text, ch: f.ch ?? chunk.from, ...(f.at ? { at: f.at } : {}), n: names[0], c: chunk.id });
             rec.chunkSet.add(chunk.id);
             rec.first = Math.min(rec.first, chunk.from); rec.last = Math.max(rec.last, chunk.to);
         }
@@ -596,6 +611,7 @@ export function applyAliases(recs, groups) {
 const KIND_TYPE = { person: 'person', place: 'place', faction: 'faction', item: 'item', term: 'custom', rule: 'custom', event: 'history' };
 const CAPS = { person: 40, place: 25, faction: 20, item: 20, custom: 25, history: 10 };
 const MAIN = 15; // the most-mentioned records get longer entries
+const TINY = 6;
 const ENOUGH = 40; // below this many entries, things seen in one part only are let in too
 
 /**
@@ -605,7 +621,7 @@ const ENOUGH = 40; // below this many entries, things seen in one part only are 
  * walks through one scene is left out, while a word other entries keep using (灯籍) is let in with a single fact.
  */
 export function pickRecords(recs, { chunks }) {
-    const tiny = chunks < 6; // a story rather than a book: everything in it may matter
+    const tiny = chunks < TINY; // a story rather than a book: everything in it may matter
     const count = {};
     const fits = (r) => {
         const type = KIND_TYPE[r.kind] ?? 'custom';
@@ -623,6 +639,172 @@ export function pickRecords(recs, { chunks }) {
         for (const { r } of once) { if (picked.length >= ENOUGH) break; if (fits(r)) picked.push(r); }
     }
     return picked.map(({ cids, ...r }, i) => ({ ...r, main: i < MAIN && (tiny || r.chunks >= 2) }));
+}
+
+// ---------- who is who: the user merges and splits what the model got wrong ----------
+
+const uniq = (a) => [...new Set(a)];
+/** What is left of a name without its form of address: 陆师傅 -> 陆, 阿砚 -> 砚, 裴司主 -> 裴. */
+function core(n) {
+    if (NICKNAME.test(n)) return n.replace(/^老/, '')[0];
+    return n.replace(ADDRESS, '$1').replace(OFFICE, '').replace(/^[阿小老]/, '').replace(/(?:老头|[老伯叔婶姨爷婆哥姐儿])$/, '') || n;
+}
+/** Two names that plainly belong together: 贺九 / 贺老九, 沈砚秋 / 阿砚, Anna / Anna Karenina. Not 沈砚秋 / 沈砚白. */
+function variant(a, b) {
+    if (!hasCjk(a) || !hasCjk(b)) {
+        const [x, y] = [a, b].map(n => n.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2));
+        return x.length > 0 && y.length > 0 && (x.every(w => y.includes(w)) || y.every(w => x.includes(w)));
+    }
+    const [x, y] = [core(bare(a)), core(bare(b))];
+    return [...x].every(c => y.includes(c)) || [...y].every(c => x.includes(c));
+}
+
+/**
+ * Names that stand for one record although nothing in them says so (沈砚白 / 裴照川): the joins worth a look.
+ * @returns {{key, id, name, names: string[], noted: number, facts: object[], told: boolean}[]} facts: what the book says
+ * about it; told: whether one of them speaks of both names, or says outright who someone really is.
+ */
+export function joinedNames(recs) {
+    return recs.flatMap(r => {
+        const mine = [r.name]; const others = [];
+        for (const n of r.aliases) {
+            if (mine.some(m => variant(m, n))) { mine.push(n); continue; }
+            const g = others.find(o => o.some(m => variant(m, n)));
+            if (g) g.push(n); else others.push([n]);
+        }
+        return others.map(names => {
+            const says = namer(names); const self = namer(mine);
+            // All of these are noted about this one record, so a fact with the other name in it speaks of both.
+            const about = r.facts.filter(f => (says(f.text) && !names.includes(f.n)) || (self(f.text) && names.includes(f.n)));
+            const tells = uniq([...r.facts.filter(f => TELLS.test(f.text) && (says(f.text) || (self(f.text) && names.includes(f.n)))), ...about]);
+            const each = [r.facts.find(f => mine.includes(f.n)), r.facts.find(f => names.includes(f.n))].filter(Boolean);
+            return { key: `${r.id}:${[...names].sort().join('|')}`, id: r.id, name: r.name, names, noted: r.facts.filter(f => names.includes(f.n)).length, facts: (tells.length ? tells : each).slice(0, 3), told: tells.length > 0 };
+        });
+    });
+}
+
+/** Does a fact say that its subject IS one of these? 就是巡河司司主裴照川。 does, 就是写信约沈砚秋去白骨滩的人 does not. */
+const isReally = (names) => {
+    const list = names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    return list ? new RegExp(`(?:${TELLS.source})[^，。；,.;]{0,12}?(?:${list})(?=$|[\\p{P}\\s])`, 'iu') : /$^/;
+};
+
+/**
+ * Two people who may be one: a name inside the other's, a surname with a form of address next to a full name, or a
+ * note that says who someone really is and names the other. picked: the ids with an entry; one of the two has one.
+ * @returns {{key, a: Rec, b: Rec, facts: object[]}[]}
+ */
+export function maybeSame(recs, picked, max = 12) {
+    const people = recs.filter(r => r.kind === 'person' && r.facts.length); const out = new Map();
+    const add = (a, b, facts, score) => {
+        const [x, y] = a.chunks > b.chunks || (a.chunks === b.chunks && a.id < b.id) ? [a, b] : [b, a];
+        const key = `${x.id}+${y.id}`; const was = out.get(key);
+        if (!was || was.score < score) out.set(key, { key, a: x, b: y, facts: facts.length ? facts : [x.facts[0], y.facts[0]], score });
+    };
+    const main = people.filter(r => picked.has(r.id));
+    for (const a of main) {
+        const names = [a.name, ...a.aliases].filter(goodName); const really = isReally(names);
+        for (const b of people) {
+            if (a === b) continue;
+            const tells = b.facts.filter(f => really.test(f.text) && !names.some(n => b.name.includes(n)));
+            if (tells.length) add(a, b, tells.slice(0, 2), 2);
+            else if (goodName(b.name) && variant(a.name, b.name)) add(a, b, [], 1);
+        }
+    }
+    return [...out.values()].sort((p, q) => q.score - p.score || q.b.chunks - p.b.chunks).slice(0, max);
+}
+
+const byChunks = (recs) => [...recs].sort((a, b) => b.chunks - a.chunks);
+
+/** The user says these two are one. @returns {{recs: Rec[], changed: number[], gone: number[]}} The records given stay as they were. */
+export function mergeTwo(recs, idA, idB) {
+    const pair = [idA, idB].map(id => recs.find(r => r.id === id));
+    if (pair.some(r => !r) || idA === idB) return { recs, changed: [], gone: [] };
+    const [big, small] = byChunks(pair); const head = { ...big };
+    fold(head, small);
+    if (head.kind === 'person') { const all = [head.name, ...head.aliases]; head.name = realName(head.name, all); head.aliases = all.filter(n => n !== head.name); }
+    return { recs: byChunks(recs.filter(r => r !== small).map(r => (r === big ? head : r))), changed: [head.id], gone: [small.id] };
+}
+
+/** The user says these names are somebody else: they become a record of their own, with the facts noted under them. */
+export function splitNames(recs, id, names, newId) {
+    const r = recs.find(x => x.id === id); const all = r ? [r.name, ...r.aliases] : [];
+    const out = all.filter(n => names.includes(n)); const stay = all.filter(n => !names.includes(n));
+    if (!out.length || !stay.length) return { recs, changed: [], gone: [] };
+    const part = (id, list, facts) => {
+        const used = (n) => facts.filter(f => f.n === n).length;
+        const called = [...list].sort((a, b) => used(b) - used(a)); const name = r.kind === 'person' ? realName(called[0], called) : called[0];
+        const cids = uniq(facts.map(f => f.c)); const chs = facts.map(f => f.ch);
+        return { ...r, id, name, aliases: called.filter(n => n !== name), facts, cids, chunks: cids.length, first: chs.length ? Math.min(...chs) : r.first, last: chs.length ? Math.max(...chs) : r.last };
+    };
+    const a = part(id, stay, r.facts.filter(f => !out.includes(f.n))); const b = part(newId, out, r.facts.filter(f => out.includes(f.n)));
+    if (stay.includes(r.name)) { a.name = r.name; a.aliases = stay.filter(n => n !== r.name); }
+    return { recs: byChunks([...recs.flatMap(x => (x === r ? [a] : [x])), b]), changed: [id, newId], gone: [] };
+}
+
+/** The records with an entry after a merge or a split. Nobody else comes in or drops out because of it. */
+export function repick(all, picked, changed, { chunks }) {
+    const had = new Map(picked.map(r => [r.id, r])); const touched = new Set(changed);
+    return all.filter(r => (had.has(r.id) || touched.has(r.id)) && r.facts.length).map((r, i) => {
+        if (!touched.has(r.id)) return had.get(r.id);
+        const { cids, ...rest } = r;
+        return { ...rest, main: i < MAIN && (chunks < TINY || r.chunks >= 2) };
+    });
+}
+
+/**
+ * The lorebook the user has open, brought up to date after entries were written again: what was rewritten since
+ * round `rev` replaces the old entry or is added, entries whose record is gone go, and everything else stays as the
+ * user left it: edits, removed entries and entries of their own. alive: the records that still exist.
+ */
+export function updateLore(mine, next, rev, alive) {
+    const fresh = new Map(next.filter(e => e.src !== undefined && e.rev > rev).map(e => [e.src, e]));
+    const n = { added: 0, replaced: 0, removed: 0 };
+    const lore = mine.flatMap(e => {
+        if (e.src === undefined) return [e];
+        const f = fresh.get(e.src);
+        if (f) { fresh.delete(e.src); n.replaced++; return [f]; }
+        if (!alive.has(e.src)) { n.removed++; return []; }
+        return [e];
+    });
+    for (const e of fresh.values()) { lore.push(e); n.added++; }
+    return { lore, ...n };
+}
+
+// ---------- the entry beside its source ----------
+
+/** The quote at [a, z] with the text around it, cut where a sentence starts or ends. */
+export function excerpt(text, [a, z], pad = 0) {
+    const room = pad || (hasCjk(text.slice(a, z)) ? 40 : 110); const END = /[。！？!?.\n]/; const CLOSE = /^[”’」』）)"]*/;
+    let s = Math.max(0, a - room); let e = Math.min(text.length, z + room);
+    const pre = text.slice(s, a); const post = text.slice(z, e);
+    // Start after the first sentence end in reach, stop after the last one.
+    const i = s === 0 ? -1 : pre.search(END); if (i >= 0) s += i + 1 + pre.slice(i + 1).match(CLOSE)[0].length;
+    const ends = [...post].reduce((last, c, k) => (END.test(c) ? k : last), -1);
+    const j = e === text.length ? -1 : ends; if (j >= 0) { e = z + [...post].slice(0, j + 1).join('').length; e += text.slice(e, e + 3).match(CLOSE)[0].length; }
+    const tidy = (t) => t.replace(/[ \t\u3000\r]*\n\s*/g, '\n');
+    return { before: tidy(text.slice(s, a)).trimStart(), hit: tidy(text.slice(a, z)), after: tidy(text.slice(z, e)).trimEnd(), cutStart: s > 0 && i < 0, cutEnd: e < text.length && j < 0 };
+}
+
+const bits = (s) => new Set([...(String(s).toLowerCase().match(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]+/g) ?? []).flatMap(w => [...pairs(w)]), ...(String(s).toLowerCase().match(/[a-z\u00c0-\u024f0-9]{4,}/g) ?? [])]);
+/** For text with no record of its own (the overview, a rule, an entry the user added): the facts closest to each sentence. */
+export function closestFacts(content, recs, max = 8) {
+    const pool = recs.flatMap(r => r.facts); const s = String(content); const out = new Set(); let at = 0;
+    for (const part of s.split(/(?<=[。！？!?;；\n])|(?<=\.)(?=\s)/)) {
+        if (part.trim()) for (const i of nearest(s, at + part.length - part.trimStart().length + 1, pool)) out.add(pool[i]);
+        at += part.length;
+    }
+    return [...out].slice(0, max);
+}
+
+/** The sentence of an entry around position `at`, and the facts closest to it in wording (their places in the list). */
+export function nearest(content, at, facts, max = 2) {
+    const s = String(content); const END = /[。！？!?;；\n]|\.(?=\s|$)/g;
+    let a = 0; let z = s.length;
+    for (const m of s.matchAll(END)) { if (m.index < at) a = m.index + 1; else { z = m.index; break; } }
+    const want = bits(s.slice(a, z));
+    const score = facts.map((f, i) => { const b = bits(f.text); const same = [...want].filter(x => b.has(x)).length; return { i, same, score: same / Math.sqrt(b.size + 4) }; }).filter(x => x.same >= 2).sort((p, q) => q.score - p.score);
+    return score.filter(x => x.score >= score[0].score * 0.6).slice(0, max).map(x => x.i);
 }
 
 const bare = (n) => String(n).replace(/[《》「」『』【】〈〉“”]/g, '').trim(); // nobody types the marks of 《沉河杂记》
@@ -691,16 +873,23 @@ function foundAt(r, all) {
         // The latest word on it; a share, so the main character is not "found" everywhere, but not one that favours walk-ons.
         return { o, best: part.at(-1) ?? about.at(-1), score: about.length / Math.sqrt(o.facts.length + 4) + (part.length ? 0.5 : 0) };
     }).filter(x => x.best).sort((a, b) => b.score - a.score || b.o.chunks - a.o.chunks).slice(0, 6)
-        .map(({ o, best }) => `${[o.name, ...o.aliases.slice(0, 1)].join('/')} (${best.text.slice(0, 50)})`);
+        .map(({ o, best }) => ({ name: o.name, label: `${[o.name, ...o.aliases.slice(0, 1)].join('/')} (${best.text.slice(0, 50)})`, fact: best }));
 }
+
+/** The facts the model wrote a record's entry from, those it was not shown, and what it was told is found there. */
+export function shownFacts(r, all) {
+    const shown = new Set(spread(r.facts, shownMax(r)));
+    return { shown: r.facts.filter(f => shown.has(f)), rest: r.facts.filter(f => !shown.has(f)), here: foundAt(r, all) };
+}
+const shownMax = (r) => (r.main ? 22 : 12);
 
 /** One call writes up to 8 entries. chapterTitle(i) names chapter i for the facts; all: every record, to say who is found where. */
 export function entriesPrompt(recs, { title = '', chapterTitle = (i) => `#${i + 1}`, all = recs } = {}) {
     const here = new Map(recs.map(r => [r, foundAt(r, all)]));
     const blocks = recs.map(r => [
         `## id ${r.id}: ${r.name}${r.aliases.length ? `（${r.aliases.slice(0, 8).join('、')}）` : ''} [${r.kind}]${r.main ? ' [main]' : ''}`,
-        ...spread(r.facts, r.main ? 22 : 12).map(f => `- (${chapterTitle(f.ch)}) ${f.text}`),
-        ...(here.get(r).length ? [`found here: ${here.get(r).join('; ')}`] : []),
+        ...spread(r.facts, shownMax(r)).map(f => `- (${chapterTitle(f.ch)}) ${f.text}`),
+        ...(here.get(r).length ? [`found here: ${here.get(r).map(h => h.label).join('; ')}`] : []),
     ].join('\n'));
     const user = [
         'TASK: book_entries',
@@ -759,9 +948,10 @@ export function readOverview(raw) {
 
 /**
  * Everything -> Cardsmith's world entries ({type, comment, keys, content, constant}), ready for the World step
- * (review, checks, save). Records the model wrote nothing for are left out.
+ * (review, checks, save). Records the model wrote nothing for are left out. src: the record an entry was written
+ * from; rev: which round of writing it comes from (revs: {record id: round}), see updateLore.
  */
-export function bookLore({ title, overview, rules = [], recs, written, keys }) {
+export function bookLore({ title, overview, rules = [], recs, written, keys, revs = {} }) {
     const lore = [{ type: 'overview', comment: title || 'Overview', keys: [], content: overview, constant: true }];
     for (const r of rules) lore.push({ type: 'rule', comment: r.title || 'Rule', keys: [], content: r.content, constant: true });
     const always = new Set(rules.map(r => squash(r.title)).filter(Boolean));
@@ -780,7 +970,7 @@ export function bookLore({ title, overview, rules = [], recs, written, keys }) {
         // One step only: a place or a power brings in the people and things it names (walk into the inn, and the
         // innkeeper is there), those bring in nothing more, and no entry brings in a place.
         const type = KIND_TYPE[r.kind] ?? 'custom'; const opens = type === 'place' || type === 'faction';
-        lore.push({ type, comment: r.name, keys: k, content, constant: false, order: Math.max(10, 149 - (i++)), ...(opens ? { noPull: true } : { noChain: true }) });
+        lore.push({ type, comment: r.name, keys: k, content, constant: false, src: r.id, rev: revs[r.id] ?? 0, order: Math.max(10, 149 - (i++)), ...(opens ? { noPull: true } : { noChain: true }) });
     }
     return lore;
 }

@@ -7,6 +7,7 @@ import { suggestPrompt, fillPrompt, askJson, readItems, readAnswers } from './mo
 import { CardStep } from './card-view.js';
 import { WorldStep } from './world-view.js';
 import { BookStep } from './book-view.js';
+import { updateLore } from './book.js';
 import { t, setLang, onLang, errText, chName, chSub, chOut, qLabel, qHint } from './i18n.js';
 
 const CARD = 10; // the step after the 10 chapters
@@ -129,11 +130,19 @@ class StoryBible {
     }
 
     /** "From a book" is done: put its lorebook into the world draft and open the World step on it. */
-    openBookWorld({ name, lore, title }) {
-        const w = this.s.world;
+    openBookWorld({ name, lore, title, id, rev, alive }) {
+        const w = this.s.world; const open = () => { this.s.kind = 'book'; this.setKind('world'); };
+        // The same book's lorebook is open already: bring in only what was written again, and keep the user's edits.
+        if (id && w.world?.bookId === id && w.world.lore.length) {
+            if (w.world.bookRev === rev) { open(); return; }
+            const { lore: next, ...n } = updateLore(w.world.lore, lore, w.world.bookRev, alive);
+            if (w.world.edited && !window.confirm(t('book.updateWorld', n))) return;
+            Object.assign(w.world, { lore: structuredClone(next), bookRev: rev }); w.chapter = CARD;
+            open(); this.status(esc(t('book.updated', n))); return;
+        }
         if (w.world?.lore?.length && !window.confirm(t('book.replaceWorld', { name: w.name || t('unnamed.world') }))) return;
-        this.s.world = { ...structuredClone(DEFAULTS.world), name, chapter: CARD, world: { lore: structuredClone(lore), saved: null, edited: false, source: 'book', book: title } };
-        this.s.kind = 'book'; this.setKind('world');
+        this.s.world = { ...structuredClone(DEFAULTS.world), name, chapter: CARD, world: { lore: structuredClone(lore), saved: null, edited: false, source: 'book', book: title, bookId: id, bookRev: rev } };
+        open();
     }
 
     get wide() { return this.root.clientWidth >= 900; } // 11 tabs need about 80px each

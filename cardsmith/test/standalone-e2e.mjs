@@ -156,6 +156,34 @@ try {
         const bl = Object.values(JSON.parse(fs.readFileSync(await bdl.path(), 'utf8')).entries ?? {});
         check(bl.some(e => e.constant && /雾气笼罩/.test(e.content)) && bl.some(e => !e.constant && e.matchWholeWords === false && e.key.includes('沈砚')), 'the downloaded lorebook has the overview and keyword entries for Chinese names');
         await idle();
+        // The entry beside its source: the passage the quote came from, as the book has it.
+        const entry = (name) => page.locator('.cs-root .cs-lore').filter({ has: page.locator(`input[data-part="comment"][value="${name}"]`) });
+        await entry('沈砚').locator('[data-cact="ev"]').click();
+        await page.waitForSelector('.cs-root .cs-ev li mark');
+        const marks = await page.locator('.cs-root .cs-ev mark').allInnerTexts();
+        check(marks.length > 0 && marks.every(m => text.includes(m)) && marks.some(m => m.startsWith('沈砚')), `an entry opens beside the passages it rests on (${marks.length})`);
+        await entry('沈砚').locator('textarea').fill('沈砚是守夜人。林晚的事是另一件。');
+        await page.waitForTimeout(1200); // the checks run again and draw the list anew
+        check(await R('.cs-ev li mark').count() === marks.length, 'the source stays open while the entry is edited');
+        // Who is who: the model joined two people by mistake; splitting writes both again and leaves other edits alone.
+        const other = await page.locator('.cs-root .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value).find(v => !['沈砚', '林晚', 'cardsmith-book', '雾'].includes(v)));
+        await entry(other).locator('textarea').fill(`${other}：我自己改的。`);
+        await R('[data-cact="book"]').click();
+        await page.waitForSelector('.cs-root #cs-who [data-cact="who-split"]');
+        check(/沈砚 is also 林晚|林晚 is also 沈砚/.test(await R('#cs-who').innerText()) && await R('#cs-who mark').count() > 0, 'a doubtful join is listed with what the book says');
+        await R('[data-cact="who-split"]').click();
+        await page.waitForSelector('.cs-root [data-cact="run"]');
+        check(/2 entries are to be written again/.test(await R('.cs-chapter').innerText()) && await R('[data-cact="who-merge"]').count() === 0, 'after a split only those two are to be written again, and it is not asked again');
+        await R('[data-cact="who-undo"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]');
+        await R('[data-cact="who-split"]').click(); await page.waitForSelector('.cs-root [data-cact="run"]');
+        await page.reload(); await page.waitForSelector('.cs-root [data-cact="run"]');
+        await R('[data-cact="run"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 60000 });
+        let asked = ''; page.once('dialog', d => { asked = d.message(); d.accept(); });
+        await R('[data-cact="open"]').click(); await page.waitForSelector('.cs-root .cs-lore');
+        const after = await page.locator('.cs-root .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value));
+        check(after.includes('沈砚') && after.includes('林晚') && /1 entries are replaced, 1 added and 0 removed/.test(asked), `the open lorebook gets the split entries (${asked})`);
+        check(/我自己改的/.test(await entry(other).locator('textarea').inputValue()), 'an edit to another entry is kept');
+        await idle();
         await R('[data-cact="book"]').click();
         check(/Open the lorebook/.test(await R('.cs-chapter').innerText()), 'Back to the book returns to the finished book');
         // Progress saved by 1.4.1 was one value; a long lorebook is folded by kind and can be searched.
@@ -169,7 +197,7 @@ try {
                     const extra = Array.from({ length: 30 }, (_, i) => ({ type: 'item', comment: `古物${i + 1}号`, keys: [`古物${i + 1}号`], content: `古物${i + 1}号是盐场的旧东西。`, constant: false }));
                     const state = at('state'); const results = old === 'read' ? { [state.todo[0]]: { chunk: state.todo[0], entries: [], kept: 5, dropped: 1 } } : Object.fromEntries(parts.map(k => [at(k).chunk, at(k)]));
                     const { counts, ...reading } = state;
-                    st.put(old === 'read' ? { ...reading, stage: 'read', results } : { ...state, stage: 'done', results, counts: { done: state.todo.length, facts: 5, dropped: 1 }, lore: [...state.lore, ...extra] }, 'state');
+                    st.put(old === 'read' ? { ...reading, stage: 'read', results } : { ...state, id: 'other', stage: 'done', results, counts: { done: state.todo.length, facts: 5, dropped: 1 }, lore: [...state.lore, ...extra] }, 'state');
                     parts.forEach(k => st.delete(k));
                 };
                 tx.oncomplete = () => { o.result.close(); ok({ parts: keys.result.filter(k => k.startsWith('part:')).length, whole: 'results' in all.result[keys.result.indexOf('state')] }); };
