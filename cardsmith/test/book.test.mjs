@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore, spread, revealLines, aliasCandidates } from '../book.js';
+import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore, spread, revealLines, aliasCandidates, excerpt, nearest, closestFacts, joinedNames, maybeSame, mergeTwo, splitNames, repick, updateLore } from '../book.js';
 import { checkWorld, worldBook } from '../world.js';
 import { commonKey } from '../checks.js';
 
@@ -433,4 +433,85 @@ test('review 3: contents with volumes over numbered chapters, 第一节课, orde
 test('a saying gets no entry: nobody types it', () => {
     const recs = [R(0, '握拳是心，张开是亮', 'term', 3, ['灯铺的手势']), R(1, '名灯', 'item', 3, ['x'])];
     assert.deepEqual(pickRecords(recs, { chunks: 9 }).map(r => r.name), ['名灯']);
+});
+
+test('evidence: a fact knows where its quote is in the text, and the passage is cut at sentences', () => {
+    const text = '前面还有一句话。\n　　沈砚秋提着「照骨灯」，走进了雾里。后面的人没有跟上来。';
+    const v = verifyExtract([{ name: '沈砚秋', kind: 'person', aliases: [], facts: [{ text: '沈砚秋有照骨灯', quote: '沈砚秋提着照骨灯' }, { text: '缩短的', quote: '沈砚秋提着…走进了雾里' }] }], text);
+    const [a, b] = v.entries[0].facts.map(f => text.slice(...f.at));
+    assert.equal(a, '沈砚秋提着「照骨灯'); assert.equal(b, '沈砚秋提着「照骨灯」，走进了雾里');
+    const x = excerpt(text, v.entries[0].facts[0].at);
+    assert.equal(x.before + x.hit + x.after, '前面还有一句话。\n沈砚秋提着「照骨灯」，走进了雾里。后面的人没有跟上来。');
+    const said = `${'长'.repeat(60)}。”“是我。”贺九说。“信是你写的？”${'长'.repeat(60)}`; const y = excerpt(said, [said.indexOf('贺九'), said.indexOf('贺九') + 3]);
+    assert.equal(y.before + y.hit + y.after, '“是我。”贺九说。“信是你写的？”', 'a closing quote mark stays with its sentence');
+    // Characters that change length when compared: ﬁ is two letters, ｶﾞ is one.
+    const odd = 'The ﬁre ate ｶﾞ ｶﾞ and the Old Mill burned down.';
+    const w = verifyExtract([{ name: 'Old Mill', kind: 'place', aliases: [], facts: [{ text: 'It burned.', quote: 'the old mill burned' }] }], odd);
+    assert.equal(odd.slice(...w.entries[0].facts[0].at), 'the Old Mill burned');
+});
+
+const rec = (id, name, aliases, facts, more = {}) => ({ id, name, kind: 'person', aliases, facts: facts.map(([n, text, c = 0]) => ({ n, text, c, ch: c })), chunks: new Set(facts.map(f => f[2] ?? 0)).size, cids: [...new Set(facts.map(f => f[2] ?? 0))], first: 0, last: 9, ...more });
+
+test('who is who: joins that the names do not explain are listed, with the note that says so', () => {
+    const recs = [
+        rec(0, '沈砚白', ['裴照川', '裴司主', '砚白'], [['沈砚白', '六年前离家', 0], ['裴照川', '巡河司司主', 1], ['沈砚白', '就是司主裴照川', 2]]),
+        rec(1, '陆怀舟', ['陆师傅', '陆瘸子', '怀舟'], [['陆怀舟', '摆渡人', 0]]),
+        rec(2, '沈砚秋', ['沈砚冬'], [['沈砚秋', '抄书人', 0], ['沈砚冬', '铁匠', 1]]),
+    ];
+    const q = joinedNames(recs);
+    assert.deepEqual(q.map(x => [x.name, x.names, x.told]), [['沈砚白', ['裴照川', '裴司主'], true], ['沈砚秋', ['沈砚冬'], false]]);
+    assert.equal(q[0].facts[0].text, '就是司主裴照川');
+    assert.equal(q[0].noted, 1);
+    assert.deepEqual(q[1].facts.map(f => f.text), ['抄书人', '铁匠']);
+});
+
+test('who is who: people who may be one, but not somebody merely mentioned', () => {
+    const recs = [
+        rec(0, '沈砚秋', [], [['沈砚秋', '抄书人', 0], ['沈砚秋', '来找哥哥', 1]]),
+        rec(1, '贺九', [], [['贺九', '就是写信约沈砚秋去白骨滩的人', 1]]),
+        rec(2, '灰先生', [], [['灰先生', '真实身份是灯匠贺九', 2]]),
+        rec(3, '沈砚', [], [['沈砚', '守夜人', 3]]),
+    ];
+    assert.deepEqual(maybeSame(recs, new Set([0, 1])).map(q => [q.a.name, q.b.name]), [['贺九', '灰先生'], ['沈砚秋', '沈砚']]);
+    assert.deepEqual(maybeSame(recs, new Set()), []);
+    const en = [rec(0, 'Anna Karenina', [], [['Anna Karenina', 'A lady.']]), rec(1, 'Anna', [], [['Anna', 'She left.']]), rec(2, 'Alexei Karenin', [], [['Alexei Karenin', 'Her husband.']])];
+    assert.deepEqual(maybeSame(en, new Set([0, 1, 2])).map(q => q.key), ['0+1']);
+});
+
+test('who is who: split takes the facts along, merge puts them back, the rest is left alone', () => {
+    const one = rec(0, '沈砚', ['林晚'], [['沈砚', '守夜人', 0], ['林晚', '找哥哥', 1], ['沈砚', '点灯', 2]]); const two = rec(5, '盐帮', [], [['盐帮', '管盐场', 1]], { kind: 'faction' });
+    const picked = pickRecords([one, two], { chunks: 3 });
+    const s = splitNames([one, two], 0, ['林晚'], 6);
+    const [a, b] = [0, 6].map(id => s.recs.find(r => r.id === id));
+    assert.deepEqual([a.name, a.aliases, a.facts.length, a.chunks], ['沈砚', [], 2, 2]);
+    assert.deepEqual([b.name, b.facts.map(f => f.text), b.chunks], ['林晚', ['找哥哥'], 1]);
+    assert.equal(one.aliases.length, 1, 'the record given is not changed: undo needs it');
+    const re = repick(s.recs, picked, s.changed, { chunks: 3 });
+    assert.deepEqual(re.map(r => r.id).sort(), [0, 5, 6]);
+    assert.equal(re.find(r => r.id === 5), picked.find(r => r.id === 5));
+    const m = mergeTwo(s.recs, 6, 0);
+    assert.deepEqual([m.changed, m.gone, m.recs.find(r => r.id === 0).facts.length], [[0], [6], 3]);
+    assert.deepEqual(repick(m.recs, re, m.changed, { chunks: 3 }).map(r => r.id).sort(), [0, 5]);
+    // A name with nothing noted under it only goes away; all names or none is no split.
+    assert.deepEqual(repick(splitNames([rec(0, '甲乙', ['丙丁'], [['甲乙', '某事']])], 0, ['丙丁'], 1).recs, picked, [0, 1], { chunks: 3 }).map(r => r.name), ['甲乙']);
+    assert.deepEqual(splitNames([one], 0, ['沈砚', '林晚'], 9).changed, []);
+});
+
+test('who is who: an open lorebook takes the rewritten entries and keeps the user\'s own', () => {
+    const e = (src, content, rev = 0) => ({ src, content, rev });
+    const mine = [{ content: 'overview, edited' }, e(1, 'edited by hand'), e(2, 'old'), e(3, 'merged away'), { content: 'my own' }]; // 4 was removed by the user
+    const next = [{ content: 'overview' }, e(1, 'one'), e(2, 'new', 1), e(4, 'four'), e(7, 'split off', 1)];
+    const u = updateLore(mine, next, 0, new Set([1, 2, 4, 7]));
+    assert.deepEqual(u.lore.map(x => x.content), ['overview, edited', 'edited by hand', 'new', 'my own', 'split off']);
+    assert.deepEqual([u.replaced, u.added, u.removed], [1, 1, 1]);
+});
+
+test('evidence: the note closest to the sentence under the cursor', () => {
+    const facts = [{ text: '左眉有一颗痣' }, { text: '六年前从青芦渡出发去临州城' }, { text: 'He keeps the ferry at Greymoor' }];
+    const entry = '沈砚白左眉上有一颗痣。六年前他从青芦渡去了临州城。';
+    assert.deepEqual(nearest(entry, 3, facts), [0]);
+    assert.deepEqual(nearest(entry, 16, facts), [1]);
+    assert.deepEqual(nearest('Lu runs the ferry near Greymoor.', 4, facts), [2]);
+    assert.deepEqual(nearest('完全无关的话。', 2, facts), []);
+    assert.deepEqual(closestFacts(entry, [{ facts }]), [facts[0], facts[1]]);
 });

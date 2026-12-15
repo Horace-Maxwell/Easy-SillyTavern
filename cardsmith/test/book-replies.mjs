@@ -9,7 +9,11 @@ export function bookReply(task, u, tag) {
         const entries = [...found].slice(0, 6).map(([name, quote], i) => ({ name, kind: i % 3 === 2 ? 'place' : 'person', aliases: [], facts: [{ text: `${name}的事（${tag}）`, quote }, { text: '编出来的', quote: '这句话不在书里出现过' }] }));
         return `<think>reading</think>${JSON.stringify({ entries })}`;
     }
-    if (task === 'book_aliases') return JSON.stringify({ same: [] });
+    // Wrong on purpose: the watchman and the girl looking for her brother are two people, for "Who is who" to split.
+    if (task === 'book_aliases') {
+        const ids = ['沈砚', '林晚'].map(n => u.match(new RegExp(`^(\\d+)\\. ${n}(?=（| )`, 'm'))?.[1]);
+        return JSON.stringify({ same: ids.every(Boolean) ? [ids.map(Number)] : [] });
+    }
     if (task === 'book_entries') {
         const ids = [...u.matchAll(/^## id (\d+): (\S+?)(?:（|\s)/gm)].map(m => ({ id: Number(m[1]), name: m[2] }));
         return JSON.stringify({ entries: ids.map(({ id, name }) => ({ id, content: `${name}是书里的人（${tag}）。` })) });

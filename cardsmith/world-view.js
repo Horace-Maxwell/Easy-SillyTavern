@@ -3,6 +3,7 @@ import { askJson } from './model.js';
 import { TYPES, TYPE_ORDER, worldCorePrompt, worldPeoplePrompt, readWorld, worldBook, checkWorld } from './world.js';
 import { saveWorld, activateWorld, entryTemplate } from './compat.js';
 import { downloadFile, fileName } from './export.js';
+import { nearest } from './book.js';
 import { t, errText } from './i18n.js';
 
 const ctx = () => SillyTavern.getContext();
@@ -23,7 +24,7 @@ export class WorldStep {
         this.listFor(null);
     }
     /** Another lorebook: forget what was searched and unfolded in the last one. */
-    listFor(lore) { this.of = lore; this.find = ''; this.allNotes = false; this.unfolded = new Set(['overview', 'rule']); }
+    listFor(lore) { this.of = lore; this.find = ''; this.allNotes = false; this.ev = null; this.unfolded = new Set(['overview', 'rule']); }
     get d() { return this.b.d; }
     get w() {
         this.d.world ??= { lore: [], saved: null };
@@ -35,7 +36,9 @@ export class WorldStep {
     render(el) {
         this.el = el ?? this.el;
         const f = document.activeElement; const keep = f && this.el.contains(f) && f.id ? { id: f.id, s: f.selectionStart, e: f.selectionEnd } : null;
-        this.paint();
+        const at = this.el.querySelector('.cs-ev')?.scrollTop;
+        this.paint(); this.watch();
+        if (at) { const ev = this.el.querySelector('.cs-ev'); if (ev) ev.scrollTop = at; }
         if (keep) { const n = document.getElementById(keep.id); if (n) { n.focus({ preventScroll: true }); try { n.setSelectionRange(keep.s, keep.e); } catch { /* checkbox */ } } }
     }
 
@@ -124,16 +127,57 @@ export class WorldStep {
             const open = !long || find || this.unfolded.has(type);
             const label = `${esc(t(`type.${type}`))}${long ? ` (${idx.length})` : ''}`;
             return `<h5 class="cs-group">${long && !find ? `<button class="cs-link cs-fold" data-cact="fold" data-type="${type}" aria-expanded="${open}">${open ? '▾' : '▸'} ${label}</button>` : label} <span class="cs-dim">${esc(t(`type.${type}.help`))}</span></h5>
-                ${!open ? '' : idx.map(i => { const e = lore[i]; return `<div class="cs-lore">
+                ${!open ? '' : idx.map(i => { const e = lore[i]; const src = this.ev?.e === e; return `<div class="cs-lore ${src ? 'cs-lore-ev' : ''}">
                     <input class="text_pole" id="cs-l-${i}-comment" data-lore="${i}" data-part="comment" value="${esc(e.comment)}" aria-label="${t('lore.title')}">
                     <select class="text_pole cs-type" id="cs-l-${i}-type" data-lore="${i}" data-part="type" aria-label="${t('lore.type')}">${TYPE_ORDER.map(k => `<option value="${k}" ${k === e.type ? 'selected' : ''}>${esc(t(`type.${k}`))}</option>`).join('')}</select>
                     <input class="text_pole" id="cs-l-${i}-keys" data-lore="${i}" data-part="keys" value="${esc(e.keys.join(', '))}" aria-label="${t('lore.keys')}" title="${t('lore.keys')}" placeholder="${t(e.constant ? 'lore.noKeys' : 'lore.keys')}">
-                    <textarea class="text_pole" rows="3" id="cs-l-${i}-content" data-lore="${i}" data-part="content" aria-label="${t('lore.text')}">${esc(e.content)}</textarea>
+                    <textarea class="text_pole" rows="${src ? 12 : 3}" id="cs-l-${i}-content" data-lore="${i}" data-part="content" aria-label="${t('lore.text')}">${esc(e.content)}</textarea>
+                    ${src ? this.evidenceHtml() : ''}
                     <label class="cs-toggle" title="${t('lore.always.title')}"><input type="checkbox" id="cs-l-${i}-constant" data-lore="${i}" data-part="constant" ${e.constant ? 'checked' : ''}> ${t('lore.always')}</label>
-                    <button class="cs-link" data-cact="lore-del" data-i="${i}">${t('lore.remove')}</button>
+                    <span class="cs-lore-btns">${this.w.source === 'book' ? `<button class="cs-link" data-cact="ev" data-i="${i}" aria-expanded="${src}">${t(src ? 'ev.close' : 'ev.open')}</button>` : ''}
+                    <button class="cs-link" data-cact="lore-del" data-i="${i}">${t('lore.remove')}</button></span>
                 </div>`; }).join('')}`;
         }).join('');
         return html || `<p class="cs-dim">${t('lore.none')}</p>`;
+    }
+
+    // ----- an entry beside the passages of the book it rests on -----
+    get reader() { return this.b.steps.book; }
+
+    async openEvidence(e) {
+        this.ev = this.ev?.e === e ? null : { e, wide: new Set(), all: false, found: undefined };
+        this.render();
+        const ev = this.ev; if (!ev) return;
+        let found = null;
+        try { found = await this.reader.evidence(this.w, e); } catch (err) { console.warn('[Cardsmith] evidence', err); }
+        ev.found = found; ev.list = found ? [...found.shown, ...found.here.map(h => h.fact), ...found.rest] : [];
+        if (this.ev === ev && this.b.kind === 'world') this.render();
+    }
+
+    evidenceHtml() {
+        const { found, list, wide, all } = this.ev;
+        const box = (html) => `<div class="cs-ev" role="region" tabindex="0" aria-label="${t('ev.open')}">${html}</div>`;
+        if (found === undefined) return box('<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>');
+        if (!found) return box(`<p class="cs-dim">${t('ev.gone')}</p>`);
+        const { shown, rest, here, own } = found; const li = (f, n, label) => this.reader.factHtml(f, { n, wide: wide.has(n), label });
+        const quotes = list.some(f => f.at) && this.reader.text;
+        return box(`<p class="cs-dim">${t(!own ? (shown.length ? 'ev.closest' : 'ev.none') : 'ev.help')}${quotes || !list.length ? '' : ` ${t('ev.old')}`}</p>
+            <ul class="cs-ev-list">${shown.map((f, i) => li(f, i)).join('')}</ul>
+            ${here.length ? `<p class="cs-dim">${t('ev.here')}</p><ul class="cs-ev-list">${here.map((h, i) => li(h.fact, shown.length + i, h.name)).join('')}</ul>` : ''}
+            ${rest.length ? `<button class="cs-link cs-fold" data-cact="ev-rest" aria-expanded="${all}">${all ? '▾' : '▸'} ${t('ev.rest', { n: rest.length })}</button>
+                ${all ? `<ul class="cs-ev-list">${rest.map((f, i) => li(f, shown.length + here.length + i)).join('')}</ul>` : ''}` : ''}`);
+    }
+
+    /** Put the cursor in a sentence of the entry: the notes closest to it light up beside it. */
+    watch() {
+        const box = this.el.querySelector('.cs-ev'); const ta = this.el.querySelector('.cs-lore-ev textarea'); if (!box || !ta) return;
+        const look = () => {
+            if (!this.ev?.list) return;
+            const near = new Set(nearest(ta.value, ta.selectionStart, this.ev.list)); let first = null;
+            for (const li of box.querySelectorAll('[data-ev]')) { const on = near.has(Number(li.dataset.ev)); li.classList.toggle('cs-near', on); if (on) first ??= li; }
+            if (first) box.scrollTop += first.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+        };
+        ta.addEventListener('click', look); ta.addEventListener('keyup', (e) => { if (/^(Arrow|Home|End|Page)/.test(e.key)) look(); });
     }
 
     loadingHtml(n) {
@@ -223,13 +267,22 @@ export class WorldStep {
             // Entries are grouped by kind, so the new one may land above the button: take the user to it.
             const n = this.el.querySelector(`#cs-l-${w.lore.length - 1}-comment`); n?.scrollIntoView({ block: 'center', behavior: 'smooth' }); n?.focus({ preventScroll: true }); n?.select();
         }
+        else if (act === 'ev') {
+            const e = w.lore[Number(btn.dataset.i)]; this.openEvidence(e);
+            const b = this.el.querySelector(`[data-cact="ev"][data-i="${btn.dataset.i}"]`); b?.focus({ preventScroll: true }); b?.closest('.cs-lore').scrollIntoView({ block: 'nearest' });
+        }
+        else if (act === 'ev-rest') { this.ev.all = !this.ev.all; this.render(); }
+        else if (act === 'ev-wide') {
+            const n = Number(btn.dataset.n); if (!this.ev.wide.delete(n)) this.ev.wide.add(n);
+            this.render(); this.el.querySelector(`[data-cact="ev-wide"][data-n="${n}"]`)?.focus({ preventScroll: true });
+        }
         else if (act === 'lore-del') { w.lore.splice(Number(btn.dataset.i), 1); w.edited = true; this.save(); this.render(); }
         else if (act === 'goto') this.el.querySelector(`#cs-step-${btn.dataset.n}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }
 
     onInput(t) {
         // Only the list is drawn again, never the box being typed in: that would break a Chinese input method.
-        if (t.dataset.lore === 'find') { this.find = t.value; this.el.querySelector('.cs-lorelist').innerHTML = this.listHtml(); return; }
+        if (t.dataset.lore === 'find') { this.find = t.value; this.el.querySelector('.cs-lorelist').innerHTML = this.listHtml(); this.watch(); return; }
         const e = this.w.lore[Number(t.dataset.lore)]; if (!e) return;
         this.w.edited = true;
         if (t.dataset.part === 'keys') e.keys = t.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);

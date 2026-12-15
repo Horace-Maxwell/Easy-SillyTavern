@@ -135,6 +135,8 @@ Switch the top of the panel to **From a book** and choose a novel, setting book 
 - merges the same person under different names, but never two people who share a form of address (少爷, 长老) or an office (宗主), and never a person with a place;
 - writes one entry per person, place, faction, item and event, from facts across the whole book, plus an overview and the rules of the world, and opens it in the World step to review, check and save.
 
+**Check it against the book.** In the World step, **Source** opens an entry beside the passages it was written from; click a sentence of the entry and the closest ones light up. On the book page, **Who is who** lists the names that were joined into one person, and people who may be the same, each with what the book says. Merge or split them, and only the entries this touches are written again; your edits to the others stay.
+
 **Start at** lets you skip to the volume you want to play in, so a very long novel need not be read from the first chapter. **Read up to** stops at a chapter, so nothing after the point where your roleplay starts gets into the lorebook. Before it starts, the page shows which model will read the book and how many calls it will take. A wrong key or an empty balance stops it at once with the reason; a part the service refuses (a content filter) can be skipped. The book stays on your computer; only the part being read is sent to your model.
 
 ## FAQ

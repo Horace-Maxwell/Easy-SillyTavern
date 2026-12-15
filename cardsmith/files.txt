@@ -13,4 +13,5 @@ world.js
 world-view.js
 book.js
 book-view.js
+names-view.js
 i18n.js
