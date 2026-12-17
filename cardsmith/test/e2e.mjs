@@ -197,6 +197,11 @@ try {
         await step('[data-cact="open"]').click();
         await page.waitForSelector('.cs-root .cs-lore');
         ok('a book becomes a lorebook through SillyTavern\'s connection', await page.locator('.cs-root .cs-lore').count() >= 3);
+        // The keyword trial reads SillyTavern's own scan settings: a new SillyTavern ships with recursive scan on.
+        await page.locator('.cs-root #cs-try-text').fill('沈砚在哪里');
+        await page.waitForFunction(() => /It is (on|off) in your SillyTavern/.test(document.querySelector('.cs-root .cs-try-out')?.textContent), null, { timeout: 5000 }).catch(() => {});
+        const tried = await page.locator('.cs-root .cs-try-out').innerText();
+        ok('the keyword trial reads SillyTavern\'s scan settings and finds the entry', /It is on in your SillyTavern/.test(tried) && /brings in [1-9]/.test(tried) && /budget is about \d+/.test(tried), tried.slice(0, 200));
         await step('[data-cact="save"]').click(); await idle();
         const bsaved = await page.evaluate(() => SillyTavern.getContext().extensionSettings.cardsmith.world.world.saved);
         const bdata = await page.evaluate(async (name) => SillyTavern.getContext().loadWorldInfo(name), bsaved?.book);

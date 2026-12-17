@@ -14,4 +14,8 @@ world-view.js
 book.js
 book-view.js
 names-view.js
+cover-view.js
+diff-view.js
+try-view.js
+review.js
 i18n.js

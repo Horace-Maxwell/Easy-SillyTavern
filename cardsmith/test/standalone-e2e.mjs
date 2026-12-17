@@ -145,6 +145,9 @@ try {
         await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 60000 });
         const said = await R('.cs-chapter').innerText();
         check(/[1-9]\d* dropped because the text did not back them/.test(said), 'notes whose quote is not in the book are dropped');
+        await page.waitForSelector('.cs-root #cs-cover .cs-cover i');
+        const nChapters = Number(said.match(/(\d+) chapters,/)?.[1]);
+        check(await R('#cs-cover .cs-cover i').count() === nChapters && /\d+ of \d+ chapters read/.test(await R('#cs-cover').innerText()), `the coverage report has a square per chapter (${nChapters})`);
         page.once('dialog', d => d.accept()); // the world draft from above is replaced
         await R('[data-cact="open"]').click();
         await page.waitForSelector('.cs-root .cs-lore');
@@ -156,6 +159,17 @@ try {
         const bl = Object.values(JSON.parse(fs.readFileSync(await bdl.path(), 'utf8')).entries ?? {});
         check(bl.some(e => e.constant && /雾气笼罩/.test(e.content)) && bl.some(e => !e.constant && e.matchWholeWords === false && e.key.includes('沈砚')), 'the downloaded lorebook has the overview and keyword entries for Chinese names');
         await idle();
+        // Try a message: which entries it brings in, and why.
+        await R('#cs-try-text').fill('我去钟楼找沈砚');
+        const tried = await R('.cs-try-out').innerText();
+        check(/brings in [1-9]/.test(tried) && await R('.cs-try-out [data-cact="try-go"]').filter({ hasText: '沈砚' }).count() === 1 && (await R('.cs-try-msg mark').allInnerTexts()).includes('沈砚'), 'a message shows the entries it brings in, with the keyword marked');
+        check(/A new SillyTavern has it on/.test(tried) && await R('#cs-try-rec').isChecked(), 'without SillyTavern, the trial uses the settings a new SillyTavern ships with');
+        await R('#cs-try-rec').uncheck();
+        check(!(await R('#cs-try-rec').isChecked()) && /tokens/.test(await R('.cs-try-out').innerText()), 'recursive scan can be switched off to try');
+        await R('.cs-try-out [data-cact="try-go"]').filter({ hasText: '沈砚' }).click();
+        check(/^cs-l-\d+-content$/.test(await page.evaluate(() => document.activeElement.id)), 'a name in the trial takes you to its entry');
+        await R('#cs-try-text').fill('今天天气不错');
+        check(/No keyword matches/.test(await R('.cs-try-out').innerText()), 'a message with no keyword says so');
         // The entry beside its source: the passage the quote came from, as the book has it.
         const entry = (name) => page.locator('.cs-root .cs-lore').filter({ has: page.locator(`input[data-part="comment"][value="${name}"]`) });
         await entry('沈砚').locator('[data-cact="ev"]').click();
@@ -178,14 +192,39 @@ try {
         await R('[data-cact="who-split"]').click(); await page.waitForSelector('.cs-root [data-cact="run"]');
         await page.reload(); await page.waitForSelector('.cs-root [data-cact="run"]');
         await R('[data-cact="run"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 60000 });
-        let asked = ''; page.once('dialog', d => { asked = d.message(); d.accept(); });
-        await R('[data-cact="open"]').click(); await page.waitForSelector('.cs-root .cs-lore');
+        await R('[data-cact="open"]').click(); await page.waitForSelector('.cs-root #cs-diff');
+        const asked = await R('#cs-diff').innerText();
+        check(/1 new, 1 rewritten, 0 gone/.test(asked) && /would undo your own edits/.test(asked) && await R('#cs-diff ins').count() > 0, `the changes are listed before anything is replaced (${asked.split('\n')[1]})`);
+        check(!(await R('#cs-diff-0').isChecked()) && await R('#cs-diff-1').isChecked(), 'a change that would undo an edit is not ticked; a new entry is');
+        await R('#cs-diff-0').check();
+        await R('[data-cact="diff-apply"]').click(); await page.waitForSelector('.cs-root [data-cact="diff-undo"]');
         const after = await page.locator('.cs-root .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value));
-        check(after.includes('沈砚') && after.includes('林晚') && /1 entries are replaced, 1 added and 0 removed/.test(asked), `the open lorebook gets the split entries (${asked})`);
+        check(after.includes('沈砚') && after.includes('林晚') && !/林晚的事是另一件/.test(await entry('沈砚').locator('textarea').inputValue()), 'the ticked changes are applied');
         check(/我自己改的/.test(await entry(other).locator('textarea').inputValue()), 'an edit to another entry is kept');
+        await R('[data-cact="diff-undo"]').click(); await page.waitForSelector('.cs-root #cs-diff');
+        check(!(await page.locator('.cs-root .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value))).includes('林晚'), 'undo puts the lorebook back and lists the changes again');
+        await R('[data-cact="diff-apply"]').click(); await page.waitForSelector('.cs-root [data-cact="diff-undo"]');
         await idle();
         await R('[data-cact="book"]').click();
         check(/Open the lorebook/.test(await R('.cs-chapter').innerText()), 'Back to the book returns to the finished book');
+        // Found, but without an entry: adding one writes only it, and it can be undone. This small book gives every
+        // record an entry, so one more record is put among those found.
+        await page.evaluate(() => new Promise((ok, no) => {
+            const o = indexedDB.open('cardsmith-books', 1); o.onerror = no;
+            o.onsuccess = () => {
+                const tx = o.result.transaction('kv', 'readwrite'); const st = tx.objectStore('kv'); const g = st.get('all');
+                g.onsuccess = () => { const all = g.result; all.push({ ...all[0], id: 999, name: '旧船坞', kind: 'place', aliases: [], facts: [{ ...all[0].facts[0], text: '旧船坞在盐场南边。' }], chunks: 1 }); st.put(all, 'all'); };
+                tx.oncomplete = () => { o.result.close(); ok(); };
+            };
+        }));
+        await page.reload(); await page.waitForSelector('.cs-root #cs-cover');
+        const adds = await R('[data-cact="cover-add"]').count();
+        check(adds > 0, `the coverage report lists what was found without an entry (${adds})`);
+        if (adds) {
+            await R('[data-cact="cover-add"]').first().click(); await page.waitForSelector('.cs-root [data-cact="run"]');
+            check(/1 entries are to be written again/.test(await R('.cs-chapter').innerText()), 'adding an entry writes only that one');
+            await R('[data-cact="who-undo"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]');
+        }
         // Progress saved by 1.4.1 was one value; a long lorebook is folded by kind and can be searched.
         const saved = (old) => page.evaluate((old) => new Promise((ok, no) => {
             const o = indexedDB.open('cardsmith-books', 1); o.onerror = no;
@@ -209,8 +248,9 @@ try {
         await page.reload(); await page.waitForSelector('.cs-root [data-cact="open"]');
         const done = await saved('');
         check(finished.parts === 0 && reading.parts === 1 && !reading.whole && done.parts === 0 && !done.whole, `the parts are dropped once used, and the older one-value progress is moved over (${JSON.stringify({ finished, reading, done })})`);
-        const yes = (d) => d.accept(); page.on('dialog', yes);
-        await R('[data-cact="open"]').click(); await page.waitForSelector('.cs-root #cs-lore-find'); page.off('dialog', yes);
+        await R('[data-cact="open"]').click(); await page.waitForSelector('.cs-root #cs-diff');
+        check(/30 new/.test(await R('#cs-diff').innerText()), 'another reading of the same book is matched by title, not replaced');
+        await R('[data-cact="diff-apply"]').click(); await page.waitForSelector('.cs-root #cs-lore-find');
         const folded = await R('.cs-lore').count();
         await R('[data-cact="fold"][data-type="item"]').click();
         check(await R('.cs-lore').count() >= folded + 30, 'a long lorebook is folded by kind, and a kind opens');

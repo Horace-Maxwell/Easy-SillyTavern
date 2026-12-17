@@ -752,25 +752,6 @@ export function repick(all, picked, changed, { chunks }) {
     });
 }
 
-/**
- * The lorebook the user has open, brought up to date after entries were written again: what was rewritten since
- * round `rev` replaces the old entry or is added, entries whose record is gone go, and everything else stays as the
- * user left it: edits, removed entries and entries of their own. alive: the records that still exist.
- */
-export function updateLore(mine, next, rev, alive) {
-    const fresh = new Map(next.filter(e => e.src !== undefined && e.rev > rev).map(e => [e.src, e]));
-    const n = { added: 0, replaced: 0, removed: 0 };
-    const lore = mine.flatMap(e => {
-        if (e.src === undefined) return [e];
-        const f = fresh.get(e.src);
-        if (f) { fresh.delete(e.src); n.replaced++; return [f]; }
-        if (!alive.has(e.src)) { n.removed++; return []; }
-        return [e];
-    });
-    for (const e of fresh.values()) { lore.push(e); n.added++; }
-    return { lore, ...n };
-}
-
 // ---------- the entry beside its source ----------
 
 /** The quote at [a, z] with the text around it, cut where a sentence starts or ends. */
@@ -949,11 +930,12 @@ export function readOverview(raw) {
 /**
  * Everything -> Cardsmith's world entries ({type, comment, keys, content, constant}), ready for the World step
  * (review, checks, save). Records the model wrote nothing for are left out. src: the record an entry was written
- * from; rev: which round of writing it comes from (revs: {record id: round}), see updateLore.
+ * from; rev: which round of writing it comes from (revs: {record id: round}), see diffLore in review.js.
  */
 export function bookLore({ title, overview, rules = [], recs, written, keys, revs = {} }) {
-    const lore = [{ type: 'overview', comment: title || 'Overview', keys: [], content: overview, constant: true }];
-    for (const r of rules) lore.push({ type: 'rule', comment: r.title || 'Rule', keys: [], content: r.content, constant: true });
+    // book: made from the book, so reading it again may replace them (see diffLore); records' entries have src for that.
+    const lore = [{ type: 'overview', comment: title || 'Overview', keys: [], content: overview, constant: true, book: true }];
+    for (const r of rules) lore.push({ type: 'rule', comment: r.title || 'Rule', keys: [], content: r.content, constant: true, book: true });
     const always = new Set(rules.map(r => squash(r.title)).filter(Boolean));
     // Pieces of the text that the rules have too: two characters of Chinese say a lot, two letters nothing.
     const pieces = (text, n) => { const s = squash(text); return new Set(Array.from({ length: Math.max(0, s.length - n + 1) }, (_, i) => s.slice(i, i + n))); };

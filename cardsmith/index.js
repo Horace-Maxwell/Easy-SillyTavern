@@ -7,7 +7,6 @@ import { suggestPrompt, fillPrompt, askJson, readItems, readAnswers } from './mo
 import { CardStep } from './card-view.js';
 import { WorldStep } from './world-view.js';
 import { BookStep } from './book-view.js';
-import { updateLore } from './book.js';
 import { t, setLang, onLang, errText, chName, chSub, chOut, qLabel, qHint } from './i18n.js';
 
 const CARD = 10; // the step after the 10 chapters
@@ -132,15 +131,16 @@ class StoryBible {
     /** "From a book" is done: put its lorebook into the world draft and open the World step on it. */
     openBookWorld({ name, lore, title, id, rev, alive }) {
         const w = this.s.world; const open = () => { this.s.kind = 'book'; this.setKind('world'); };
-        // The same book's lorebook is open already: bring in only what was written again, and keep the user's edits.
-        if (id && w.world?.bookId === id && w.world.lore.length) {
-            if (w.world.bookRev === rev) { open(); return; }
-            const { lore: next, ...n } = updateLore(w.world.lore, lore, w.world.bookRev, alive);
-            if (w.world.edited && !window.confirm(t('book.updateWorld', n))) return;
-            Object.assign(w.world, { lore: structuredClone(next), bookRev: rev }); w.chapter = CARD;
-            open(); this.status(esc(t('book.updated', n))); return;
+        const old = w.world;
+        // A lorebook from this book is open already, from this reading (names were merged or split since) or an
+        // earlier one: list what would change, for the user to tick, instead of replacing their edits.
+        if (old?.lore?.length && old.source === 'book' && ((id && old.bookId === id) || old.book === title)) {
+            const same = Boolean(id) && old.bookId === id;
+            if (same && old.bookRev === rev) { open(); return; }
+            old.pending = { lore: structuredClone(lore), id, rev, title, same, since: old.bookRev ?? 0, alive: [...alive] };
+            w.chapter = CARD; open(); return;
         }
-        if (w.world?.lore?.length && !window.confirm(t('book.replaceWorld', { name: w.name || t('unnamed.world') }))) return;
+        if (old?.lore?.length && !window.confirm(t('book.replaceWorld', { name: w.name || t('unnamed.world') }))) return;
         this.s.world = { ...structuredClone(DEFAULTS.world), name, chapter: CARD, world: { lore: structuredClone(lore), saved: null, edited: false, source: 'book', book: title, bookId: id, bookRev: rev } };
         open();
     }
@@ -460,7 +460,7 @@ class StoryBible {
             clearTimeout(this._idle);
             // While a Chinese input method is choosing a word, nothing may be drawn again: that would throw the word away.
             const composing = e.type === 'input' && e.isComposing;
-            if (t.dataset.lore === 'find') { if (!composing) this.cardStep.onInput(t); return; } // searching changes nothing to check
+            if (t.dataset.lore === 'find' || t.dataset.lore === 'try') { if (!composing) this.cardStep.onInput(t); return; } // searching and trying change nothing to check
             this.cardStep.onInput(t);
             if (composing) return;
             this._idle = setTimeout(() => this.cardStep.onIdle(), 900);

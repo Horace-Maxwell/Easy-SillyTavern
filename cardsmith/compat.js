@@ -98,6 +98,19 @@ export async function saveCard({ name, fields, creatorNotes, lore, cardsmith }) 
     return { name, avatar, book };
 }
 
+/**
+ * SillyTavern's World Info scan settings, for the keyword trial: recursive scan, whole words, case, recursion steps,
+ * and the budget (a share of the context). null in the standalone page, or when SillyTavern does not export them.
+ */
+export async function scanSettings() {
+    if (alone()) return null;
+    try {
+        const wi = await import('/scripts/world-info.js');
+        if (typeof wi.world_info_recursive !== 'boolean') return null;
+        return { recursive: wi.world_info_recursive, wholeWords: Boolean(wi.world_info_match_whole_words), caseSensitive: Boolean(wi.world_info_case_sensitive), maxSteps: Number(wi.world_info_max_recursion_steps) || 0, budget: Number(wi.world_info_budget) || 25 };
+    } catch { return null; }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Stage 3: driving a playtest. These functions are not on getContext(), so they are imported
 // directly and checked first; if any is missing the playtest is switched off, card writing still works.

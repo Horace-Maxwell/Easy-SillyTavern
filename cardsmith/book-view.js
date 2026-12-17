@@ -4,6 +4,7 @@
 import { askJson } from './model.js';
 import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, aliasCandidates, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore, shownFacts, closestFacts, excerpt } from './book.js';
 import { NamesView } from './names-view.js';
+import { CoverView } from './cover-view.js';
 import { t, errText } from './i18n.js';
 
 const ctx = () => SillyTavern.getContext();
@@ -108,6 +109,7 @@ export class BookStep {
         this.notice = '';
         this.loaded = false;
         this.names = new NamesView(this);
+        this.cover = new CoverView(this);
     }
     get d() { return this.b.d; }
 
@@ -158,6 +160,7 @@ export class BookStep {
             </header>
             ${!s ? this.pickHtml() : this.bookHtml(s, busy)}
             ${this.notice ? `<p class="cs-notice" role="alert">${this.notice}</p>` : ''}
+            ${s && !busy ? this.cover.html(s, busy) : ''}
             ${s && !busy ? this.names.html(s, busy) : ''}`;
     }
 
@@ -404,8 +407,18 @@ export class BookStep {
         // Only the parts that failed: parts not read yet are still read.
         const todo = s.todo.filter(id => !s.failed?.[id]);
         if (!todo.length) return;
+        // Kept, with why they failed, for the coverage report.
+        s.skipped = { ...s.skipped, ...Object.fromEntries(s.todo.filter(id => s.failed?.[id]).map(id => [id, s.failed[id]])) };
         s.todo = todo; s.failed = {};
         await storeState(s); this.run();
+    }
+
+    /** Write the entries the model left out again; the lorebook open in the World step gets them as changes to look over. */
+    async retry() {
+        const s = this.state; if (this.working || s?.stage !== 'done') return;
+        const ids = s.recs.filter(r => !s.written[r.id]).map(r => r.id); if (!ids.length) return;
+        s.rev = (s.rev ?? 0) + 1; s.revs = { ...s.revs }; for (const id of ids) s.revs[id] = s.rev;
+        s.stage = 'write'; await storeState(s); this.run();
     }
 
     async forget() {
@@ -423,6 +436,7 @@ export class BookStep {
     onClick(btn) {
         const act = btn.dataset.cact;
         if (act.startsWith('who-')) this.names.onClick(btn);
+        else if (act.startsWith('cover-')) this.cover.onClick(btn);
         else if (act === 'run') this.run();
         else if (act === 'stop') this.ctl?.abort();
         else if (act === 'skip') this.skip();
