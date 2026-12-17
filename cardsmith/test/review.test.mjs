@@ -40,6 +40,10 @@ test('coverage: chapters read, skipped and outside the range, gaps, and what has
     assert.equal(c.dropped, 4); assert.equal(c.read, 3);
     const noSkip = coverage({ ...s, skipped: {} }, all);
     assert.deepEqual(noSkip.gaps, [2], 'a long chapter that was read and gave nothing');
+    const after = coverage({ ...s, skipped: {}, chapters: chapters.map((c, i) => (i === 2 ? { ...c, title: '后记' } : c)) }, all);
+    assert.deepEqual(after.gaps, [], 'an afterword with nothing noted is no gap');
+    const short = coverage({ ...s, skipped: {}, chapters: chapters.map((c, i) => (i === 2 ? { ...c, end: c.start + 900 } : c)) }, all);
+    assert.deepEqual(short.gaps, [], 'nine hundred characters of Chinese with nothing noted says little');
     assert.deepEqual(coverage({ ...s, skipped: {} }, null).gaps, [], 'a book read by 1.4: nothing is known per chapter');
 });
 
@@ -61,7 +65,7 @@ test('reading again with names merged or split: matched by record, edits are not
         E('贺九', '不变', { src: 3, rev: 0 }),
         E('林晚', '拆出来的', { src: 9, rev: 1 }),
     ];
-    const changes = diffLore(mine, next, { same: true, rev: 0, alive: new Set([1, 2, 3, 9]) });
+    const changes = diffLore(mine, next, { same: true, rev: 0 });
     assert.deepEqual(changes.map(c => [c.kind, (c.old ?? c.new).comment, c.on]), [
         ['change', '沈砚秋', true], ['change', '裴照川', false], ['remove', '陆掌柜', true], ['add', '林晚', true],
     ]);
@@ -96,6 +100,53 @@ test('a new reading of the same book: matched by title; the user\'s own entries 
     changes.find(c => c.kind === 'remove').on = false;
     const lore = applyDiff(mine, changes);
     assert.deepEqual(lore.map(e => e.comment), ['灯河渡', '灯规', '沈 砚秋', '裴照川', '贺九', '我自己加的', '林晚']);
+    const kept = lore.find(e => e.comment === '贺九');
+    assert.ok(kept.src === undefined && kept.book === true, 'kept although the new reading has no record of it: no old record id left on it');
+});
+
+test('kept as it is, a lorebook answers to the new reading: the next comparison does not go by old record ids', () => {
+    const mine = [E('沈砚秋', '我改过的', { src: 1, rev: 0, mine: true }), E('裴照川', '旧的', { src: 2, rev: 0 }), E('贺九', '没再读到', { src: 3, rev: 0 })];
+    const next = [E('沈砚秋', '新的', { src: 7, rev: 0 }), E('裴照川', '新的', { src: 1, rev: 0 })];
+    const kept = applyDiff(mine, diffLore(mine, next).map(c => ({ ...c, on: false })));
+    assert.deepEqual(kept.map(e => [e.comment, e.content, e.src]), [['沈砚秋', '我改过的', 7], ['裴照川', '旧的', 1], ['贺九', '没再读到', undefined]]);
+    assert.equal(mine[0].src, 1, 'the lorebook given is not changed');
+    // Names merged in that reading: record 1 (裴照川) rewritten. Only 裴照川 is offered, never 沈砚秋.
+    const later = diffLore(kept, [E('沈砚秋', '新的', { src: 7, rev: 0 }), E('裴照川', '合并后的', { src: 1, rev: 1 })], { same: true, rev: 0 });
+    assert.deepEqual(later.map(c => [c.kind, c.old.comment]), [['change', '裴照川']]);
+});
+
+test('reading again: kind and always-on edits are the user\'s too, and their own entries are never matched', () => {
+    const mine = [
+        E('灯塔', '同样的', { src: 1, type: 'place', mine: true }), // the user made the person a place
+        E('旧船坞', '我自己写的'), // the user's own, with a title the book now has too
+        E('潮信', '同样的', { src: 2, constant: true, mine: true }), // ticked always on
+    ];
+    const next = [E('灯塔', '同样的', { src: 11 }), E('旧船坞', '书里的', { src: 12 }), E('潮信', '同样的', { src: 13 })];
+    const changes = diffLore(mine, next);
+    assert.deepEqual(changes.map(c => [c.kind, (c.old ?? c.new).comment, c.on, Boolean(c.quiet)]), [
+        ['change', '灯塔', false, false], ['change', '潮信', false, false], ['add', '旧船坞', true, false],
+    ]);
+    const lore = applyDiff(mine, changes);
+    assert.deepEqual(lore.map(e => [e.comment, e.type, Boolean(e.constant), e.src]), [
+        ['灯塔', 'place', false, 11], ['旧船坞', 'person', false, undefined], ['潮信', 'person', true, 13], ['旧船坞', 'person', false, 12],
+    ]);
+    const one = [E('灯塔', 'x', { src: 1, order: 5 })];
+    const quiet = applyDiff(one, diffLore(one, [E('灯塔', 'x', { src: 9, order: 140 })]));
+    assert.deepEqual([quiet[0].src, quiet[0].order], [9, 5], 'only the record id changes when nothing else did');
+});
+
+test('reading again: a person and a place of one name each find their own, and a new name for the same one is a rewrite', () => {
+    const mine = [E('林家', '林家人', { src: 1 }), E('林家', '林家宅子', { src: 2, type: 'place' }), E('沈砚秋', '旧的', { src: 3, keys: ['沈砚秋', '阿砚'] })];
+    const next = [E('林家', '林家宅子，新', { src: 12, type: 'place' }), E('林家', '林家人', { src: 11 }), E('阿砚', '新的', { src: 13, keys: ['阿砚', '沈砚秋'] })];
+    const changes = diffLore(mine, next);
+    assert.deepEqual(changes.filter(c => !c.quiet).map(c => [c.kind, c.old?.comment, c.new?.comment]), [['change', '林家', '林家'], ['change', '沈砚秋', '阿砚']]);
+    assert.equal(changes.find(c => c.old === mine[1]).new.src, 12);
+});
+
+test('names merged or split: an entry goes when its record has none any more, not while it waits to be written', () => {
+    const mine = [E('沈砚秋', '一', { src: 1, rev: 0 }), E('林晚', '二', { src: 2, rev: 0 }), E('贺九', '三', { src: 3, rev: 0 })];
+    const next = [E('沈砚秋', '一', { src: 1, rev: 0 })]; // 2 is a record still, but has no keyword left; 3 failed to be written
+    assert.deepEqual(diffLore(mine, next, { same: true, rev: 0, waiting: new Set([3]) }).map(c => [c.kind, c.old.comment]), [['remove', '林晚']]);
 });
 
 test('word diff: characters in Chinese, words in English', () => {
@@ -138,6 +189,10 @@ test('a message brings in entries, and with recursive scan they bring in more', 
     assert.deepEqual(simulate(lore, '今天天气不错').hits, []);
     const pulled = simulate([{ type: 'place', comment: 'A', keys: ['a'], content: 'see b' }, { type: 'place', comment: 'B', keys: ['b'], content: '', noPull: true }], 'a', { recursive: true });
     assert.deepEqual(pulled.hits.map(h => h.i), [0], 'an entry marked noPull is never brought in by another');
+    assert.deepEqual(simulate(lore, '阿砚在哪').heldHits, [], 'a secret is only named by its own keyword');
+    assert.deepEqual(simulate(lore, '沈砚秋在哪').heldHits, [{ i: 4, key: '沈砚秋' }], 'a secret named in the message: it comes after the eighth message');
+    const always = [{ type: 'place', comment: '灯河渡', keys: ['灯河渡'], content: '沈砚秋看灯。', constant: true }, lore[2]];
+    assert.deepEqual(simulate(always, '你好', { recursive: true }).hits.map(h => [h.i, h.by]), [[1, 0]], 'an always-on place brings in its people every turn');
     const chain = [0, 1, 2, 3].map(i => ({ type: 'place', comment: `P${i}`, keys: [`k${i}`], content: `k${i + 1}` }));
     assert.equal(simulate(chain, 'k0', { recursive: true, maxSteps: 2 }).hits.length, 3, 'the recursion step limit holds');
 });
@@ -145,4 +200,6 @@ test('a message brings in entries, and with recursive scan they bring in more', 
 test('the keywords that matched are marked in the message', () => {
     assert.deepEqual(keySpans('我想去灯河渡找阿砚', ['灯河渡', '阿砚', '河渡']), [[3, 6], [7, 9]]);
     assert.deepEqual(keySpans('The Ark and the ark', ['ark']), [[4, 7], [16, 19]]);
+    assert.deepEqual(keySpans('In the dark room, the Ark', ['ark'], { wholeWords: true }), [[22, 25]], 'with whole words, not inside "dark"');
+    assert.deepEqual(keySpans('In the dark room', ['ark']), [[8, 11]]);
 });

@@ -231,6 +231,8 @@ export class WorldStep {
     async book() { return worldBook(this.w.lore, await entryTemplate(), { name: this.w.saved?.book || this.name }); }
 
     saveIt() {
+        // Saving now would save the lorebook without the changes listed above, which the user may not have seen.
+        if (this.w.pending) { this.notice = `<span class="cs-error">${t('diff.first')}</span>`; this.render(); this.el.querySelector('#cs-diff')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
         return this.run(t('run.saving'), async (_signal, step) => {
             step(t(alone() ? 'run.file' : 'run.createLore'));
             const keepName = !alone() && this.w.saved?.book; // saving again updates the same lorebook
@@ -272,7 +274,7 @@ export class WorldStep {
         }
         else if (act === 'lore-add') {
             this.find = ''; this.unfolded.add('custom');
-            w.lore.push({ type: 'custom', comment: t('lore.new'), keys: [], content: '', constant: false }); w.edited = true; this.save(); this.render();
+            w.lore.push({ type: 'custom', comment: t('lore.new'), keys: [], content: '', constant: false }); this.touched(); this.save(); this.render();
             // Entries are grouped by kind, so the new one may land above the button: take the user to it.
             const n = this.el.querySelector(`#cs-l-${w.lore.length - 1}-comment`); n?.scrollIntoView({ block: 'center', behavior: 'smooth' }); n?.focus({ preventScroll: true }); n?.select();
         }
@@ -285,7 +287,7 @@ export class WorldStep {
             const n = Number(btn.dataset.n); if (!this.ev.wide.delete(n)) this.ev.wide.add(n);
             this.render(); this.el.querySelector(`[data-cact="ev-wide"][data-n="${n}"]`)?.focus({ preventScroll: true });
         }
-        else if (act === 'lore-del') { w.lore.splice(Number(btn.dataset.i), 1); w.edited = true; this.save(); this.render(); }
+        else if (act === 'lore-del') { w.lore.splice(Number(btn.dataset.i), 1); this.touched(); this.save(); this.render(); }
         else if (act === 'goto') this.el.querySelector(`#cs-step-${btn.dataset.n}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }
 
@@ -295,9 +297,9 @@ export class WorldStep {
         if (t.dataset.lore === 'try' || t.dataset.lore === 'try-rec') { this.trial.onInput(t); return; }
         if (t.dataset.lore === 'diff') { this.diff.onInput(t); return; }
         const e = this.w.lore[Number(t.dataset.lore)]; if (!e) return;
-        this.w.edited = true; if (this.w.undoDiff) this.w.undoDiff.dirty = true;
+        this.touched();
         // Edited by hand: reading the book again does not overwrite it unless the user ticks that change.
-        if (['content', 'keys', 'comment'].includes(t.dataset.part)) e.mine = true;
+        e.mine = true;
         if (t.dataset.part === 'keys') e.keys = t.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
         else if (t.dataset.part === 'constant') { e.constant = t.checked; this.save(); this.render(); return; }
         else if (t.dataset.part === 'type') {
@@ -313,6 +315,9 @@ export class WorldStep {
         else e[t.dataset.part] = t.value;
         this.save();
     }
+
+    /** The lorebook was changed by hand: an undo of the book's changes would take this back too. */
+    touched() { this.w.edited = true; if (this.w.undoDiff) this.w.undoDiff.dirty = true; this.diff.forget(); }
 
     onIdle() { if (this.w.lore.length) this.render(); }
 }

@@ -13,16 +13,19 @@ export class DiffView {
     changes() {
         const p = this.w.pending;
         if (this.c?.for !== p || this.c.lore !== this.w.lore) {
-            const all = diffLore(this.w.lore, p.lore, { same: p.same, rev: p.since, alive: new Set(p.alive) });
+            const all = diffLore(this.w.lore, p.lore, { same: p.same, rev: p.since, waiting: new Set(p.waiting ?? []) });
             this.c = { for: p, lore: this.w.lore, all, list: all.filter(c => !c.quiet) };
         }
         return this.c.list;
     }
 
+    /** The entries were edited by hand: work the changes out again, so a tick never stands for an edit just made. */
+    forget() { this.c = null; }
+
     html(busy) {
         const w = this.w; const off = busy ? 'disabled' : '';
         if (!w.pending) {
-            return w.undoDiff ? `<p class="cs-notice" role="status">${t('diff.applied', w.undoDiff.n)} <button class="cs-link" data-cact="diff-undo" ${off}>${t('diff.undo')}</button></p>` : '';
+            return w.undoDiff ? `<p class="cs-notice" role="status">${w.undoDiff.drop ? t('diff.dropped') : t('diff.applied', w.undoDiff.n)} <button class="cs-link" data-cact="diff-undo" ${off}>${t('diff.undo')}</button></p>` : '';
         }
         const list = this.changes(); const n = { add: 0, change: 0, remove: 0 }; for (const c of list) n[c.kind]++;
         const edited = list.filter(c => c.old?.mine).length;
@@ -63,13 +66,14 @@ export class DiffView {
         const list = this.changes();
         if (act === 'diff-all') { const on = !list.every(c => c.on); for (const c of list) c.on = on; }
         else if (act === 'diff-apply' || act === 'diff-drop') {
-            const p = w.pending; const take = act === 'diff-apply' ? this.c.all : [];
+            const p = w.pending; const drop = act === 'diff-drop';
+            // Kept as it is, the lorebook still answers to this reading (applyDiff points its entries at it): the next
+            // change is measured from here.
+            const take = drop ? this.c.all.map(c => ({ ...c, on: false })) : this.c.all;
             const n = { add: 0, change: 0, remove: 0 }; for (const c of take) if (c.on && !c.quiet) n[c.kind]++;
-            w.undoDiff = { was: { lore: w.lore, bookId: w.bookId, bookRev: w.bookRev, book: w.book, pending: p }, n, dirty: false };
-            // Kept as it is, the lorebook still answers to this reading: the next change is measured from here.
+            w.undoDiff = { was: structuredClone({ lore: w.lore, bookId: w.bookId, bookRev: w.bookRev, book: w.book, pending: p, edited: w.edited }), n, drop, dirty: false };
             w.lore = applyDiff(w.lore, take); Object.assign(w, { bookId: p.id, bookRev: p.rev, book: p.title }); delete w.pending;
-            if (act === 'diff-drop') delete w.undoDiff;
-            else if (take.some(c => c.on)) w.edited = true;
+            if (take.some(c => c.on && !c.quiet)) w.edited = true;
             this.c = null; this.ws.save();
         }
         this.ws.render();

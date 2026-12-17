@@ -187,8 +187,8 @@ try {
         check(/沈砚 is also 林晚|林晚 is also 沈砚/.test(await R('#cs-who').innerText()) && await R('#cs-who mark').count() > 0, 'a doubtful join is listed with what the book says');
         await R('[data-cact="who-split"]').click();
         await page.waitForSelector('.cs-root [data-cact="run"]');
-        check(/2 entries are to be written again/.test(await R('.cs-chapter').innerText()) && await R('[data-cact="who-merge"]').count() === 0, 'after a split only those two are to be written again, and it is not asked again');
-        await R('[data-cact="who-undo"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]');
+        check(/Entries waiting to be written: 2/.test(await R('.cs-chapter').innerText()) && await R('[data-cact="who-merge"]').count() === 0, 'after a split only those two are to be written again, and it is not asked again');
+        await R('#cs-who [data-cact="who-undo"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]');
         await R('[data-cact="who-split"]').click(); await page.waitForSelector('.cs-root [data-cact="run"]');
         await page.reload(); await page.waitForSelector('.cs-root [data-cact="run"]');
         await R('[data-cact="run"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 60000 });
@@ -203,6 +203,12 @@ try {
         check(/我自己改的/.test(await entry(other).locator('textarea').inputValue()), 'an edit to another entry is kept');
         await R('[data-cact="diff-undo"]').click(); await page.waitForSelector('.cs-root #cs-diff');
         check(!(await page.locator('.cs-root .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value))).includes('林晚'), 'undo puts the lorebook back and lists the changes again');
+        check(!(await R('#cs-diff-0').isChecked()), 'the edit that undo brought back is still the user\'s: not ticked again');
+        await R('[data-cact="save"]').click();
+        check(/First choose what to do with the changes/.test(await R('.cs-chapter').innerText()), 'saving waits until the changes are decided');
+        await R('[data-cact="diff-drop"]').click(); await page.waitForSelector('.cs-root [data-cact="diff-undo"]');
+        check(/kept as it is/.test(await R('.cs-chapter').innerText()), 'keeping the lorebook as it is can be undone too');
+        await R('[data-cact="diff-undo"]').click(); await page.waitForSelector('.cs-root #cs-diff');
         await R('[data-cact="diff-apply"]').click(); await page.waitForSelector('.cs-root [data-cact="diff-undo"]');
         await idle();
         await R('[data-cact="book"]').click();
@@ -221,9 +227,12 @@ try {
         const adds = await R('[data-cact="cover-add"]').count();
         check(adds > 0, `the coverage report lists what was found without an entry (${adds})`);
         if (adds) {
+            const added = await R('[data-cact="cover-add"]').first().getAttribute('data-id');
             await R('[data-cact="cover-add"]').first().click(); await page.waitForSelector('.cs-root [data-cact="run"]');
-            check(/1 entries are to be written again/.test(await R('.cs-chapter').innerText()), 'adding an entry writes only that one');
-            await R('[data-cact="who-undo"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]');
+            check(/Entries waiting to be written: 1/.test(await R('.cs-chapter').innerText()), 'adding an entry writes only that one');
+            const cover = { undo: await R('#cs-cover [data-cact="who-undo"]').count(), still: await R(`#cs-cover [data-cact="cover-add"][data-id="${added}"]`).count() };
+            check(cover.undo === 1 && cover.still === 0, `the coverage report stays, with an undo, and the one added has left the list (${JSON.stringify(cover)})`);
+            await R('#cs-cover [data-cact="who-undo"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]');
         }
         // Progress saved by 1.4.1 was one value; a long lorebook is folded by kind and can be searched.
         const saved = (old) => page.evaluate((old) => new Promise((ok, no) => {

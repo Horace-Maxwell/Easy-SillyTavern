@@ -430,7 +430,7 @@ export class BookStep {
 
     open() {
         const s = this.state; if (s?.stage !== 'done') return;
-        this.b.openBookWorld({ name: this.d.name?.trim() || s.title, lore: s.lore, title: s.title, id: s.id, rev: s.rev ?? 0, alive: new Set(s.recs.map(r => r.id)) });
+        this.b.openBookWorld({ name: this.d.name?.trim() || s.title, lore: s.lore, title: s.title, id: s.id, rev: s.rev ?? 0, waiting: s.recs.filter(r => !s.written?.[r.id]).map(r => r.id) });
     }
 
     onClick(btn) {

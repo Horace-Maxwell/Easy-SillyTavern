@@ -129,7 +129,7 @@ class StoryBible {
     }
 
     /** "From a book" is done: put its lorebook into the world draft and open the World step on it. */
-    openBookWorld({ name, lore, title, id, rev, alive }) {
+    openBookWorld({ name, lore, title, id, rev, waiting = [] }) {
         const w = this.s.world; const open = () => { this.s.kind = 'book'; this.setKind('world'); };
         const old = w.world;
         // A lorebook from this book is open already, from this reading (names were merged or split since) or an
@@ -137,7 +137,7 @@ class StoryBible {
         if (old?.lore?.length && old.source === 'book' && ((id && old.bookId === id) || old.book === title)) {
             const same = Boolean(id) && old.bookId === id;
             if (same && old.bookRev === rev) { open(); return; }
-            old.pending = { lore: structuredClone(lore), id, rev, title, same, since: old.bookRev ?? 0, alive: [...alive] };
+            old.pending = { lore: structuredClone(lore), id, rev, title, same, since: old.bookRev ?? 0, waiting: [...waiting] };
             w.chapter = CARD; open(); return;
         }
         if (old?.lore?.length && !window.confirm(t('book.replaceWorld', { name: w.name || t('unnamed.world') }))) return;

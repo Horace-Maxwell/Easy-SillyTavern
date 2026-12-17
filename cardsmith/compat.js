@@ -107,7 +107,7 @@ export async function scanSettings() {
     try {
         const wi = await import('/scripts/world-info.js');
         if (typeof wi.world_info_recursive !== 'boolean') return null;
-        return { recursive: wi.world_info_recursive, wholeWords: Boolean(wi.world_info_match_whole_words), caseSensitive: Boolean(wi.world_info_case_sensitive), maxSteps: Number(wi.world_info_max_recursion_steps) || 0, budget: Number(wi.world_info_budget) || 25 };
+        return { recursive: wi.world_info_recursive, wholeWords: Boolean(wi.world_info_match_whole_words), caseSensitive: Boolean(wi.world_info_case_sensitive), maxSteps: Number(wi.world_info_max_recursion_steps) || 0, budget: Number(wi.world_info_budget) || 25, cap: Number(wi.world_info_budget_cap) || 0 };
     } catch { return null; }
 }
 

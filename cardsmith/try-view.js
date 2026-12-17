@@ -2,6 +2,7 @@
 // what brought each one in, and roughly how many tokens that costs. Nothing is sent to a model.
 import { simulate, keySpans } from './review.js';
 import { scanSettings } from './compat.js';
+import { entryFlags } from './world.js';
 import { t } from './i18n.js';
 
 const ctx = () => SillyTavern.getContext();
@@ -23,7 +24,7 @@ export class TryView {
      * SillyTavern (the standalone page), those a new SillyTavern ships with (default/content/settings.json).
      */
     opts() {
-        const st = this.st ?? { recursive: true, wholeWords: true, caseSensitive: false, maxSteps: 0, budget: null };
+        const st = this.st ?? { recursive: true, wholeWords: true, caseSensitive: false, maxSteps: 0, budget: null, cap: 0 };
         return { ...st, recursive: this.recursive ?? st.recursive };
     }
 
@@ -32,9 +33,15 @@ export class TryView {
         return `<section class="cs-step" id="cs-try">
             <h4>${t('try.head')}</h4>
             <p class="cs-dim">${t('try.help')}</p>
-            <textarea class="text_pole" rows="2" id="cs-try-text" data-lore="try" placeholder="${t('try.ph')}" aria-label="${t('try.head')}">${esc(this.text)}</textarea>
+            <textarea class="text_pole" rows="2" id="cs-try-text" data-lore="try" placeholder="${esc(this.example())}" aria-label="${t('try.head')}">${esc(this.text)}</textarea>
             <div class="cs-try-out" aria-live="polite">${this.resultHtml()}</div>
         </section>`;
+    }
+
+    /** An example in the user's own book: two of its keywords, so trying it shows a match. */
+    example() {
+        const keys = this.w.lore.filter(e => !e.constant && e.keys?.length && !entryFlags(e).delay).map(e => e.keys[0]);
+        return keys.length >= 2 ? t('try.phKeys', { a: keys[0], b: keys[1] }) : t('try.ph');
     }
 
     resultHtml() {
@@ -45,17 +52,22 @@ export class TryView {
         const direct = r.hits.filter(h => h.by === null); const pulled = r.hits.filter(h => h.by !== null);
         // With recursive scan off, what it would add: the places that bring in their people.
         const more = o.recursive ? [] : simulate(lore, this.text, { ...o, recursive: true }).hits.filter(h => h.by !== null);
-        const ctxSize = Number(ctx().maxContext) || 0; const budget = st?.budget && ctxSize ? Math.round(ctxSize * st.budget / 100) : 0;
+        // SillyTavern's budget: a share of the context, and no more than the cap when one is set.
+        const ctxSize = Number(ctx().maxContext) || 0; const share = st?.budget && ctxSize ? Math.round(ctxSize * st.budget / 100) : 0;
+        const budget = share && st.cap > 0 ? Math.min(share, st.cap) : share;
+        // Trying recursive scan the other way than SillyTavern has it: say that this changes nothing there.
+        const note = !st ? t('try.stUnknown') : o.recursive === st.recursive ? t(st.recursive ? 'try.stOn' : 'try.stOff') : t(o.recursive ? 'try.previewOn' : 'try.previewOff');
         const spans = keySpans(this.text, direct.map(h => h.key), o); let at = 0; let marked = '';
         for (const [a, z] of spans) { marked += `${esc(this.text.slice(at, a))}<mark>${esc(this.text.slice(a, z))}</mark>`; at = z; }
         marked += esc(this.text.slice(at));
         return `<label class="cs-toggle"><input type="checkbox" id="cs-try-rec" data-lore="try-rec" ${o.recursive ? 'checked' : ''}> ${t('try.recursive')}</label>
-            <span class="cs-dim">${st ? t(st.recursive ? 'try.stOn' : 'try.stOff') : t('try.stUnknown')}</span>
+            <span class="cs-dim">${note}</span>
             ${this.text.trim() ? `${spans.length ? `<p class="cs-try-msg">${marked}</p>` : ''}
                 ${direct.length ? `<p>${t('try.direct', { n: direct.length })}</p><ul class="cs-try-list">${direct.map(h => `<li>${name(h.i)} ${chip(h.key)}</li>`).join('')}</ul>` : `<p>${t('try.noHit')}</p>`}
                 ${pulled.length ? `<p>${t('try.pulled', { n: pulled.length })}</p><ul class="cs-try-list">${pulled.map(h => `<li>${name(h.i)} <span class="cs-dim">${t('try.by', { by: esc(lore[h.by].comment) })}</span> ${chip(h.key)}</li>`).join('')}</ul>` : ''}
                 ${more.length ? `<p class="cs-dim">${t('try.wouldPull', { names: esc(more.map(h => lore[h.i].comment).join(t('book.sep'))) })}</p>` : ''}` : ''}
-            <p class="cs-dim">${t('try.always', { n: r.always.length })}${r.held.length ? ` ${t('try.held', { names: esc(r.held.map(i => lore[i].comment).join(t('book.sep'))) })}` : ''}
+            ${r.heldHits.length ? `<p>${t('try.heldHit', { n: r.heldHits.length })}</p><ul class="cs-try-list">${r.heldHits.map(h => `<li>${name(h.i)} ${chip(h.key)}</li>`).join('')}</ul>` : ''}
+            <p class="cs-dim">${t('try.always', { n: r.always.length })}${r.held.length > r.heldHits.length ? ` ${t('try.held', { names: esc(r.held.filter(i => !r.heldHits.some(h => h.i === i)).map(i => lore[i].comment).join(t('book.sep'))) })}` : ''}
                 ${t('try.tokens', { n: r.tokens })}${budget ? ` ${t(r.tokens > budget ? 'try.over' : 'try.budget', { b: budget })}` : ''}</p>`;
     }
 

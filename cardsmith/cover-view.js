@@ -10,7 +10,9 @@ export class CoverView {
     constructor(book) { this.k = book; this.more = false; }
 
     html(s, busy) {
-        if (s.stage !== 'done') return '';
+        // Also while entries added here wait to be written (s.ov: the book was done before), so several can be added.
+        const waiting = s.stage === 'write' && s.ov;
+        if (s.stage !== 'done' && !waiting) return '';
         const names = this.k.names;
         if (!names.all) { names.load(); return ''; }
         const c = coverage(s, names.all.length ? names.all : null); const off = busy ? 'disabled' : '';
@@ -26,7 +28,7 @@ export class CoverView {
             ${c.skipped.length ? `<h5 class="cs-group">${t('cover.skipped', { n: c.skipped.length })}</h5>
                 <ul class="cs-cover-list">${c.skipped.map(x => `<li>${esc(range(x))} <span class="cs-dim">${esc(x.why)}</span></li>`).join('')}</ul>
                 <p class="cs-dim">${t('cover.skippedHelp')}</p>` : ''}
-            ${c.unwritten.length ? `<h5 class="cs-group">${t('cover.unwritten', { n: c.unwritten.length })}</h5><p>${list(c.unwritten.map(r => r.name))}</p>
+            ${c.unwritten.length && !waiting ? `<h5 class="cs-group">${t('cover.unwritten', { n: c.unwritten.length })}</h5><p>${list(c.unwritten.map(r => r.name))}</p>
                 <div class="cs-row"><button class="menu_button" data-cact="cover-retry" ${off}>${t('cover.retry')}</button></div>` : ''}
             ${c.keyless.length ? `<h5 class="cs-group">${t('cover.keyless', { n: c.keyless.length })}</h5><p>${list(c.keyless.map(r => r.name))}</p><p class="cs-dim">${t('cover.keylessHelp')}</p>` : ''}
             ${c.left.length ? `<h5 class="cs-group">${t('cover.left', { n: c.left.length })}</h5>
@@ -35,7 +37,8 @@ export class CoverView {
                     <span class="cs-dim">· ${esc(t(`rk.${r.kind}`))} · ${t('cover.notes', { n: r.facts.length, parts: r.chunks })}</span></span>
                     <button class="menu_button" data-cact="cover-add" data-id="${r.id}" ${off}>${t('cover.add')}</button></li>`).join('')}</ul>
                 ${c.left.length > SHOW ? `<button class="cs-link cs-fold" data-cact="cover-more" aria-expanded="${this.more}">${this.more ? '▾' : '▸'} ${t(this.more ? 'cover.fewer' : 'cover.more', { n: Math.min(40, c.left.length) - SHOW })}</button>` : ''}` : ''}
-            ${!c.gaps.length && !c.skipped.length && !c.unwritten.length && !c.left.length ? `<p class="cs-good">${t('cover.all')}</p>` : ''}
+            ${waiting && this.k.names.undo.length ? `<p class="cs-dim">${t('cover.waiting')} <button class="cs-link" data-cact="who-undo" ${off}>${t('who.undo')}</button></p>` : ''}
+            ${!c.gaps.length && !c.skipped.length && !c.unwritten.length && !waiting ? `<p class="cs-good">${t('cover.all')}</p>` : ''}
         </section>`;
     }
 
@@ -46,7 +49,7 @@ export class CoverView {
         const level = (x) => (x.state !== 'read' ? x.state : !x.facts ? 0 : x.facts < mid / 2 ? 1 : x.facts < mid * 2 ? 2 : 3);
         const tip = (x) => `${title(x.i)}: ${x.state === 'out' ? t('cover.tipOut') : x.state === 'skipped' ? t('cover.tipSkipped') : t('cover.tip', { n: x.facts, used: x.used })}`;
         return `<div class="cs-cover" aria-hidden="true">${c.chapters.map(x => `<i class="cs-c-${level(x)}" title="${esc(tip(x))}"></i>`).join('')}</div>
-            <p class="cs-dim cs-cover-key"><i class="cs-c-3"></i> ${t('cover.keyMany')} <i class="cs-c-1"></i> ${t('cover.keyFew')} <i class="cs-c-0"></i> ${t('cover.keyNone')} <i class="cs-c-skipped"></i> ${t('cover.keySkipped')} <i class="cs-c-out"></i> ${t('cover.keyOut')}</p>`;
+            <p class="cs-dim cs-cover-key"><i class="cs-c-3"></i> ${t('cover.keyMany')} <i class="cs-c-2"></i> ${t('cover.keySome')} <i class="cs-c-1"></i> ${t('cover.keyFew')} <i class="cs-c-0"></i> ${t('cover.keyNone')} <i class="cs-c-skipped"></i> ${t('cover.keySkipped')} <i class="cs-c-out"></i> ${t('cover.keyOut')}</p>`;
     }
 
     async onClick(btn) {

@@ -502,7 +502,7 @@ test('who is who: an open lorebook takes the rewritten entries and keeps the use
     const e = (src, content, rev = 0) => ({ src, content, rev });
     const mine = [{ content: 'overview, edited' }, e(1, 'edited by hand'), e(2, 'old'), e(3, 'merged away'), { content: 'my own' }]; // 4 was removed by the user
     const next = [{ content: 'overview' }, e(1, 'one'), e(2, 'new', 1), e(4, 'four'), e(7, 'split off', 1)];
-    const changes = diffLore(mine, next, { same: true, rev: 0, alive: new Set([1, 2, 4, 7]) });
+    const changes = diffLore(mine, next, { same: true, rev: 0 });
     assert.deepEqual(applyDiff(mine, changes).map(x => x.content), ['overview, edited', 'edited by hand', 'new', 'my own', 'split off']);
     assert.deepEqual(changes.map(c => c.kind), ['change', 'remove', 'add']);
 });
