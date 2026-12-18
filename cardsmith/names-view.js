@@ -77,17 +77,18 @@ export class NamesView {
         this.undo.push({ all: this.all, s: { recs, written, revs, rev, stage, who, nextId, found, unwritten } });
     }
 
-    async apply(s, res, newId) {
+    /** A merge, a split, or (who: false) an entry added for something found: the entries it touches are written again. */
+    async apply(s, res, newId, { who = true } = {}) {
         if (!res.changed.length) return;
         this.snap(s);
         // The user has just answered these: do not ask whether the two that were split are one, or the merged ones are.
         const keys = (recs) => joinedNames(recs.filter(r => res.changed.includes(r.id))).map(q => q.key);
         const before = new Set(keys(this.all)); const [x, y] = res.changed;
-        s.who = [...s.who, ...(res.gone.length ? keys(res.recs).filter(k => !before.has(k)) : [`${x}+${y}`, `${y}+${x}`])];
+        if (who) s.who = [...s.who, ...(res.gone.length ? keys(res.recs).filter(k => !before.has(k)) : [`${x}+${y}`, `${y}+${x}`])];
         this.all = res.recs;
         s.recs = repick(res.recs, s.recs, res.changed, { chunks: s.todo.length });
         s.written = { ...s.written }; for (const id of [...res.changed, ...res.gone]) delete s.written[id];
-        // A finished lorebook may be open by now: what is written from here on belongs to the next round (see updateLore).
+        // A finished lorebook may be open by now: what is written from here on belongs to the next round (see diffLore).
         if (s.stage === 'done') s.rev = (s.rev ?? 0) + 1;
         s.revs = { ...s.revs }; for (const id of res.changed) s.revs[id] = s.rev ?? 0;
         if (newId !== undefined) s.nextId = newId + 1;

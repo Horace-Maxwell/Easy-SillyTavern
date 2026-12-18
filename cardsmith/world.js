@@ -94,6 +94,16 @@ export function readWorld(raw) {
  * by another entry that mentions it. Chinese keywords match inside words, so they don't need whole-word matching;
  * Latin ones keep it, so "Ark" does not fire on "dark". Titles show in SillyTavern's list (addMemo).
  */
+/** How an entry takes part in recursive scan, and its delay: the fields worldBook sets, for the trial in review.js too. */
+export function entryFlags(e) {
+    const t = e.type;
+    return {
+        preventRecursion: t === 'overview' || t === 'rule' || t === 'person' || Boolean(e.noChain),
+        excludeRecursion: Boolean(e.noPull) || t === 'secret',
+        delay: t === 'secret' ? 8 : 0,
+    };
+}
+
 export function worldBook(list, template, { name } = {}) {
     const entries = {};
     list.forEach((e, uid) => {
@@ -103,9 +113,7 @@ export function worldBook(list, template, { name } = {}) {
             constant: Boolean(e.constant), addMemo: true,
             order: e.order ?? (t === 'overview' ? 200 : t === 'rule' ? 150 : 100),
             ...(t === 'rule' ? { position: 4, depth: 3, role: 0 } : {}),
-            ...(t === 'overview' || t === 'rule' || t === 'person' || e.noChain ? { preventRecursion: true } : {}),
-            ...(e.noPull ? { excludeRecursion: true } : {}),
-            ...(t === 'secret' ? { delay: 8, excludeRecursion: true } : {}),
+            ...Object.fromEntries(Object.entries(entryFlags(e)).filter(([, v]) => v)),
             ...(e.keys?.some(hasCjk) ? { matchWholeWords: false } : {}),
             displayIndex: uid,
         };

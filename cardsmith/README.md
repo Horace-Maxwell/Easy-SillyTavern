@@ -137,6 +137,10 @@ Switch the top of the panel to **From a book** and choose a novel, setting book 
 
 **Check it against the book.** In the World step, **Source** opens an entry beside the passages it was written from; click a sentence of the entry and the closest ones light up. On the book page, **Who is who** lists the names that were joined into one person, and people who may be the same, each with what the book says. Merge or split them, and only the entries this touches are written again; your edits to the others stay.
 
+**See what it covers, and what reading again changes.** The book page shows a **coverage report** once the lorebook is done: a square per chapter for how much was noted there, chapters where nothing was, parts that could not be read, and what was found but has no entry, with a button to add one. When you open the lorebook after reading the book again, or after merging or splitting names, you get a list of the changes first, word by word: tick what you want, and undo it if you change your mind. Entries you edited are not ticked, and entries you added yourself are never touched.
+
+**Try a message.** In the World step, type something a player might say and see which entries SillyTavern would send with it, which keyword brought each one in, and roughly how many tokens that costs. Nothing goes to the model. It also tells you whether SillyTavern's recursive scan is on: without it, naming a place does not bring in the people found there.
+
 **Start at** lets you skip to the volume you want to play in, so a very long novel need not be read from the first chapter. **Read up to** stops at a chapter, so nothing after the point where your roleplay starts gets into the lorebook. Before it starts, the page shows which model will read the book and how many calls it will take. A wrong key or an empty balance stops it at once with the reason; a part the service refuses (a content filter) can be skipped. The book stays on your computer; only the part being read is sent to your model.
 
 ## FAQ

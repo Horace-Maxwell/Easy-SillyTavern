@@ -4,6 +4,8 @@ import { TYPES, TYPE_ORDER, worldCorePrompt, worldPeoplePrompt, readWorld, world
 import { saveWorld, activateWorld, entryTemplate } from './compat.js';
 import { downloadFile, fileName } from './export.js';
 import { nearest } from './book.js';
+import { DiffView } from './diff-view.js';
+import { TryView } from './try-view.js';
 import { t, errText } from './i18n.js';
 
 const ctx = () => SillyTavern.getContext();
@@ -21,6 +23,8 @@ export class WorldStep {
         this.workingStep = 0;
         this.notice = '';
         this.constTokens = null;
+        this.diff = new DiffView(this);
+        this.trial = new TryView(this);
         this.listFor(null);
     }
     /** Another lorebook: forget what was searched and unfolded in the last one. */
@@ -60,6 +64,7 @@ export class WorldStep {
                 <button type="button" class="cs-st-btn" data-cact="goto" data-n="${i + 1}" ${i + 1 === next ? 'aria-current="step"' : ''}>
                 <span class="cs-st-mark" aria-hidden="true">${st === 'done' ? '✓' : st === 'warn' ? '!' : i + 1}</span>${name}</button></li>`).join('')}</ol>
             ${empty ? `<p class="cs-error">${t('ws.empty')}</p>` : ''}
+            ${fromBook ? this.diff.html(busy) : ''}
 
             <section class="cs-step ${cur(1)}" id="cs-step-1">
                 <h4>1. ${t('step.lore')}</h4>
@@ -81,6 +86,8 @@ export class WorldStep {
                     : `<p class="cs-good">${t('p.none')}</p>`}
                 <p class="cs-dim">${t('ws.checksHelp')}</p>
             </section>
+
+            ${this.trial.html()}
 
             <section class="cs-step ${cur(3)}" id="cs-step-3">
                 <h4>3. ${t(solo ? 'step.download' : 'step.save')}</h4>
@@ -224,6 +231,8 @@ export class WorldStep {
     async book() { return worldBook(this.w.lore, await entryTemplate(), { name: this.w.saved?.book || this.name }); }
 
     saveIt() {
+        // Saving now would save the lorebook without the changes listed above, which the user may not have seen.
+        if (this.w.pending) { this.notice = `<span class="cs-error">${t('diff.first')}</span>`; this.render(); this.el.querySelector('#cs-diff')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
         return this.run(t('run.saving'), async (_signal, step) => {
             step(t(alone() ? 'run.file' : 'run.createLore'));
             const keepName = !alone() && this.w.saved?.book; // saving again updates the same lorebook
@@ -249,7 +258,9 @@ export class WorldStep {
         // Writing again replaces every entry; after hand edits, ask for a second click first.
         if ((act === 'write' || act === 'fix') && w.lore.length && w.edited && this.confirming !== act) { this.confirming = act; this.render(); return; }
         if (act !== 'stop') this.confirming = '';
-        if (act === 'write') this.write();
+        if (act.startsWith('diff-')) this.diff.onClick(btn);
+        else if (act === 'try-go') this.trial.go(Number(btn.dataset.i));
+        else if (act === 'write') this.write();
         else if (act === 'fix') this.write(checkWorld(w.lore, { tokens: this.constTokens }).map(p => p.text));
         else if (act === 'save') this.saveIt();
         else if (act === 'json') this.downloadJson();
@@ -263,7 +274,7 @@ export class WorldStep {
         }
         else if (act === 'lore-add') {
             this.find = ''; this.unfolded.add('custom');
-            w.lore.push({ type: 'custom', comment: t('lore.new'), keys: [], content: '', constant: false }); w.edited = true; this.save(); this.render();
+            w.lore.push({ type: 'custom', comment: t('lore.new'), keys: [], content: '', constant: false }); this.touched(); this.save(); this.render();
             // Entries are grouped by kind, so the new one may land above the button: take the user to it.
             const n = this.el.querySelector(`#cs-l-${w.lore.length - 1}-comment`); n?.scrollIntoView({ block: 'center', behavior: 'smooth' }); n?.focus({ preventScroll: true }); n?.select();
         }
@@ -276,15 +287,19 @@ export class WorldStep {
             const n = Number(btn.dataset.n); if (!this.ev.wide.delete(n)) this.ev.wide.add(n);
             this.render(); this.el.querySelector(`[data-cact="ev-wide"][data-n="${n}"]`)?.focus({ preventScroll: true });
         }
-        else if (act === 'lore-del') { w.lore.splice(Number(btn.dataset.i), 1); w.edited = true; this.save(); this.render(); }
+        else if (act === 'lore-del') { w.lore.splice(Number(btn.dataset.i), 1); this.touched(); this.save(); this.render(); }
         else if (act === 'goto') this.el.querySelector(`#cs-step-${btn.dataset.n}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }
 
     onInput(t) {
         // Only the list is drawn again, never the box being typed in: that would break a Chinese input method.
         if (t.dataset.lore === 'find') { this.find = t.value; this.el.querySelector('.cs-lorelist').innerHTML = this.listHtml(); this.watch(); return; }
+        if (t.dataset.lore === 'try' || t.dataset.lore === 'try-rec') { this.trial.onInput(t); return; }
+        if (t.dataset.lore === 'diff') { this.diff.onInput(t); return; }
         const e = this.w.lore[Number(t.dataset.lore)]; if (!e) return;
-        this.w.edited = true;
+        this.touched();
+        // Edited by hand: reading the book again does not overwrite it unless the user ticks that change.
+        e.mine = true;
         if (t.dataset.part === 'keys') e.keys = t.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
         else if (t.dataset.part === 'constant') { e.constant = t.checked; this.save(); this.render(); return; }
         else if (t.dataset.part === 'type') {
@@ -300,6 +315,9 @@ export class WorldStep {
         else e[t.dataset.part] = t.value;
         this.save();
     }
+
+    /** The lorebook was changed by hand: an undo of the book's changes would take this back too. */
+    touched() { this.w.edited = true; if (this.w.undoDiff) this.w.undoDiff.dirty = true; this.diff.forget(); }
 
     onIdle() { if (this.w.lore.length) this.render(); }
 }
