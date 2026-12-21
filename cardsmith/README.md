@@ -94,7 +94,7 @@ Ten chapters: Spark, Contract, World, Moment, Backstory, Character, Voice, Bonds
 
 ### 2. Brief, card and checks
 
-![The card page: five steps, the written card, and a problem the checks flagged](docs/2-card-and-checks.png)
+![The card page: the outline on the left, the written card, and a problem the checks flagged beside it](docs/2-card-and-checks.png)
 
 Cardsmith first writes a one-page **brief** you can correct, then the **card**: description, personality, scenario, character's note, first message, example dialogue and a lorebook, in the language you wrote the Bible in. Rules in code then **check** it. In this example the first draft of the opening acted for the player, so it was rewritten automatically before you even saw it.
 
