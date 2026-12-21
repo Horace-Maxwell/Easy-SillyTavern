@@ -145,6 +145,18 @@ class StoryBible {
         open();
     }
 
+    /** Would a card from the book take the place of one the user has begun? Asked before anything is spent on it. */
+    mayReplaceCard() {
+        const d = this.s.draft;
+        return !Object.values(d.answers).some(v => v?.trim()) || window.confirm(t('cast.replace', { name: d.name || t('unnamed.card') }));
+    }
+
+    /** "From a book" has read a person out: their Story Bible becomes the card draft. */
+    openBookCard({ name, answers, ai, src, book, note }) {
+        this.s.draft = { ...structuredClone(DEFAULTS.draft), name, answers, ai, src, book };
+        this.s.kind = 'book'; this.setKind('card'); this.status(note);
+    }
+
     get wide() { return this.root.clientWidth >= 900; } // 11 tabs need about 80px each
 
     layout() {
@@ -254,11 +266,19 @@ class StoryBible {
         return `<section class="cs-q" data-key="${q.key}">
             <label for="cs-${q.key}"><b>${esc(qLabel(q))}</b>
                 ${this.d.ai[q.key] ? `<span class="cs-tag" title="${t('q.aiTag.title')}">${t('q.aiTag')}</span>` : ''}
+                ${this.d.src?.[q.key]?.length && !this.d.ai[q.key] ? `<span class="cs-tag cs-from">${t('src.tag')}</span>` : ''}
                 ${this.undo[q.key] !== undefined ? `<button class="cs-link" data-act="undo">${t('undo')}</button>` : ''}
             </label>
             <span class="cs-hint" id="cs-h-${q.key}">${esc(qHint(q))}</span>
             <textarea id="cs-${q.key}" class="text_pole" rows="3" aria-describedby="cs-h-${q.key}" data-act="answer">${esc(v)}</textarea>
+            ${this.sourceHtml(q.key)}
         </section>`;
+    }
+
+    /** What the book says that an answer rests on, for a card made from a person of a book. */
+    sourceHtml(key) {
+        const src = this.d.src?.[key]; if (!src?.length) return '';
+        return `<details class="cs-src"><summary>${t('src.head', { n: src.length })}</summary><ul class="cs-ev-list">${src.map(f => `<li><span class="cs-dim">${esc(f.ch)}</span> ${esc(f.text)}${f.quote ? `<blockquote>${esc(f.quote)}</blockquote>` : ''}</li>`).join('')}</ul></details>`;
     }
 
     refreshQuestion(key) {
@@ -335,7 +355,7 @@ class StoryBible {
         this.margin = { key, mode, items: [], loading: true, error: '' };
         this.renderMargin();
         try {
-            const p = suggestPrompt({ mode, key, count, answers: this.d.answers, name: this.d.name });
+            const p = suggestPrompt({ mode, key, count, answers: this.d.answers, name: this.d.name, book: this.d.book });
             const items = await askJson(ctx(), p, raw => readItems(raw, count), signal);
             if (this.margin.key === key) this.margin = { key, mode, items, loading: false, error: '' };
         } catch (e) {
@@ -359,7 +379,7 @@ class StoryBible {
 
     // ----- filling blanks -----
     async fillChapter(chapter, signal) {
-        const p = fillPrompt({ chapter, answers: this.d.answers, name: this.d.name, kind: this.kind });
+        const p = fillPrompt({ chapter, answers: this.d.answers, name: this.d.name, kind: this.kind, book: this.d.book });
         if (!p.keys.length) return 0;
         const got = await askJson(ctx(), p, raw => readAnswers(raw, p.keys), signal);
         for (const [k, v] of Object.entries(got)) {

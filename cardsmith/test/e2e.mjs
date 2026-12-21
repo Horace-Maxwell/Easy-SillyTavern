@@ -206,6 +206,21 @@ try {
         const bsaved = await page.evaluate(() => SillyTavern.getContext().extensionSettings.cardsmith.world.world.saved);
         const bdata = await page.evaluate(async (name) => SillyTavern.getContext().loadWorldInfo(name), bsaved?.book);
         ok('the book\'s lorebook is saved in SillyTavern', Object.values(bdata?.entries ?? {}).some(e => e.key?.includes('沈砚')), JSON.stringify(bsaved));
+        // And a person of it becomes a character card, saved with the book's entries.
+        await page.locator('.cs-root [data-act="kind"][data-k="book"]').click();
+        await page.waitForSelector('.cs-root #cs-cast');
+        page.once('dialog', d => d.accept());
+        await step('[data-cact="cast-run"]').click();
+        await page.waitForSelector('.cs-root .cs-q', { timeout: 60000 });
+        const cast = await page.evaluate(() => SillyTavern.getContext().extensionSettings.cardsmith.draft);
+        ok('a person of the book becomes a character draft with its sources', cast.name && Object.keys(cast.answers).length > 20 && Object.keys(cast.src).length > 10 && cast.book.title === '雾镇旧事', JSON.stringify(cast).slice(0, 300));
+        await page.locator('.cs-root .cs-card-tab').click().catch(() => {});
+        await page.evaluate(() => { const v = window.__cardsmith; v.d.chapter = 10; v.renderChapter(); });
+        await step('[data-cact="brief"]').click(); await idle();
+        await step('[data-cact="write"]').click(); await idle();
+        await step('[data-cact="save"]').click(); await idle();
+        const made = await page.evaluate(() => SillyTavern.getContext().extensionSettings.cardsmith.draft.card.saved);
+        ok('that card is saved as a character in SillyTavern', made?.avatar && made.name === cast.name, JSON.stringify(made));
     }
     await page.locator('.cs-root [data-act="kind"][data-k="card"]').click();
     ok('no errors in the page', errors.length === 0, errors.join(' | '));

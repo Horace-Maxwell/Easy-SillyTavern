@@ -211,6 +211,12 @@ details.cs-field > summary { cursor: pointer; padding: 4px 0; }
 .cs-cover .cs-c-out, .cs-cover-key .cs-c-out { background: none; border: 1px dashed var(--cs-border); box-sizing: border-box; }
 .cs-cover-key i { vertical-align: -2px; margin: 0 3px 0 10px; }
 .cs-cover-key i:first-child { margin-left: 0; }
+.cs-from { border-color: var(--cs-border); color: var(--cs-dim); }
+.cs-src { margin: 2px 0 0; font-size: 0.9em; }
+.cs-src summary { cursor: pointer; color: var(--cs-dim); }
+.cs-src .cs-ev-list { max-height: 260px; overflow-y: auto; }
+#cs-cast select { width: auto; max-width: min(420px, 100%); margin: 0; }
+#cs-cast .cs-toggle { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0; }
 .cs-cover-list { list-style: none; margin: 4px 0; padding: 0; }
 .cs-cover-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
 .cs-cover-list li + li { border-top: 1px solid var(--cs-border); }

@@ -14,6 +14,8 @@ world-view.js
 book.js
 book-view.js
 names-view.js
+cast.js
+cast-view.js
 cover-view.js
 diff-view.js
 try-view.js

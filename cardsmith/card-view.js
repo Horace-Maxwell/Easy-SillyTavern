@@ -222,7 +222,7 @@ export class CardStep {
         if (!f?.fields?.length) return;
         const problem = `${f.fix}${f.quote ? ` Example from the playtest: "${f.quote.slice(0, 200)}"` : ''}`;
         return this.run(t('run.fixing'), async (signal, step) => {
-            const c = this.c; const base = { answers: this.d.answers, name: this.d.name, brief: c.brief };
+            const c = this.c; const base = { book: this.d.book, answers: this.d.answers, name: this.d.name, brief: c.brief };
             for (const field of f.fields) {
                 if (field === 'lore_keys') {
                     // Only the entry that did not fire: new keywords, everything else in the lorebook stays as it is.
@@ -288,7 +288,7 @@ export class CardStep {
     problems() {
         const c = this.c;
         const total = ALWAYS_SENT.every(k => this.tokens[k] != null) ? ALWAYS_SENT.reduce((s, k) => s + this.tokens[k], 0) : null;
-        return checkCard({ fields: c.fields, lore: c.lore, answers: this.d.answers, tokens: total });
+        return checkCard({ fields: c.fields, lore: c.lore, answers: this.d.answers, tokens: total, late: this.d.book?.late });
     }
 
     async countTokens() {
@@ -322,13 +322,13 @@ export class CardStep {
     draftBrief() {
         return this.run(t('run.brief'), async (signal, step) => {
             step(t('run.drafting'));
-            this.c.brief = await askJson(ctx(), briefPrompt({ answers: this.d.answers, name: this.d.name }), readBrief, signal);
+            this.c.brief = await askJson(ctx(), briefPrompt({ book: this.d.book, answers: this.d.answers, name: this.d.name }), readBrief, signal);
         }, 1);
     }
 
     write() {
         return this.run(t('run.writing'), async (signal, step) => {
-            const base = { answers: this.d.answers, name: this.d.name, brief: this.c.brief };
+            const base = { book: this.d.book, answers: this.d.answers, name: this.d.name, brief: this.c.brief };
             const c = this.c; c.saved = null; c.fixed = []; c.health = null;
             step(t('run.core'));
             const core = await askJson(ctx(), corePrompt(base), readCore, signal);
@@ -338,7 +338,8 @@ export class CardStep {
             step(t('run.examples'));
             c.fields.mes_example = await askJson(ctx(), examplesPrompt({ ...base, core }), readExamples, signal);
             step(t('run.lore'));
-            c.lore = await askJson(ctx(), lorePrompt(base), readLore, signal);
+            // Made from a book: its own entries, already checked against the text, rather than new ones.
+            c.lore = this.d.book?.lore?.length ? structuredClone(this.d.book.lore) : await askJson(ctx(), lorePrompt(base), readLore, signal);
             this.save();
             // One automatic repair pass for hard errors, so a beginner gets a clean card without knowing the rules.
             await this.countTokens();
@@ -358,10 +359,10 @@ export class CardStep {
         return this.run(t('run.fixing'), async (signal, step) => {
             step(t('run.field', { f: labelOf(field).toLowerCase() }));
             if (field === 'lore') {
-                this.c.lore = await askJson(ctx(), lorePrompt({ answers: this.d.answers, name: this.d.name, brief: this.c.brief, problems: probs.map(p => p.text) }), readLore, signal);
+                this.c.lore = await askJson(ctx(), lorePrompt({ book: this.d.book, answers: this.d.answers, name: this.d.name, brief: this.c.brief, problems: probs.map(p => p.text) }), readLore, signal);
                 return;
             }
-            this.c.fields[field] = await askJson(ctx(), fixPrompt({ answers: this.d.answers, name: this.d.name, brief: this.c.brief, field, text: this.c.fields[field], problems: probs.map(p => p.text) }), readFix, signal);
+            this.c.fields[field] = await askJson(ctx(), fixPrompt({ book: this.d.book, answers: this.d.answers, name: this.d.name, brief: this.c.brief, field, text: this.c.fields[field], problems: probs.map(p => p.text) }), readFix, signal);
         });
     }
 

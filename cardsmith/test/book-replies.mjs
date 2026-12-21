@@ -18,6 +18,13 @@ export function bookReply(task, u, tag) {
         const ids = [...u.matchAll(/^## id (\d+): (\S+?)(?:（|\s)/gm)].map(m => ({ id: Number(m[1]), name: m[2] }));
         return JSON.stringify({ entries: ids.map(({ id, name }) => ({ id, content: `${name}是书里的人（${tag}）。` })) });
     }
+    // A card from the book: the first lines offered; answers that rest on the first note, and a few that rest on none.
+    if (task === 'book_lines') return JSON.stringify({ lines: [...u.matchAll(/^(\d+)\. \(/gm)].slice(0, 3).map(m => ({ n: Number(m[1]), when: '平时' })) });
+    if (task === 'book_person' || task === 'book_stage') {
+        const who = u.match(/^PERSON: (.*)$/m)[1]; const keys = u.match(/^KEYS: (.*)$/m)[1].split(',');
+        return `<think>notes</think>${JSON.stringify({ answers: Object.fromEntries(keys.map(k => [k, { text: `${who}的回答（${tag}）。`, from: k.startsWith('hooks') || k.startsWith('opening') ? [] : [1] }])) })}`;
+    }
+    if (task === 'book_secret') return JSON.stringify({ answers: { 'backstory.secret': { text: `后来才说破的事（${tag}）。`, from: [1] } } });
     if (task === 'book_overview') return JSON.stringify({ overview: `这是一个雾气笼罩的小镇（${tag}）。`, rules: [{ title: '雾', content: '雾里不能点火。' }] });
     return null;
 }

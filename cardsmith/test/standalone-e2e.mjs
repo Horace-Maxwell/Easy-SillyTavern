@@ -131,7 +131,7 @@ try {
     // ---- from a book: a GBK text file -> read -> the World step with the entries ----
     {
         const lines = ['雾镇旧事', '第一章 雾镇', '沈砚是雾镇的守夜人，每天晚上上钟楼点灯。', '林晚说她要去北边的盐场找哥哥。', '钟楼在镇子中央，雾大的时候看不见顶。',
-            '第二章 盐场', '盐场在雾镇北边三十里，归盐帮管。', '沈砚说盐帮的人不讲道理。', '林晚在盐场门口等了一夜。', '第三章 夜雾', '雾里不能点火，这是雾镇的老规矩。', '沈砚是唯一敢在雾里走路的人。'];
+            '第二章 盐场', '盐场在雾镇北边三十里，归盐帮管。', '沈砚说盐帮的人不讲道理。', '林晚在盐场门口等了一夜。', '“雾大，别往北走。”沈砚道，“等天亮。”', '第三章 夜雾', '雾里不能点火，这是雾镇的老规矩。', '沈砚是唯一敢在雾里走路的人。'];
         const text = Array.from({ length: 3 }, () => lines.join('\n')).join('\n').replace(/第(.)章/g, (m, n, i) => m);
         const file = path.join(os.tmpdir(), 'cardsmith-book.txt');
         fs.writeFileSync(file, Buffer.from(new TextDecoder().decode(new TextEncoder().encode(lines.join('\n') + '\n' + text)), 'utf8'));
@@ -213,6 +213,37 @@ try {
         await idle();
         await R('[data-cact="book"]').click();
         check(/Open the lorebook/.test(await R('.cs-chapter').innerText()), 'Back to the book returns to the finished book');
+        // A person of the book becomes a character card: answers with what they rest on, and lines word for word.
+        const casting = await R('#cs-cast').innerText();
+        check(/Make a card of 沈砚/.test(casting) && /3 model calls/.test(casting) && !(await R('#cs-cast-secret').count()), 'the finished book offers a card of its main person');
+        await R('#cs-cast-until').selectOption('0');
+        const early = await R('#cs-cast').innerText();
+        check(/nothing the book tells after/i.test(early) && await page.evaluate(() => document.activeElement.id) === 'cs-cast-until', 'an earlier chapter can be chosen');
+        await R('#cs-cast-until').selectOption(await R('#cs-cast-until option').last().getAttribute('value'));
+        await R('#cs-cast-who').selectOption({ label: await R('#cs-cast-who option', { hasText: '沈砚' }).filter({ hasText: '沈砚' }).first().innerText() });
+        await R('#cs-cast-you').selectOption({ index: 1 });
+        page.once('dialog', d => d.dismiss());
+        await R('[data-cact="cast-run"]').click();
+        check(await R('#cs-cast .cs-loading').count() === 0, 'a card draft already begun is not replaced without asking');
+        page.once('dialog', d => d.accept());
+        await R('[data-cact="cast-run"]').click();
+        await page.waitForSelector('.cs-root .cs-q', { timeout: 60000 });
+        check(await page.inputValue('.cs-root input[data-act="name"]') === '沈砚' && /rest on the book/.test(await R('.cs-status').innerText()), 'the card opens with the answers filled in, and says how many rest on the book');
+        check(await R('.cs-q .cs-src').count() > 0 && await R('.cs-q .cs-from').count() > 0, 'an answer shows what the book says');
+        await R('[data-act="chapter"][data-i="6"]').click();
+        const line = await R('.cs-q[data-key="voice.sample_lines"] textarea').inputValue();
+        check(/雾大，别往北走。/.test(line) && text.concat(lines.join('')).includes('雾大，别往北走。'), `the sample lines are the book's (${line.split('\n')[0]})`);
+        await R('[data-act="chapter"][data-i="8"]').click();
+        check(await R('.cs-q .cs-tag:not(.cs-from)').count() > 0, 'what the book does not say is marked as the model\'s');
+        await R('.cs-card-tab').click();
+        await R('[data-cact="brief"]').click(); await idle();
+        await R('[data-cact="limits-ok"]').click({ timeout: 1000 }).catch(() => {});
+        await R('[data-cact="write"]').click(); await idle();
+        await R('[data-fold="lore"] summary').click();
+        const own = await page.locator('.cs-root #cs-step-2 .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value));
+        check(own.includes('雾') && !own.includes('沈砚'), `the card takes the book's own entries along (${own.join(', ')})`);
+        await R('[data-act="kind"][data-k="book"]').click();
+        if (process.env.SHOTS) await R('#cs-cast').screenshot({ path: path.join(process.env.SHOTS, 'cast.png') });
         // Found, but without an entry: adding one writes only it, and it can be undone. This small book gives every
         // record an entry, so one more record is put among those found.
         await page.evaluate(() => new Promise((ok, no) => {

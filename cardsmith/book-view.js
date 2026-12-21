@@ -5,6 +5,7 @@ import { askJson } from './model.js';
 import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, aliasCandidates, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore, shownFacts, closestFacts, excerpt } from './book.js';
 import { NamesView } from './names-view.js';
 import { CoverView } from './cover-view.js';
+import { CastView } from './cast-view.js';
 import { t, errText } from './i18n.js';
 
 const ctx = () => SillyTavern.getContext();
@@ -110,6 +111,7 @@ export class BookStep {
         this.loaded = false;
         this.names = new NamesView(this);
         this.cover = new CoverView(this);
+        this.cast = new CastView(this);
     }
     get d() { return this.b.d; }
 
@@ -125,6 +127,7 @@ export class BookStep {
     loadAll() { return load('all'); }
     /** The state, together with the full records when they changed: both or neither. */
     storeAll(all) { const { results, ...rest } = this.state; return kv('readwrite', st => { if (all) st.put(all, 'all'); st.put(rest, 'state'); }); }
+    ask(prompt, parse, signal) { return ask(prompt, parse, signal); }
     fail(e) { this.notice = `<span class="cs-error">${esc(errText(e?.message || e))}</span>`; }
 
     /** A fact with its chapter and, when the book's text is here, the passage it was taken from. wide: more of the text around it. */
@@ -160,8 +163,7 @@ export class BookStep {
             </header>
             ${!s ? this.pickHtml() : this.bookHtml(s, busy)}
             ${this.notice ? `<p class="cs-notice" role="alert">${this.notice}</p>` : ''}
-            ${s && !busy ? this.cover.html(s, busy) : ''}
-            ${s && !busy ? this.names.html(s, busy) : ''}`;
+            ${s && (!busy || this.cast.on) ? `${this.cast.html(s, busy)}${this.cover.html(s, busy)}${this.names.html(s, busy)}` : ''}`;
     }
 
     pickHtml() {
@@ -196,7 +198,7 @@ export class BookStep {
             <div class="cs-bookbar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
             <p>${again ? t('book.stage.again', { n: again }) : t(`book.stage.${s.stage}`, { done, total })}${started ? ` · ${t(s.recs ? 'book.picked' : 'book.found', { n: s.found ?? 0, facts, dropped })}` : ''}</p>
             ${failed && !busy ? `<p class="cs-error">${t('book.failed', { n: failed })} <span class="cs-dim">${esc(errText(Object.values(s.failed)[0]))}</span></p>` : ''}
-            ${this.working ? `<div class="cs-loading" role="status"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <span>${esc(this.working)}</span> <span class="cs-elapsed cs-dim"></span> <button class="cs-link" data-cact="stop">${t('stop')}</button></div>` : ''}
+            ${this.working && !this.cast.on ? `<div class="cs-loading" role="status"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <span>${esc(this.working)}</span> <span class="cs-elapsed cs-dim"></span> <button class="cs-link" data-cact="stop">${t('stop')}</button></div>` : ''}
             <div class="cs-row">
                 ${s.stage === 'done'
                     ? `<button class="menu_button cs-primary" data-cact="open" ${busy ? 'disabled' : ''}>${t('book.open')}</button>`
@@ -235,7 +237,7 @@ export class BookStep {
             };
             const { results, ...rest } = state;
             await kv('readwrite', st => { st.clear(); st.put(text, 'text'); st.put(rest, 'state'); }); // all or nothing
-            this.text = text; this.state = state; this.names.reset();
+            this.text = text; this.state = state; this.names.reset(); this.cast.reset();
             this.d.name = title; ctx().saveSettingsDebounced(); this.b.renderKind();
         } catch (e) { this.notice = `<span class="cs-error">${esc(errText(e.message || e))}</span>`; }
         this.render();
@@ -285,7 +287,7 @@ export class BookStep {
                 } catch (e) { if (signal.aborted) throw e; console.warn('[Cardsmith] alias merge skipped', e); }
                 s.recs = pickRecords(recs, { chunks: s.todo.length }); s.written = {}; s.stage = 'write'; s.found = s.recs.length;
                 s.who = []; s.revs = {}; s.nextId = Math.max(-1, ...recs.map(r => r.id)) + 1; // for "Who is who"
-                this.names.reset(); await this.storeAll(recs);
+                this.names.reset(); this.cast.reset(); await this.storeAll(recs);
                 await kv('readwrite', st => { st.delete(PARTS()); }); s.results = {};
             }
             if (s.stage === 'write') await this.write(s, signal, step);
@@ -424,7 +426,7 @@ export class BookStep {
     async forget() {
         if (this.working) return;
         if (!window.confirm(t('book.forgetConfirm'))) return;
-        await drop(); this.state = null; this.text = null; this.notice = ''; this.names.reset();
+        await drop(); this.state = null; this.text = null; this.notice = ''; this.names.reset(); this.cast.reset();
         this.d.name = ''; ctx().saveSettingsDebounced(); this.b.renderKind(); this.render();
     }
 
@@ -437,6 +439,7 @@ export class BookStep {
         const act = btn.dataset.cact;
         if (act.startsWith('who-')) this.names.onClick(btn);
         else if (act.startsWith('cover-')) this.cover.onClick(btn);
+        else if (act.startsWith('cast-')) this.cast.onClick(btn);
         else if (act === 'run') this.run();
         else if (act === 'stop') this.ctl?.abort();
         else if (act === 'skip') this.skip();
@@ -446,6 +449,7 @@ export class BookStep {
 
     onInput(el) {
         if (el.dataset.cfield.startsWith('who-')) this.names.onInput(el);
+        else if (el.dataset.cfield.startsWith('cast-')) this.cast.onInput(el);
         else if (el.dataset.cfield === 'file') this.pick(el.files?.[0]);
         else if (el.dataset.cfield === 'cutoff' || el.dataset.cfield === 'from') this.setRange({ [el.dataset.cfield]: el.value });
     }

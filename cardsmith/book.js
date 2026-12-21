@@ -384,7 +384,7 @@ const GENERIC_ZH_RE = /^(?:(?:[大二三四五六七八九十小老]|第[一二�
 const OFFICE = /(?:宗主|掌门|族长|家主|城主|帮主|阁主|殿主|教主|盟主|谷主|宫主|峰主|岛主|楼主|堂主|舵主|坊主|馆主|寨主|堡主|庄主|门主|司主|长老|护法|执事|统领|圣女|圣子|皇帝|大帝|女帝|国王|女王|队长|会长|院长|首领|将军|王爷|公主|太子)$/;
 
 /** A name good enough to identify something: not one Chinese character, not a common word or form of address. */
-const goodName = (n) => {
+export const goodName = (n) => {
     const s = String(n).trim();
     return squash(s).length >= 2 && !commonKey(s) && !GENERIC_ZH.has(s) && !GENERIC_ZH_RE.test(s) && !/^(他|她|它|你|我|您|they|he|she|it|mr|ms|dr|st)$/i.test(s);
 };
@@ -511,7 +511,7 @@ function finish(recs) {
 }
 
 // A fact that says who someone really is, in the model's own words.
-const TELLS = /就是|真实身份|本名|真名|化名|假名|又名|名叫|改名|冒充|real name|is really|true identity|alias\b/i;
+export const TELLS = /就是|真实身份|本名|真名|化名|假名|又名|名叫|改名|冒充|real name|is really|true identity|alias\b/i;
 const pairs = (s) => new Set(Array.from({ length: Math.max(0, s.length - 1) }, (_, i) => s.slice(i, i + 2)));
 /** Two wordings of one fact: 萧炎是一名炼药师 / 萧炎身为炼药师. */
 function alike(a, b) {
@@ -661,8 +661,9 @@ function variant(a, b) {
 
 /**
  * Names that stand for one record although nothing in them says so (沈砚白 / 裴照川): the joins worth a look.
- * @returns {{key, id, name, names: string[], noted: number, facts: object[], told: boolean}[]} facts: what the book says
- * about it; told: whether one of them speaks of both names, or says outright who someone really is.
+ * @returns {{key, id, name, names: string[], noted: number, facts: object[], told: boolean, since: number|null}[]} facts: what the book says
+ * about it; told: whether one of them speaks of both names, or says outright who someone really is; since: the first
+ * chapter in which a note says outright that the two are one (null: none does), for a card that opens before that.
  */
 export function joinedNames(recs) {
     return recs.flatMap(r => {
@@ -677,8 +678,9 @@ export function joinedNames(recs) {
             // All of these are noted about this one record, so a fact with the other name in it speaks of both.
             const about = r.facts.filter(f => (says(f.text) && !names.includes(f.n)) || (self(f.text) && names.includes(f.n)));
             const tells = uniq([...r.facts.filter(f => TELLS.test(f.text) && (says(f.text) || (self(f.text) && names.includes(f.n)))), ...about]);
+            const outright = r.facts.filter(f => TELLS.test(f.text) && ((says(f.text) && !names.includes(f.n)) || (self(f.text) && names.includes(f.n))));
             const each = [r.facts.find(f => mine.includes(f.n)), r.facts.find(f => names.includes(f.n))].filter(Boolean);
-            return { key: `${r.id}:${[...names].sort().join('|')}`, id: r.id, name: r.name, names, noted: r.facts.filter(f => names.includes(f.n)).length, facts: (tells.length ? tells : each).slice(0, 3), told: tells.length > 0 };
+            return { key: `${r.id}:${[...names].sort().join('|')}`, id: r.id, name: r.name, names, noted: r.facts.filter(f => names.includes(f.n)).length, facts: (tells.length ? tells : each).slice(0, 3), told: tells.length > 0, since: outright.length ? Math.min(...outright.map(f => f.ch ?? 0)) : null };
         });
     });
 }
@@ -840,7 +842,7 @@ const WRITE_RULES = [
 
 const ROLE = /掌柜|老板|店主|司主|首领|头目|会长|帮主|掌门|宗主|城主|管事|学徒|伙计|弟子|成员|驻|经营|掌管|看守|住在|藏|\b(?:owner|leader|head|master|captain|keeper|runs?|keeps?|leads?|lives?|works?|member|apprentice|guards?)\b/i;
 /** Does the text name one of these? Alphabetic names as whole words, in any case: "the inn", not "inner". */
-function namer(names) {
+export function namer(names) {
     const wide = names.filter(hasCjk); const words = names.filter(n => !hasCjk(n)).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     const re = words.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})(?![\\p{L}\\p{N}])`, 'iu') : null;
     return (text) => wide.some(n => text.includes(n)) || Boolean(re?.test(text));
