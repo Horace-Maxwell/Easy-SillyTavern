@@ -28,6 +28,14 @@ export const commonKey = (k) => {
     return STOP_KEYS.has(low) || SMALL.has(low) || DOING.has(low) || /^[a-z]+ing$/.test(s) || (!WIDE.test(s) && s.length < 3 && !/^\p{Lu}\p{L}$/u.test(s));
 };
 
+/** Is this name in the text? An alphabetic one as a whole word and in this case: Hope is a person, hope is not. */
+export function occurs(text, name) {
+    if (WIDE.test(name)) return text.includes(name);
+    return new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(text);
+}
+/** The first of these names that stands in a text, or null. */
+export const lateIn = (text, late) => late?.find(n => occurs(String(text ?? ''), n)) ?? null;
+
 const outsideQuotes = (s) => s.replace(/"[^"]*"|“[^”]*”|「[^」]*」|『[^』]*』/g, ' ');
 // A closing quote after 。！？ stays with its sentence; pieces with no letters (a stray ” or ……) are dropped.
 const sentences = (s) => s.split(/(?<=[.!?]["”’」』)]?)\s+|(?<=[。！？][”’」』）)]?)(?![。！？…”’」』）)])|\n+/).map(x => x.trim().replace(/^[\s,，、.…—–-]+/, '')).filter(x => /[\p{L}\p{N}]/u.test(x));
@@ -47,7 +55,7 @@ const expectedParagraphs = (narration) => maxParagraphs(narration);
  * @param {{fields: object, lore: Array, answers: object, tokens?: number}} card
  * @returns {{field: string, level: 'error'|'warn', text: string}[]}
  */
-export function checkCard({ fields, lore = [], answers = {}, tokens = null }) {
+export function checkCard({ fields, lore = [], answers = {}, tokens = null, late = [] }) {
     const [p, add] = problemList();
     const f = fields || {};
 
@@ -101,6 +109,12 @@ export function checkCard({ fields, lore = [], answers = {}, tokens = null }) {
     if (f.note && sentences(f.note).length > 4) add('note', 'warn', 'chk.longNote');
 
     checkLore(lore, add);
+
+    // Made from a book: the model may know how it goes on.
+    if (late.length) {
+        for (const [k, v] of Object.entries(f)) { const n = lateIn(v, late); if (n) add(k, 'error', 'chk.late', { name: n }); }
+        for (const e of lore) { const n = lateIn(`${e.comment} ${e.keys?.join(' ')} ${e.content}`, late); if (n) add('lore', 'error', 'chk.late', { name: n }); }
+    }
 
     if (tokens != null && tokens > 2000) add('tokens', 'warn', 'chk.tokens', { n: tokens });
     return p;

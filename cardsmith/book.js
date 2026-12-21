@@ -360,7 +360,7 @@ export function verifyExtract(entries, passage, known = [], chapters = []) {
         // from later in the book): drop it, and let one the passage does use stand as the name.
         const aliases = e.aliases.filter(inText);
         // A known name stands only with something from this passage behind it.
-        if (inText(e.name) || (knownSet.has(squash(e.name)) && (aliases.length || facts.length))) return { ...e, aliases, facts };
+        if (inText(e.name) || (knownSet.has(squash(e.name)) && (aliases.length || facts.length))) return { ...e, aliases, facts, ...(inText(e.name) ? {} : { away: true }) };
         if (!aliases.length) return null;
         const name = aliases.find(goodName) ?? aliases[0];
         return { ...e, name, aliases: aliases.filter(a => a !== name), facts };
@@ -384,7 +384,7 @@ const GENERIC_ZH_RE = /^(?:(?:[大二三四五六七八九十小老]|第[一二�
 const OFFICE = /(?:宗主|掌门|族长|家主|城主|帮主|阁主|殿主|教主|盟主|谷主|宫主|峰主|岛主|楼主|堂主|舵主|坊主|馆主|寨主|堡主|庄主|门主|司主|长老|护法|执事|统领|圣女|圣子|皇帝|大帝|女帝|国王|女王|队长|会长|院长|首领|将军|王爷|公主|太子)$/;
 
 /** A name good enough to identify something: not one Chinese character, not a common word or form of address. */
-const goodName = (n) => {
+export const goodName = (n) => {
     const s = String(n).trim();
     return squash(s).length >= 2 && !commonKey(s) && !GENERIC_ZH.has(s) && !GENERIC_ZH_RE.test(s) && !/^(他|她|它|你|我|您|they|he|she|it|mr|ms|dr|st)$/i.test(s);
 };
@@ -420,13 +420,16 @@ export function mergeRecords(results, { names: namesOnly = false } = {}) {
                 for (const other of hits.slice(1)) absorb(recs[r], recs[other], byName, r);
             } else {
                 r = recs.length;
-                recs.push({ id: r, names: new Map(), kinds: new Map(), facts: [], chunkSet: new Set(), first: chunk.from, last: chunk.to, gone: false });
+                recs.push({ id: r, names: new Map(), kinds: new Map(), facts: [], chunkSet: new Set(), ties: [], first: chunk.from, last: chunk.to, gone: false });
             }
             const rec = recs[r];
             for (const n of names) rec.names.set(n, (rec.names.get(n) ?? 0) + (n === e.name ? 2 : 1));
             for (const n of joins) if (!byName.has(key(e.kind, n))) byName.set(key(e.kind, n), r);
             rec.kinds.set(e.kind, (rec.kinds.get(e.kind) ?? 0) + 1);
-            if (!namesOnly) for (const f of e.facts) rec.facts.push({ text: f.text, ch: f.ch ?? chunk.from, ...(f.at ? { at: f.at } : {}), n: names[0], c: chunk.id });
+            // Noted under a name this part uses; two names it uses for one person are known to be one from its last chapter on.
+            const here = e.away && names.length > 1 ? names.slice(1) : names;
+            if (!namesOnly) for (const f of e.facts) rec.facts.push({ text: f.text, ch: f.ch ?? chunk.from, ...(f.at ? { at: f.at } : {}), n: here[0], c: chunk.id });
+            for (const n of here.slice(1)) rec.ties.push([here[0], n, chunk.to]);
             rec.chunkSet.add(chunk.id);
             rec.first = Math.min(rec.first, chunk.from); rec.last = Math.max(rec.last, chunk.to);
         }
@@ -439,10 +442,17 @@ function absorb(into, from, byName, intoId) {
     for (const [n, c] of from.names) into.names.set(n, (into.names.get(n) ?? 0) + c);
     for (const [k, r] of byName) if (r === from.id) byName.set(k, intoId);
     for (const [k, c] of from.kinds) into.kinds.set(k, (into.kinds.get(k) ?? 0) + c);
-    into.facts.push(...from.facts);
+    into.facts.push(...from.facts); into.ties.push(...from.ties);
     for (const c of from.chunkSet) into.chunkSet.add(c);
     into.first = Math.min(into.first, from.first); into.last = Math.max(into.last, from.last);
     from.gone = true;
+}
+
+/** Each pair of names once, with the first chapter by whose end the book has used both for one person. */
+function firstTies(ties) {
+    const by = new Map();
+    for (const [a, b, ch] of ties) { const k = [a, b].sort().join('\n'); const was = by.get(k); if (!was || was[2] > ch) by.set(k, [a, b, ch]); }
+    return [...by.values()];
 }
 
 const top = (m) => [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
@@ -495,6 +505,7 @@ function fold(head, r) {
     // The other record's own name goes near the front: it is how much of the book calls this one.
     head.aliases = [...new Set([...head.aliases.slice(0, 1), r.name, ...head.aliases.slice(1), ...r.aliases])].filter(n => n !== head.name);
     head.facts = tidyFacts([...head.facts, ...r.facts]);
+    if (head.ties || r.ties) head.ties = firstTies([...(head.ties ?? []), ...(r.ties ?? [])]);
     head.cids = [...new Set([...(head.cids ?? []), ...(r.cids ?? [])])];
     head.chunks = head.cids.length || head.chunks + r.chunks;
     head.first = Math.min(head.first, r.first); head.last = Math.max(head.last, r.last);
@@ -506,12 +517,12 @@ function finish(recs) {
         const all = [...r.names.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
         const name = kind === 'person' ? realName(top(r.names), all) : top(r.names);
         const aliases = all.filter(n => n !== name);
-        return { id, name, kind, aliases, facts: tidyFacts(r.facts), chunks: r.chunkSet.size, cids: [...r.chunkSet], first: r.first, last: r.last };
+        return { id, name, kind, aliases, facts: tidyFacts(r.facts), chunks: r.chunkSet.size, cids: [...r.chunkSet], first: r.first, last: r.last, ...(aliases.length ? { ties: firstTies(r.ties) } : {}) };
     }).sort((a, b) => b.chunks - a.chunks || b.facts.length - a.facts.length).map((r, id) => ({ ...r, id }));
 }
 
 // A fact that says who someone really is, in the model's own words.
-const TELLS = /就是|真实身份|本名|真名|化名|假名|又名|名叫|改名|冒充|real name|is really|true identity|alias\b/i;
+export const TELLS = /就是|真实身份|本名|真名|化名|假名|又名|名叫|改名|冒充|real name|is really|true identity|alias\b/i;
 const pairs = (s) => new Set(Array.from({ length: Math.max(0, s.length - 1) }, (_, i) => s.slice(i, i + 2)));
 /** Two wordings of one fact: 萧炎是一名炼药师 / 萧炎身为炼药师. */
 function alike(a, b) {
@@ -661,7 +672,7 @@ function variant(a, b) {
 
 /**
  * Names that stand for one record although nothing in them says so (沈砚白 / 裴照川): the joins worth a look.
- * @returns {{key, id, name, names: string[], noted: number, facts: object[], told: boolean}[]} facts: what the book says
+ * @returns {{key, id, name, names: string[], noted: number, facts: object[], told: boolean, since: number|null}[]} facts: what the book says
  * about it; told: whether one of them speaks of both names, or says outright who someone really is.
  */
 export function joinedNames(recs) {
@@ -681,6 +692,44 @@ export function joinedNames(recs) {
             return { key: `${r.id}:${[...names].sort().join('|')}`, id: r.id, name: r.name, names, noted: r.facts.filter(f => names.includes(f.n)).length, facts: (tells.length ? tells : each).slice(0, 3), told: tells.length > 0 };
         });
     });
+}
+
+// "X is Y" in so many words. A pretence (冒充), a rumour, a question or a denial is not.
+const SAME = '就是|真实身份|真實身份|本名|真名|化名|假名|又名|又叫|也叫|人称|人稱|外号|绰号|綽號|改名|real name|is really|true identity|alias|also known as|also called|nicknamed?';
+const IS = new RegExp(`${SAME}|是|即|\\bis\\b|\\bwas\\b`, 'i');
+const UNSURE = /没有|沒有|不是|并非|並非|是否|是不是|难道|怀疑|懷疑|以为|以為|据说|據說|传闻|傳聞|可能|也许|或许|冒充|假扮|\?|？|\b(?:not|never|nobody|no one|whether|if|maybe|perhaps|may|might|suspects?|suspected|believes?|believed|thinks?|thought|rumou?rs?|rumou?red|claims?|claimed|pretends?|pretended|poses?|posed)\b/i;
+const either = (names) => names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+/** Does one of these notes say outright that a and b, two lists of names, are one person? */
+function saysOne(facts, a, b) {
+    const END = "(?=$|[\\p{P}\\s]|之?后|以后|之後)(?!['’]s)"; const [A, B] = [either(a), either(b)]; const re = (list) => new RegExp(list.join('|'), 'iu');
+    const is = (x, y) => `(?:${x})(?:,[^,]{0,30},)?\\s*(?:(?:其实|其實|实际上|原来|正|便|就)?(?:是|即)|(?:is|was) (?:really |actually |in fact |none other than )?)\\s*(?:${y})${END}`;
+    const tells = (y) => `(?:${SAME})[^，。；,.;]{0,12}?(?:${y})${END}`;
+    const both = re([is(A, B), is(B, A), `(?:${A})[^，。；,.;]{0,12}?${tells(B)}`, `(?:${B})[^，。；,.;]{0,12}?${tells(A)}`]); const [toB, toA] = [re([tells(B)]), re([tells(A)])];
+    return facts.some(f => f.text.split(/(?<=[。；;!！?？]|\.\s)/).some(s => !UNSURE.test(s) && (both.test(s) || (a.includes(f.n) && toB.test(s)) || (b.includes(f.n) && toA.test(s)))));
+}
+
+/**
+ * The names of a person as the book has them by the end of chapter `until`: one group for each person a reader still
+ * takes them for, the one with the record's own name first. Names go together when they are forms of one another, when
+ * a part of the book read by then uses both for one person, or when a note says outright that they are one.
+ */
+export function sides(r, until) {
+    const out = [r.name, ...r.aliases].map(n => [n]); const any = namer([r.name, ...r.aliases]);
+    const facts = out.length > 1 ? r.facts.filter(f => (f.ch ?? 0) <= until && IS.test(f.text) && any(f.text)) : [];
+    const one = (a, b) => a.some(m => b.some(n => variant(m, n))) || (r.ties ?? []).some(([m, n, ch]) => ch <= until && ((a.includes(m) && b.includes(n)) || (a.includes(n) && b.includes(m)))) || (facts.length > 0 && saysOne(facts, a, b));
+    for (let i = 0; i < out.length; i++) for (let k = i + 1; k < out.length; k++) if (one(out[i], out[k])) { out[i].push(...out.splice(k, 1)[0]); k = i; }
+    return out;
+}
+
+// 提灯人, 老船工, 哑巴, 京城, 医院: words any story may use, though this book calls somebody or some place so.
+const COMMON_ONE = /(?:[人者匠工夫客兵卒贼仆童婆汉妇娘女巴]|小二|孩子|老头)$|^[老小大](?!.*[·])/;
+/** Is this word sure to be a name, so that it proves where it comes from? text: the whole book. */
+export function trueName(n, kind, text) {
+    if (!goodName(n)) return false;
+    if (!hasCjk(n)) return /^\p{Lu}/u.test(n) && !new RegExp(`(?<![\\p{L}\\p{N}])${either([n.toLowerCase()])}(?![\\p{L}\\p{N}])`, 'u').test(text);
+    if (kind !== 'person') return n.length > 2 && !/^[老小大]/.test(n);
+    if (/[\u3040-\u30ff\uac00-\ud7af]/.test(n)) return true;
+    return !COMMON_ONE.test(n) && (fullName(n) || (ADDRESS.test(n) ? n.length <= 3 : n.length > 2));
 }
 
 /** Does a fact say that its subject IS one of these? 就是巡河司司主裴照川。 does, 就是写信约沈砚秋去白骨滩的人 does not. */
@@ -840,7 +889,7 @@ const WRITE_RULES = [
 
 const ROLE = /掌柜|老板|店主|司主|首领|头目|会长|帮主|掌门|宗主|城主|管事|学徒|伙计|弟子|成员|驻|经营|掌管|看守|住在|藏|\b(?:owner|leader|head|master|captain|keeper|runs?|keeps?|leads?|lives?|works?|member|apprentice|guards?)\b/i;
 /** Does the text name one of these? Alphabetic names as whole words, in any case: "the inn", not "inner". */
-function namer(names) {
+export function namer(names) {
     const wide = names.filter(hasCjk); const words = names.filter(n => !hasCjk(n)).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     const re = words.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})(?![\\p{L}\\p{N}])`, 'iu') : null;
     return (text) => wide.some(n => text.includes(n)) || Boolean(re?.test(text));

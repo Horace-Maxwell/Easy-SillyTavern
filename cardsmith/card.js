@@ -1,5 +1,5 @@
 // Stage 2: Story Bible -> brief -> card fields + lorebook. Pure: prompts, parsing, assembly.
-import { bibleText, readJson } from './model.js';
+import { bibleText, bookLine, readJson } from './model.js';
 
 const RULES = [
     'You write SillyTavern character cards from a Story Bible. Follow the brief; do not invent facts that contradict the bible.',
@@ -17,14 +17,15 @@ const sys = () => RULES.join('\n');
 const isZh = (s) => (String(s).match(/[㐀-鿿]/g) || []).length > (String(s).match(/[A-Za-z]{2,}/g) || []).length / 2;
 const LANG_ZH = 'LANGUAGE: the story is in Chinese. Write every field in Chinese, headings included (外貌、背景、性格、说话方式、习惯、{{char}}与{{user}}); keep {{char}}, {{user}} and <START> as they are.';
 export const answersZh = (answers) => isZh(Object.values(answers || {}).join(' '));
-const ctxBlock = (bible, brief, zh) => ['THE STORY BIBLE:', bible, '', 'THE BRIEF (the writer approved this):', brief || '(none)', ...(zh ? ['', LANG_ZH] : [])].join('\n');
+const ctxBlock = (bible, brief, zh, book) => ['THE STORY BIBLE:', bible, '', ...bookLine(book), 'THE BRIEF (the writer approved this):', brief || '(none)', ...(zh ? ['', LANG_ZH] : [])].join('\n');
 
-export function briefPrompt({ answers, name }) {
+export function briefPrompt({ answers, name, book }) {
     const user = [
         'TASK: brief',
         'THE STORY BIBLE:',
         bibleText(answers, name),
         '',
+        ...bookLine(book),
         'Write a brief of 150 to 250 words that a card writer can follow. Cover, in this order:',
         '1. The premise in one sentence. 2. Tone and genre. 3. Who {{user}} is (one role). 4. Narration: person, tense, reply length, how much inner thought.',
         '5. Content limits. 6. The 5 to 8 facts that must make it into the card. 7. What the opening message must hand to {{user}}.',
@@ -35,10 +36,10 @@ export function briefPrompt({ answers, name }) {
     return { system: sys(), user, maxTokens: 700, temperature: 0.5 };
 }
 
-export function corePrompt({ answers, name, brief }) {
+export function corePrompt({ answers, name, brief, book }) {
     const user = [
         'TASK: card_core',
-        ctxBlock(bibleText(answers, name), brief, answersZh(answers)),
+        ctxBlock(bibleText(answers, name), brief, answersZh(answers), book),
         '',
         'Write these card fields:',
         '- "description": 250 to 450 words under these headings, each a short paragraph: Appearance, Background, Personality (with three "when X, {{char}} does Y" lines, one for when {{char}} is cornered), Voice (a summary of how {{char}} speaks and what changes it, because example dialogue is the first thing dropped when the context is full), Habits (three, each with its trigger), {{char}} and {{user}} ({{char}}\'s side only).',
@@ -50,10 +51,10 @@ export function corePrompt({ answers, name, brief }) {
     return { system: sys(), user, maxTokens: 1600, temperature: 0.7 };
 }
 
-export function openingPrompt({ answers, name, brief, core }) {
+export function openingPrompt({ answers, name, brief, core, book }) {
     const user = [
         'TASK: card_opening',
-        ctxBlock(bibleText(answers, name), brief, answersZh(answers)),
+        ctxBlock(bibleText(answers, name), brief, answersZh(answers), book),
         '',
         'THE CARD SO FAR:', `Description: ${core?.description ?? ''}`, `Scenario: ${core?.scenario ?? ''}`,
         '',
@@ -67,14 +68,15 @@ export function openingPrompt({ answers, name, brief, core }) {
     return { system: sys(), user, maxTokens: 900, temperature: 0.8 };
 }
 
-export function examplesPrompt({ answers, name, brief, core }) {
+export function examplesPrompt({ answers, name, brief, core, book }) {
     const user = [
         'TASK: card_examples',
-        ctxBlock(bibleText(answers, name), brief, answersZh(answers)),
+        ctxBlock(bibleText(answers, name), brief, answersZh(answers), book),
         '',
         'THE CARD SO FAR:', `Description: ${core?.description ?? ''}`,
         '',
         'Write the example dialogue ("mes_example"): 2 or 3 short exchanges. Each starts with a line "<START>", then one short neutral "{{user}}:" line and a "{{char}}:" reply in the Contract\'s narration format.',
+        ...(book && answers['voice.sample_lines']?.trim() ? ['The sample lines are {{char}}\'s own words from the book. Work at least three of them into the replies word for word, where they fit, and write the rest in the same voice.'] : []),
         'Between them, show: the default register and what shifts it, at least one habit with its trigger, how {{char}} refuses, and (if the bible has one) the selfish or hostile side in action once.',
         'Keep {{user}} lines short; they exist only to give {{char}} something to answer.',
         'Reply exactly in this shape: {"mes_example":"<START>\\n{{user}}: ...\\n{{char}}: ..."}',
@@ -82,10 +84,10 @@ export function examplesPrompt({ answers, name, brief, core }) {
     return { system: sys(), user, maxTokens: 1200, temperature: 0.85 };
 }
 
-export function lorePrompt({ answers, name, brief, problems = [] }) {
+export function lorePrompt({ answers, name, brief, problems = [], book }) {
     const user = [
         'TASK: card_lore',
-        ctxBlock(bibleText(answers, name), brief, answersZh(answers)),
+        ctxBlock(bibleText(answers, name), brief, answersZh(answers), book),
         '',
         'Write 4 to 10 lorebook entries for facts that only matter when they come up: world rules and their costs, places, powers and taboos, the secret, named allies and rivals, important objects.',
         'Each entry: "comment" (a short title), "keys" (2 to 4 keywords), "content" (1 to 3 sentences, written as fact, third person).',
@@ -99,11 +101,11 @@ export function lorePrompt({ answers, name, brief, problems = [] }) {
     return { system: sys(), user, maxTokens: 1600, temperature: 0.6 };
 }
 
-export function fixPrompt({ field, text, problems, answers, name, brief }) {
+export function fixPrompt({ field, text, problems, answers, name, brief, book }) {
     const user = [
         'TASK: fix',
         `FIELD: ${field}`,
-        ctxBlock(bibleText(answers, name), brief, answersZh(answers)),
+        ctxBlock(bibleText(answers, name), brief, answersZh(answers), book),
         '',
         `CURRENT "${field}":`, text,
         '',

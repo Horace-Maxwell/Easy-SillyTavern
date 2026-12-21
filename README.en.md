@@ -49,7 +49,7 @@ bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-S
 | 💻 **Knows your machine** | Mac, Windows, Linux or Android; Apple silicon or Intel, x64 or ARM, OS version — picks the matching Node.js and checks disk space first |
 | 🍺 **Finds your old install** | Spots chats from an official install, a portable build or the STL launcher and offers to copy them over, leaving the originals untouched |
 | 🛟 **Safe updates** | App and data live apart; every update is preceded by a backup, and a bad version rolls back in one step |
-| 🃏 **Card-writing helper included** | Comes with [Cardsmith](#-cardsmith-is-included): write a character card or a world from one idea, or turn a novel into a lorebook |
+| 🃏 **Card-writing helper included** | Comes with [Cardsmith](#-cardsmith-is-included): write a character card or a world from one idea, or turn a novel into a lorebook and its people into cards |
 | 🩺 **Diagnostics** | Generates a report with no API keys or chat content, ready to share with whoever is helping you |
 
 ### Compared with a manual install

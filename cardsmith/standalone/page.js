@@ -1,4 +1,4 @@
-// The standalone page: the model connection at the top, the Story Bible below.
+// The standalone page: the model connection, around the same panel SillyTavern shows.
 import { conn, saveConn, listModels, testConnection, start, settings, connEvents, hosted, keyInSession } from './host.js';
 import { t, setLang, onLang, isZh, errText } from '../i18n.js';
 
@@ -45,6 +45,7 @@ function show(open) { panel.hidden = !open; panel.classList.toggle('sa-first', !
 function label() {
     const ok = Boolean(conn.url && conn.model && conn.ok);
     $('sa-conn-label').textContent = ok ? conn.model : t('sa.connect');
+    $('sa-title').textContent = t(connected ? 'sa.conn.aria' : 'sa.first');
     btn.classList.toggle('sa-ok', ok);
     btn.title = ok ? t('sa.connected', { url: conn.url }) : t('sa.connectFirst');
 }
@@ -72,6 +73,10 @@ function say(what, vars = null, bad = false) {
 }
 
 btn.addEventListener('click', () => show(panel.hidden));
+// Once it has worked, the connection is a drop-down: Escape or a click elsewhere puts it away.
+const away = () => { if (!panel.hidden && !panel.classList.contains('sa-first')) show(false); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !panel.hidden && !panel.classList.contains('sa-first')) { away(); btn.focus(); } });
+document.addEventListener('pointerdown', e => { if (!panel.contains(e.target) && !btn.contains(e.target)) away(); });
 $('sa-preset').addEventListener('change', () => {
     const p = PRESETS[$('sa-preset').value];
     $('sa-url').value = p.url;
@@ -117,4 +122,8 @@ if (settings.cardsmith?.showCn != null) setLang(settings.cardsmith.showCn ? 'zh'
 onLang(translate);
 fill(); translate();
 if (!conn.ok) show(true);
-start($('sa-app'));
+start($('sa-app')).then(() => {
+    // One bar at the top: the name, what to make, the language, the model. The connection opens under it.
+    const top = document.querySelector('.cs-top');
+    top.prepend($('sa-brand')); top.append(...[...$('sa-top').children]); top.after(panel); $('sa-top').remove();
+});

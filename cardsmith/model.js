@@ -43,11 +43,14 @@ export function questionByKey(key) {
     return q;
 }
 
+/** For a card made from a book: where its story opens, and that the model must not add what it knows of the book. */
+export const bookLine = (book) => (book?.title ? [`This character comes from the book "${book.title}", and the story opens right after its chapter "${book.chapter}". Everything known by then is in the bible. You may know the book: add no name, event or relation from it that the bible does not have, and never hint at what comes later.`, ''] : []);
+
 /**
  * notes:   a few short margin notes that build on the current answer (or start it).
  * inspire: `count` clearly different takes on the answer, for the writer to pick one.
  */
-export function suggestPrompt({ mode, key, count, answers, name }) {
+export function suggestPrompt({ mode, key, count, answers, name, book }) {
     const q = questionByKey(key); const kind = q.kind ?? 'card';
     const ch = chaptersOf(kind)[q.chapter];
     const current = answers[key]?.trim();
@@ -67,6 +70,7 @@ export function suggestPrompt({ mode, key, count, answers, name }) {
         `THE ${kind === 'world' ? 'WORLD' : 'STORY'} BIBLE SO FAR:`,
         bibleText(answers, name, { skipKey: key, kind }),
         '',
+        ...bookLine(book),
         task,
         'Each "text" is what goes into the answer box: one to three sentences, written as the answer itself, not as advice.',
         `Reply exactly in this shape: {"items":[{"label":"...","text":"..."}]} with ${count} items.`,
@@ -75,7 +79,7 @@ export function suggestPrompt({ mode, key, count, answers, name }) {
 }
 
 /** Fill the empty questions of one chapter, using everything already written. */
-export function fillPrompt({ chapter, answers, name, kind = 'card' }) {
+export function fillPrompt({ chapter, answers, name, kind = 'card', book }) {
     const ch = chaptersOf(kind)[chapter];
     const empty = ch.questions.filter(q => !answers[q.key]?.trim());
     const user = [
@@ -86,6 +90,7 @@ export function fillPrompt({ chapter, answers, name, kind = 'card' }) {
         `THE ${kind === 'world' ? 'WORLD' : 'STORY'} BIBLE SO FAR:`,
         bibleText(answers, name, { kind }),
         '',
+        ...bookLine(book),
         'Answer each of these empty questions so it fits what is already written:',
         ...empty.map(q => `- "${q.key}": ${q.label} (${q.hint})`),
         '',

@@ -1,136 +1,66 @@
-/* Cardsmith on its own: SillyTavern's default dark theme, just the parts the extension uses. */
+/* Cardsmith on its own: SillyTavern's default dark theme, just the parts the panel uses. */
 :root {
     --SmartThemeBodyColor: rgb(220, 220, 210);
-    --SmartThemeEmColor: rgb(145, 145, 145);
     --SmartThemeQuoteColor: rgb(225, 138, 36);
-    --SmartThemeBorderColor: rgba(0, 0, 0, 0.5);
     --SmartThemeBlurTintColor: rgb(23, 23, 23);
+    --sa-page: rgb(36, 36, 37);
     color-scheme: dark;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; background: rgb(36, 36, 37); color: var(--SmartThemeBodyColor); font: 15px/1.5 "Noto Sans", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
-h1, h2, h3, h4, h5 { margin: 0; font-weight: 600; }
+html, body { margin: 0; background: var(--sa-page); color: var(--SmartThemeBodyColor); font: 15px/1.5 "Noto Sans", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
 button, input, select, textarea { font: inherit; color: inherit; }
-
-.menu_button {
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 10px; cursor: pointer;
-    color: var(--SmartThemeBodyColor); background: rgba(0, 0, 0, 0.3); border: 1px solid var(--SmartThemeBorderColor); border-radius: 5px;
-    transition: background-color 0.15s;
-}
-.menu_button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
-.menu_button:disabled { opacity: 0.5; cursor: not-allowed; }
-.text_pole {
-    width: 100%; padding: 4px 8px; margin: 2px 0; color: var(--SmartThemeBodyColor);
-    background: rgba(0, 0, 0, 0.3); border: 1px solid var(--SmartThemeBorderColor); border-radius: 5px;
-}
-select.text_pole { min-height: 34px; }
-input[type="checkbox"] { accent-color: var(--SmartThemeQuoteColor); width: 16px; height: 16px; }
-:focus-visible { outline: 2px solid var(--SmartThemeQuoteColor); outline-offset: 2px; }
+.cs-root.cs-narrow { min-height: 100dvh; }
+.cs-root { --cs-page: var(--sa-page); --cs-panel: rgb(29, 29, 30); }
 
 /* The spinner, without an icon font. */
 .fa-spinner { display: inline-block; width: 0.9em; height: 0.9em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -0.1em; }
 .fa-spin { animation: sa-spin 0.9s linear infinite; }
 @keyframes sa-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .fa-spin { animation: none; } }
 
-.sa-top {
-    position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-    padding: 8px 16px; background: var(--SmartThemeBlurTintColor); border-bottom: 1px solid var(--SmartThemeBorderColor);
-}
-.sa-brand { font-size: 1.1em; color: var(--SmartThemeQuoteColor); }
-.sa-tag { font-size: 0.9em; }
-.sa-dim { color: var(--SmartThemeEmColor); }
-.sa-grow { flex: 1; }
-.sa-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--SmartThemeEmColor); }
+/* The bar at the top. Its parts move into the panel's own bar when that is there (page.js). */
+.sa-top { min-height: 48px; padding: 6px 18px; display: flex; justify-content: space-between; }
+.sa-brand { margin: 0; font-size: 1em; font-weight: 700; color: var(--SmartThemeQuoteColor); }
+.cs-top { background: var(--SmartThemeBlurTintColor); }
+.cs-top .sa-brand { margin-right: 10px; }
+.sa-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--SmartThemeQuoteColor); }
 .sa-ok .sa-dot { background: rgb(110, 180, 110); }
-#sa-conn-btn { min-height: 36px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-root #sa-conn-btn { min-width: 0; max-width: 280px; min-height: 34px; }
+#sa-conn-label { overflow: hidden; text-overflow: ellipsis; }
+.sa-update-link { font-size: 0.93em; }
 
-.sa-conn { padding: 12px 16px; background: var(--SmartThemeBlurTintColor); border-bottom: 1px solid var(--SmartThemeBorderColor); }
-.sa-conn > p { margin: 0 0 10px; font-size: 0.9em; }
-.sa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; margin-bottom: 10px; }
-.sa-grid label { display: flex; flex-direction: column; gap: 2px; font-size: 0.9em; color: var(--SmartThemeEmColor); }
-.sa-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.sa-grid .sa-row { flex-wrap: nowrap; }
-.sa-conn .menu_button { min-height: 36px; white-space: nowrap; }
-.sa-remember { display: flex; flex-direction: column; gap: 2px; margin: -4px 0 10px; font-size: 0.9em; }
-.sa-remember[hidden] { display: none; }
-.sa-remember .sa-dim { font-size: 0.92em; }
-.sa-update-link { color: var(--SmartThemeQuoteColor); font-size: 0.9em; }
-
-main#sa-app { max-width: 1280px; margin: 0 auto; padding: 16px; }
-
-/* ---------- One window, no page scrolling ----------
-   On a desktop-sized window the page is an app shell: the top bar, then a sidebar (what to make and the
-   chapters), the work area and the editor's margin. The window itself never scrolls; a long chapter or
-   the card page scrolls inside its own pane, with its Back/Next buttons pinned to the bottom.
-   Smaller screens (phones, narrow windows) keep the ordinary scrolling page above. */
-@media (min-width: 1000px) and (min-height: 560px) {
-    html, body { height: 100%; overflow: hidden; }
-    body { display: flex; flex-direction: column; }
-    .sa-top { position: relative; flex: none; min-height: 52px; flex-wrap: nowrap; }
-    .sa-tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-
-    /* The model connection drops down over the page instead of pushing it down. */
-    .sa-conn {
-        position: absolute; top: 52px; right: 12px; z-index: 20; width: min(760px, calc(100vw - 24px));
-        border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 5px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-    }
-    .sa-conn.sa-first { position: static; flex: none; width: auto; border-width: 0 0 1px; border-radius: 0; box-shadow: none; }
-    .sa-grid { grid-template-columns: 1fr 1fr; }
-
-    main#sa-app { flex: 1; min-height: 0; max-width: none; margin: 0; padding: 0;
-        background: linear-gradient(to right, var(--SmartThemeBlurTintColor) 240px, rgba(255, 255, 255, 0.07) 240px 241px, transparent 241px); }
-
-    #sa-app .cs-root {
-        height: 100%; display: grid; gap: 0 20px; padding: 0 20px 0 0;
-        grid-template-columns: 240px minmax(0, 1fr);
-        grid-template-rows: auto auto minmax(0, 1fr);
-        grid-template-areas: "kind head" "nav status" "nav body";
-    }
-    #sa-app .cs-kind { grid-area: kind; margin: 0; padding: 14px 12px 10px; display: grid; grid-template-columns: repeat(3, 1fr); }
-    #sa-app .cs-kind .menu_button { min-width: 0; flex-direction: column; gap: 0; padding: 4px 2px; line-height: 1.2; white-space: normal; text-align: center; font-size: 0.86em; }
-    #sa-app .cs-kind .cs-cn { margin: 0; }
-    #sa-app .cs-head { grid-area: head; padding: 14px 0 10px; flex-wrap: nowrap; }
-    #sa-app .cs-name { flex-direction: row; align-items: center; gap: 10px; white-space: nowrap; }
-    #sa-app .cs-name input { flex: 1; min-width: 0; }
-    #sa-app .cs-head-btns { flex-wrap: nowrap; }
-    #sa-app .cs-status { grid-area: status; margin-bottom: 10px; }
-
-    /* The chapters, as a list down the sidebar. */
-    #sa-app .cs-progress { grid-area: nav; min-height: 0; overflow-y: auto; padding: 0 12px 12px; }
-    #sa-app .cs-wide .cs-tabs { grid-template-columns: 1fr; gap: 4px; }
-    #sa-app .cs-tab {
-        display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name count" "bar bar";
-        align-items: center; gap: 5px 8px; min-height: 44px; padding: 6px 10px; font-size: 0.88em; background: transparent; border-color: transparent;
-    }
-    #sa-app .cs-tab:hover { background: rgba(255, 255, 255, 0.05); }
-    #sa-app .cs-tab.cs-on { background: var(--cs-acc-bg); border-color: var(--cs-acc); }
-    #sa-app .cs-tab-name { grid-area: name; }
-    #sa-app .cs-tab-name .cs-cn { display: inline; margin-left: 6px; }
-    #sa-app .cs-nocn .cs-tab-name .cs-cn { display: none; }
-    #sa-app .cs-tab-count { grid-area: count; font-size: 0.9em; font-variant-numeric: tabular-nums; }
-    #sa-app .cs-bar { grid-area: bar; height: 3px; }
-    #sa-app .cs-card-tab { margin-top: 6px; border-color: color-mix(in srgb, var(--cs-acc) 45%, transparent); }
-    #sa-app .cs-card-tab.cs-on { border-color: var(--cs-acc); }
-    #sa-app .cs-legend { margin-top: 10px; line-height: 1.4; }
-
-    /* The work area and the editor's margin, each scrolling on its own. */
-    #sa-app .cs-body { grid-area: body; min-height: 0; }
-    #sa-app .cs-wide .cs-body { height: 100%; grid-template-columns: minmax(0, 1fr) 320px; align-items: stretch; gap: 20px; }
-    #sa-app .cs-chapter, #sa-app .cs-margin { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
-    #sa-app .cs-chapter { padding: 0 8px 0 0; }
-    #sa-app .cs-wide .cs-margin { position: static; margin-bottom: 16px; align-self: start; max-height: calc(100% - 16px); }
-    #sa-app .cs-wide.cs-cardmode .cs-body { display: block; }
-    #sa-app .cs-cardmode .cs-chapter { max-width: none; height: 100%; }
-    #sa-app .cs-cardmode .cs-chapter > * { max-width: 920px; }
-
-    /* What you do next stays in view: Back/Next at the bottom, the card's five steps at the top. */
-    #sa-app .cs-ch-foot {
-        position: sticky; bottom: 0; z-index: 2; margin: 8px 0 0; padding: 10px 0 14px;
-        background: rgb(36, 36, 37); border-top: 1px solid rgba(255, 255, 255, 0.07);
-    }
-    #sa-app .cs-steps { position: sticky; top: 0; z-index: 2; margin: 0; padding: 0 0 10px; background: rgb(36, 36, 37); }
-    #sa-app .cs-chapter > :last-child:not(.cs-ch-foot) { margin-bottom: 16px; }
-    #sa-app .cs-step { scroll-margin-top: 56px; }
+/* Connecting a model: above the page until one has worked, a drop-down after that. */
+.sa-conn[hidden], .sa-remember[hidden] { display: none; }
+.sa-conn { background: var(--SmartThemeBlurTintColor); }
+.sa-in { display: grid; gap: 14px; padding: 18px; }
+.sa-lead h2 { margin: 0 0 2px; font-size: 1.07em; font-weight: 600; }
+.sa-lead p { margin: 0; max-width: 90ch; font-size: 0.93em; }
+.sa-lead p, .sa-dim, .sa-grid label > span:first-child { color: var(--cs-dim); }
+.sa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; }
+.sa-grid label { display: grid; gap: 4px; align-content: start; font-size: 0.93em; }
+.sa-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.sa-grid .sa-row { flex-wrap: nowrap; gap: 8px; }
+.sa-remember { display: grid; gap: 2px; font-size: 0.93em; }
+.sa-conn.sa-first { border-bottom: 1px solid var(--cs-line); }
+.sa-first:not([hidden]) ~ .cs-work .cs-nomodel { display: none; } /* the panel above says it */
+.sa-conn:not(.sa-first) {
+    position: absolute; top: 54px; right: 12px; z-index: 20; width: min(720px, calc(100% - 24px));
+    border: 1px solid var(--cs-edge); border-radius: 5px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
-@media (min-width: 1200px) and (min-height: 560px) { .sa-first .sa-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* With room, a window that never scrolls: the panes inside it do. */
+@media (min-width: 860px) and (min-height: 520px) {
+    html, body { height: 100%; overflow: hidden; }
+    #sa-app { height: 100%; }
+    .cs-root.cs-wide { grid-template-rows: auto auto minmax(0, 1fr); }
+    .cs-wide .sa-conn { grid-column: 1 / -1; grid-row: 2; }
+    .cs-wide :is(.cs-side, .cs-work) { grid-row: 3; }
+    .cs-wide .sa-first .sa-in { padding: 18px 32px 20px; }
+}
+@media (min-width: 1100px) { .sa-first .sa-grid { grid-template-columns: 1fr 1.3fr 1.3fr 1.4fr; } }
+@media (max-width: 859px) {
+    .cs-top .sa-brand { margin-right: 0; }
+    .cs-root .cs-top .cs-kind { order: 5; flex: 1 0 100%; border-top: 1px solid var(--cs-line); }
+    .cs-top { padding-top: 7px !important; }
+    .cs-top .cs-grow { flex: 1; }
+    .sa-in { padding: 16px 14px; }
+}
