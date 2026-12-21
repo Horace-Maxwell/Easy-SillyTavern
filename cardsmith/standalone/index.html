@@ -8,14 +8,15 @@
 <link rel="stylesheet" href="../style.css">
 </head>
 <body>
-<header class="sa-top">
-    <b class="sa-brand">Cardsmith</b>
-    <span class="sa-tag" data-i18n="sa.tag">Write character cards and worlds for SillyTavern.</span>
-    <span class="sa-grow"></span>
+<header class="sa-top" id="sa-top">
+    <h1 class="sa-brand" id="sa-brand">Cardsmith</h1>
     <button class="menu_button" id="sa-conn-btn" aria-expanded="false" aria-controls="sa-conn"><span class="sa-dot" aria-hidden="true"></span> <span id="sa-conn-label">Model</span></button>
 </header>
-<section id="sa-conn" class="sa-conn" hidden aria-label="Model connection" data-i18n-aria="sa.conn.aria">
-    <p class="sa-dim" data-i18n="sa.help">Any OpenAI-compatible API works. Your key is kept in this browser only and is sent only to the address below.</p>
+<section id="sa-conn" class="sa-conn" hidden aria-label="Model connection" data-i18n-aria="sa.conn.aria"><div class="sa-in">
+    <div class="sa-lead">
+        <h2 id="sa-title" data-i18n="sa.first">Connect a model to start</h2>
+        <p data-i18n="sa.help">Any OpenAI-compatible API works. Your key is kept in this browser only and is sent only to the address below.</p>
+    </div>
     <div class="sa-grid">
         <label><span data-i18n="sa.service">Service</span>
             <select class="text_pole" id="sa-preset">
@@ -50,7 +51,7 @@
         <button class="menu_button cs-primary" id="sa-test" type="button" data-i18n="sa.test">Connect and test</button>
         <span id="sa-msg" role="status" class="sa-dim"></span>
     </div>
-</section>
+</div></section>
 <main id="sa-app"></main>
 <script type="module" src="page.js"></script>
 <script type="module" src="update.js"></script>

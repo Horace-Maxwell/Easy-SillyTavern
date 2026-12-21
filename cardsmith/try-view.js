@@ -3,10 +3,10 @@
 import { simulate, keySpans } from './review.js';
 import { scanSettings } from './compat.js';
 import { entryFlags } from './world.js';
+import { esc, reveal } from './ui.js';
 import { t } from './i18n.js';
 
 const ctx = () => SillyTavern.getContext();
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 
 export class TryView {
     constructor(world) { this.ws = world; this.text = ''; this.st = undefined; this.recursive = null; }
@@ -30,10 +30,10 @@ export class TryView {
 
     html() {
         this.settings();
-        return `<section class="cs-step" id="cs-try">
+        return `<section class="cs-panel" id="cs-try">
             <h4>${t('try.head')}</h4>
             <p class="cs-dim">${t('try.help')}</p>
-            <textarea class="text_pole" rows="2" id="cs-try-text" data-lore="try" placeholder="${esc(this.example())}" aria-label="${t('try.head')}">${esc(this.text)}</textarea>
+            <textarea class="text_pole" id="cs-try-text" data-lore="try" placeholder="${esc(this.example())}" aria-label="${t('try.head')}">${esc(this.text)}</textarea>
             <div class="cs-try-out" aria-live="polite">${this.resultHtml()}</div>
         </section>`;
     }
@@ -48,7 +48,7 @@ export class TryView {
         const lore = this.w.lore; const o = this.opts(); const st = this.st;
         const r = simulate(lore, this.text, o);
         const name = (i) => `<button class="cs-link" data-cact="try-go" data-i="${i}">${esc(lore[i].comment || t('lore.new'))}</button>`;
-        const chip = (k) => `<span class="cs-cause">${esc(k)}</span>`;
+        const chip = (k) => `<span class="cs-key">${esc(k)}</span>`;
         const direct = r.hits.filter(h => h.by === null); const pulled = r.hits.filter(h => h.by !== null);
         // With recursive scan off, what it would add: the places that bring in their people.
         const more = o.recursive ? [] : simulate(lore, this.text, { ...o, recursive: true }).hits.filter(h => h.by !== null);
@@ -84,6 +84,6 @@ export class TryView {
     go(i) {
         const e = this.w.lore[i]; if (!e) return;
         this.ws.find = ''; this.ws.unfolded.add(e.type); this.ws.render();
-        const n = this.ws.el.querySelector(`#cs-l-${i}-content`); n?.scrollIntoView({ block: 'center', behavior: 'smooth' }); n?.focus({ preventScroll: true });
+        const n = this.ws.el.querySelector(`#cs-l-${i}-content`); n?.focus({ preventScroll: true }); reveal(n?.closest('.cs-lore'), 'center');
     }
 }

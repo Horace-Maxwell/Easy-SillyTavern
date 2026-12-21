@@ -93,6 +93,7 @@ try {
     ok('the narrow layout steps through to the card page', /Brief/.test(await page.locator('.cs-root .cs-chapter').innerText()));
     await page.setViewportSize({ width: 1280, height: 900 });
     const step = (sel) => page.locator(`.cs-root ${sel}`);
+    const go = (n) => step(`.cs-side [data-cact="goto"][data-n="${n}"]`).click(); // a page in the outline
     const idle = () => page.waitForFunction(() => !document.querySelector('.cs-root .cs-loading'), null, { timeout: 120000 });
     await step('[data-cact="brief"]').click(); await idle();
     if (await step('[data-cact="limits-ok"]').count()) await step('[data-cact="limits-ok"]').click();
@@ -111,9 +112,9 @@ try {
 
     // Health check, then everything must be as it was.
     const before = await page.evaluate(() => ({ persona: SillyTavern.getContext().name1, chatId: SillyTavern.getContext().getCurrentChatId?.() ?? null }));
-    await step('[data-cact="health"]').click();
+    await go(4); await step('[data-cact="health"]').click();
     await page.waitForFunction(() => !document.getElementById('cardsmith_lock') && document.querySelector('.cs-root .cs-report'), null, { timeout: 240000 });
-    const report = await page.locator('.cs-root #cs-step-5').innerText();
+    const report = await page.locator('.cs-root #cs-p-health').innerText();
     ok('the health check runs and reports the quiet-player failure', /Moves the story on/.test(report), report.slice(0, 300));
     const after = await page.evaluate(async ({ avatar }) => {
         const c = SillyTavern.getContext();
@@ -208,7 +209,7 @@ try {
         ok('the book\'s lorebook is saved in SillyTavern', Object.values(bdata?.entries ?? {}).some(e => e.key?.includes('沈砚')), JSON.stringify(bsaved));
         // And a person of it becomes a character card, saved with the book's entries.
         await page.locator('.cs-root [data-act="kind"][data-k="book"]').click();
-        await page.waitForSelector('.cs-root #cs-cast');
+        await go(2); await page.waitForSelector('.cs-root #cs-cast');
         page.once('dialog', d => d.accept());
         await step('[data-cact="cast-run"]').click();
         await page.waitForSelector('.cs-root .cs-q', { timeout: 60000 });

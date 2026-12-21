@@ -3,9 +3,9 @@
 // Story Bible answers, which open as the character card draft; from there on it is a card like any other.
 import { castAt, lateNames, linesOf, pickLines, linesPrompt, readLines, linesAnswer, sceneBefore, castNotes, personPrompt, stagePrompt, secretPrompt, laterNotes, readCast, castLore, proposed } from './cast.js';
 import { questionByKey } from './model.js';
+import { esc, loading } from './ui.js';
 import { t } from './i18n.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 const SHOW = 80;       // people in the list
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
@@ -45,30 +45,27 @@ export class CastView {
         return c.lines.get(key);
     }
 
-    html(s, busy) {
-        if (s.stage !== 'done') return '';
-        if (!this.k.names.all) { this.k.names.load(); return ''; }
-        const c = this.cast(s); if (!c.people.length) return '';
+    /** The page: {title, intro, body, right}. */
+    view(s, busy) {
+        const c = this.cast(s); const title = t('cast.head');
+        if (!c.people.length) return { title, body: `<p>${t('cast.nobody')}</p>` };
         const { who, you } = this.chosen(c); const off = busy ? 'disabled' : ''; const lines = this.lines(s, c, who);
         const sep = t('book.sep');
-        const people = (on, list) => list.map(p => `<option value="${esc(p.key)}" ${p.key === on ? 'selected' : ''}>${esc(p.names.slice(0, 3).join(sep))} (${p.facts.length})</option>`).join('');
+        const people = (on, list) => list.map(p => `<option value="${esc(p.key)}" ${p.key === on ? 'selected' : ''}>${esc(p.names.slice(0, 3).join(sep))} (${t('cast.notes', { n: p.facts.length })})</option>`).join('');
         const chapters = s.chapters.map((x, i) => (i >= (s.from ?? 1) - 1 && i <= c.last && (!c.old || i === c.last) ? `<option value="${i}" ${i === c.until ? 'selected' : ''}>${esc(x.title)}</option>` : '')).join('');
-        const apart = c.people.find(p => p.key === who.key).apart;
-        return `<section class="cs-step" id="cs-cast">
-            <h4>${t('cast.head')}</h4>
-            <p class="cs-dim">${t('cast.help')}</p>
-            <label class="cs-row">${t('cast.until')} <select class="text_pole" id="cs-cast-until" data-cfield="cast-until" ${off}>${chapters}</select></label>
-            <p class="cs-dim">${t(c.old ? 'cast.old' : 'cast.untilHelp')}</p>
-            <label class="cs-row">${t('cast.who')} <select class="text_pole" id="cs-cast-who" data-cfield="cast-who" ${off}>${people(who.key, c.people)}</select></label>
-            <label class="cs-row">${t('cast.you')} <select class="text_pole" id="cs-cast-you" data-cfield="cast-you" ${off}><option value="">${t('cast.new')}</option>${people(you?.key, c.people.filter(p => p.id !== who.id))}</select></label>
-            <p>${t('cast.found', { name: esc(who.name), n: who.facts.length, lines: lines.length })}${who.facts.length < 5 ? ` <span class="cs-error">${t('cast.few')}</span>` : ''}</p>
-            ${apart.length ? `<label class="cs-toggle"><input type="checkbox" id="cs-cast-join" data-cfield="cast-join" ${this.join ? 'checked' : ''} ${off}> ${t('cast.join', { a: esc(who.name), b: esc(apart.flatMap(q => q.names).slice(0, 4).join(sep)), n: apart.reduce((n, q) => n + q.n, 0) })}</label>` : ''}
-            ${who.later && c.until < c.last ? `<label class="cs-toggle"><input type="checkbox" id="cs-cast-secret" data-cfield="cast-secret" ${this.secret ? 'checked' : ''} ${off}> ${t('cast.secret', { name: esc(who.name) })}</label>` : ''}
-            ${this.on ? `<div class="cs-loading" role="status"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <span>${esc(this.k.working)}</span> <span class="cs-elapsed cs-dim"></span> <button class="cs-link" data-cact="stop">${t('stop')}</button></div>` : ''}
-            ${this.notice ? `<p class="cs-notice" role="alert">${this.notice}</p>` : ''}
-            <div class="cs-row"><button class="menu_button" data-cact="cast-run" ${off}>${t(this.got ? 'cast.again' : 'cast.run', { name: esc(who.name) })}</button>
-                <span class="cs-dim">${t('cast.calls', { n: 2 + (lines.length ? 1 : 0) + (this.secret && who.later && c.until < c.last ? 1 : 0) })}</span></div>
-        </section>`;
+        const apart = c.people.find(p => p.key === who.key).apart; const secret = who.later && c.until < c.last;
+        const pick = (id, label, options, help = '') => `<div class="cs-pick"><label for="cs-cast-${id}">${label}</label><select class="text_pole" id="cs-cast-${id}" data-cfield="cast-${id}" ${off}>${options}</select>${help ? `<p class="cs-hint">${help}</p>` : ''}</div>`;
+        const calls = t('cast.calls', { n: 2 + (lines.length ? 1 : 0) + (this.secret && secret ? 1 : 0) });
+        return {
+            title, intro: t('cast.help'),
+            body: `${this.notice ? `<p class="cs-notice" role="alert">${this.notice}</p>` : ''}${this.on ? loading(this.k.working) : ''}
+                ${pick('who', t('cast.who'), people(who.key, c.people), `${t('cast.found', { name: esc(who.name), n: who.facts.length, lines: lines.length })}${who.facts.length < 5 ? ` <span class="cs-warntext">${t('cast.few')}</span>` : ''}`)}
+                ${apart.length ? `<label class="cs-toggle"><input type="checkbox" id="cs-cast-join" data-cfield="cast-join" ${this.join ? 'checked' : ''} ${off}> <span>${t('cast.join', { a: esc(who.name), b: esc(apart.flatMap(q => q.names).slice(0, 4).join(sep)), n: apart.reduce((n, q) => n + q.n, 0) })}</span></label>` : ''}
+                ${pick('until', t('cast.until'), chapters, t(c.old ? 'cast.old' : 'cast.untilHelp'))}
+                ${secret ? `<label class="cs-toggle"><input type="checkbox" id="cs-cast-secret" data-cfield="cast-secret" ${this.secret ? 'checked' : ''} ${off}> <span>${t('cast.secret', { name: esc(who.name) })}</span></label>` : ''}
+                ${pick('you', t('cast.you'), `<option value="">${t('cast.new')}</option>${people(you?.key, c.people.filter(p => p.id !== who.id))}`)}`,
+            right: `<span class="cs-dim">${calls}</span><button class="menu_button cs-primary" data-cact="cast-run" ${off}>${t(this.got ? 'cast.again' : 'cast.run', { name: esc(who.name) })}</button>`,
+        };
     }
 
     async run() {

@@ -39,13 +39,17 @@ try {
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     for (let i = 0; i < 40; i++) { try { await page.goto(`http://127.0.0.1:${PAGE}/`); break; } catch { await page.waitForTimeout(250); } }
     const R = (s) => page.locator(`.cs-root ${s}`);
+    const go = (n) => R(`.cs-side [data-cact="goto"][data-n="${n}"]`).click(); // a page in the outline
     const idle = () => page.waitForFunction(() => !document.querySelector('.cs-root .cs-loading'), null, { timeout: 120000 });
 
     await page.waitForSelector('.cs-root');
     check(await page.locator('#sa-conn').isVisible(), 'connection panel opens on first visit');
-    check(/No model is connected/.test(await page.locator('.cs-root').innerText()), 'Story Bible says no model is connected');
-    const under = async (sel) => { const a = await page.locator('#sa-conn').boundingBox(); const b = await page.locator(sel).boundingBox(); return b.y >= a.y + a.height; };
-    check(await under('.cs-root [data-act="cn"]'), 'on the first visit the connection panel does not cover the page');
+    check(/Connect a model to start/.test(await page.locator('#sa-conn').innerText()), 'and says what it is for');
+    const box = (sel) => page.locator(sel).boundingBox(); const panel = await box('#sa-conn'); const cn = await box('.cs-root [data-act="cn"]');
+    check(cn.y + cn.height <= panel.y && (await box('.cs-side')).y >= panel.y + panel.height, 'on the first visit the connection panel does not cover the page');
+    await page.click('#sa-conn-btn');
+    check(/No model is connected/.test(await page.locator('.cs-root').innerText()), 'with the panel closed, the page says no model is connected');
+    await page.click('#sa-conn-btn');
     await page.selectOption('#sa-preset', 'custom');
     await page.fill('#sa-url', `http://127.0.0.1:${LLM}/v1`);
     await page.click('#sa-list');
@@ -56,13 +60,14 @@ try {
     await page.click('#sa-test');
     await page.waitForFunction(() => /Connected/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 });
     check(true, 'Connect and test works through the local server');
-    check(!/No model is connected/.test(await page.locator('.cs-root').innerText()), 'the warning goes away once connected');
+    check(await R('.cs-nomodel').count() === 0 && await R('.cs-start [data-act="fill-all"].cs-primary').count() === 1, 'the warning goes away once connected, and "Fill every blank" is what to press');
+    await page.waitForSelector('#sa-conn', { state: 'hidden' });
 
     await page.fill('.cs-root input[data-act="name"]', 'Maren Holt');
     await R('textarea[data-act="answer"]').first().fill('A night clerk at a lost-luggage office who reads people by what they leave behind.');
     await R('[data-act="fill-all"]').click();
     await page.waitForFunction(() => /Filled \d+ answers/.test(document.querySelector('.cs-root .cs-status')?.innerText || ''), null, { timeout: 60000 });
-    check(true, 'Fill every blank');
+    check(await R('.cs-tab .cs-ok').count() === 10 && /26 of 26/.test(await R('.cs-meter').innerText()), 'Fill every blank fills all ten chapters, and the outline shows it');
 
     await page.reload(); await page.waitForSelector('.cs-root');
     check(await page.inputValue('.cs-root input[data-act="name"]') === 'Maren Holt', 'the Story Bible is kept after a reload');
@@ -71,9 +76,9 @@ try {
     await R('[data-cact="brief"]').click(); await idle();
     await R('[data-cact="limits-ok"]').click().catch(() => {});
     await R('[data-cact="write"]').click(); await idle();
-    check(await R('#cs-step-2 textarea').count() > 3, 'the card is written');
+    check(await R('#cs-p-card textarea').count() > 3, 'the card is written');
     check(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1 && getComputedStyle(document.body).overflow === 'hidden'), 'one window: the page itself never scrolls, even on the long card page');
-    check(/4\. Download/.test(await R('#cs-step-4').innerText()), 'step 4 is Download, not Save to SillyTavern');
+    check(/Brief\s*✓[\s\S]*Card[\s\S]*Download\s+Health check/.test(await R('.cs-progress').innerText()), 'the outline lists the card\'s pages, with Download, not Save to SillyTavern');
 
     const [dl] = await Promise.all([page.waitForEvent('download'), R('[data-cact="save"]').click()]);
     const file = await dl.path(); if (process.env.CARD_OUT) fs.copyFileSync(file, process.env.CARD_OUT);
@@ -84,24 +89,26 @@ try {
     check(Boolean(card?.data.extensions.depth_prompt.prompt), 'the character\'s note is kept');
     await idle();
 
+    check(/Import it into SillyTavern/.test(await R('#cs-p-save').innerText()), 'the Download page says how to import it');
+    await R('.cs-foot [data-cact="goto"][data-n="4"]').click();
     await R('[data-cact="health"]').click();
     await page.waitForSelector('.cs-root .cs-sum', { timeout: 180000 });
-    const report = await R('#cs-step-5').innerText();
+    const report = await R('#cs-p-health').innerText();
     check(/passed/.test(report), 'the playtest runs and reports');
     check(await R('.cs-transcript').count() === 4, 'four transcripts');
     check(/Teodor|Locker 14|lorebook:/.test(await page.evaluate(() => document.querySelector('.cs-root [data-fold="tx"]').textContent)), 'the lorebook fires in the playtest');
     const apply = R('[data-cact="apply"]');
-    if (await apply.count()) { await apply.first().click(); await idle(); check(/Download the card again/.test(await R('#cs-step-5').innerText()), 'Apply a fix works and says to download again'); }
+    if (await apply.count()) { await apply.first().click(); await idle(); check(/Download the card again/.test(await R('#cs-p-health').innerText()), 'Apply a fix works and says to download again'); }
 
     // ---- 中文: the whole page switches language at once, report included ----
-    await R('[data-fold="tx"] summary').click();
+    check(await R('[data-fold="tx"]').evaluate(d => d.open), 'the playtest is open beside the report');
     await setCn(page, true);
-    check(/项通过/.test(await R('#cs-step-5').innerText()) && /写角色卡/.test(await R('.cs-chapter h3').innerText()), '中文 switches the card page and the report to Chinese');
+    check(/项通过/.test(await R('#cs-p-health').innerText()) && /试玩体检/.test(await R('.cs-chapter h3').innerText()), '中文 switches the card page and the report to Chinese');
     let stray = await strays(page, 'zh');
     check(!stray.length, `no English words left on the Chinese card page${stray.length ? `: ${stray.join(', ')}` : ''}`);
     await setCn(page, false);
     stray = await strays(page, 'en');
-    check(!stray.length && /passed/.test(await R('#cs-step-5').innerText()), `and back to English, with no Chinese left${stray.length ? `: ${stray.join(', ')}` : ''}`);
+    check(!stray.length && /passed/.test(await R('#cs-p-health').innerText()), `and back to English, with no Chinese left${stray.length ? `: ${stray.join(', ')}` : ''}`);
 
     // ---- a world ----
     await R('[data-act="kind"][data-k="world"]').click();
@@ -115,8 +122,7 @@ try {
     await R('[data-cact="write"]').click(); await idle();
     const entries = await R('.cs-lore').count();
     check(entries >= 12, `the lorebook is written (${entries} entries)`);
-    check(/Overview[\s\S]*Rules[\s\S]*Places[\s\S]*Powers[\s\S]*People/.test(await R('#cs-step-1').innerText()), 'entries are grouped by kind');
-    check(/3\. Download/.test(await R('#cs-step-3').innerText()), 'step 3 is Download');
+    check(/Overview[\s\S]*Rules[\s\S]*Places[\s\S]*Powers[\s\S]*People/.test(await R('#cs-p-lore').innerText()), 'entries are grouped by kind');
     const [wdl] = await Promise.all([page.waitForEvent('download'), R('[data-cact="save"]').click()]);
     const world = JSON.parse(fs.readFileSync(await wdl.path(), 'utf8'));
     if (process.env.WORLD_OUT) fs.copyFileSync(await wdl.path(), process.env.WORLD_OUT);
@@ -141,11 +147,12 @@ try {
         check(/chapters, \d+ parts to read/.test(await R('.cs-chapter').innerText()), 'the book is split into chapters and parts');
         check(/Read by: demo-model/.test(await R('.cs-chapter').innerText()), 'the book page says which model will read it');
         check(await page.inputValue('.cs-root input[data-act="name"]') === 'cardsmith-book', 'the lorebook is named after the file');
+        check(await R('.cs-side [data-cact="goto"][disabled]').count() === 3, 'the pages about the finished book wait until it is read');
         await R('[data-cact="run"]').click();
         await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 60000 });
         const said = await R('.cs-chapter').innerText();
         check(/[1-9]\d* dropped because the text did not back them/.test(said), 'notes whose quote is not in the book are dropped');
-        await page.waitForSelector('.cs-root #cs-cover .cs-cover i');
+        await go(3); await page.waitForSelector('.cs-root #cs-cover .cs-cover i');
         const nChapters = Number(said.match(/(\d+) chapters,/)?.[1]);
         check(await R('#cs-cover .cs-cover i').count() === nChapters && /\d+ of \d+ chapters read/.test(await R('#cs-cover').innerText()), `the coverage report has a square per chapter (${nChapters})`);
         page.once('dialog', d => d.accept()); // the world draft from above is replaced
@@ -153,12 +160,12 @@ try {
         await page.waitForSelector('.cs-root .cs-lore');
         const step = await R('.cs-chapter').innerText();
         check(/Read out of "cardsmith-book"/.test(step) && /Back to the book/.test(step), 'the World step opens on the book\'s lorebook');
-        check(!(await R('[data-act="fill-all"]').isVisible()) && !(await R('.cs-progress').isVisible()), 'a book\'s lorebook hides the empty question list and "Fill every blank"');
+        check(!(await R('[data-act="fill-all"]').isVisible()) && await R('.cs-progress [data-act="chapter"]').count() === 0, 'a book\'s lorebook hides the empty question list and "Fill every blank"');
         check(/沈砚/.test(await page.locator('.cs-root .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value).join(' '))), 'people from the book have entries');
         const [bdl] = await Promise.all([page.waitForEvent('download'), R('[data-cact="save"]').click()]);
         const bl = Object.values(JSON.parse(fs.readFileSync(await bdl.path(), 'utf8')).entries ?? {});
         check(bl.some(e => e.constant && /雾气笼罩/.test(e.content)) && bl.some(e => !e.constant && e.matchWholeWords === false && e.key.includes('沈砚')), 'the downloaded lorebook has the overview and keyword entries for Chinese names');
-        await idle();
+        await idle(); await go(1);
         // Try a message: which entries it brings in, and why.
         await R('#cs-try-text').fill('我去钟楼找沈砚');
         const tried = await R('.cs-try-out').innerText();
@@ -173,7 +180,7 @@ try {
         // The entry beside its source: the passage the quote came from, as the book has it.
         const entry = (name) => page.locator('.cs-root .cs-lore').filter({ has: page.locator(`input[data-part="comment"][value="${name}"]`) });
         await entry('沈砚').locator('[data-cact="ev"]').click();
-        await page.waitForSelector('.cs-root .cs-ev li mark');
+        await page.waitForSelector('.cs-root .cs-rail .cs-ev li mark');
         const marks = await page.locator('.cs-root .cs-ev mark').allInnerTexts();
         check(marks.length > 0 && marks.every(m => text.includes(m)) && marks.some(m => m.startsWith('沈砚')), `an entry opens beside the passages it rests on (${marks.length})`);
         await entry('沈砚').locator('textarea').fill('沈砚是守夜人。林晚的事是另一件。');
@@ -182,7 +189,7 @@ try {
         // Who is who: the model joined two people by mistake; splitting writes both again and leaves other edits alone.
         const other = await page.locator('.cs-root .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value).find(v => !['沈砚', '林晚', 'cardsmith-book', '雾'].includes(v)));
         await entry(other).locator('textarea').fill(`${other}：我自己改的。`);
-        await R('[data-cact="book"]').click();
+        await R('[data-cact="book"]').click(); await go(4);
         await page.waitForSelector('.cs-root #cs-who [data-cact="who-split"]');
         check(/沈砚 is also 林晚|林晚 is also 沈砚/.test(await R('#cs-who').innerText()) && await R('#cs-who mark').count() > 0, 'a doubtful join is listed with what the book says');
         await R('[data-cact="who-split"]').click();
@@ -213,8 +220,9 @@ try {
         await idle();
         await R('[data-cact="book"]').click();
         check(/Open the lorebook/.test(await R('.cs-chapter').innerText()), 'Back to the book returns to the finished book');
+        await go(2);
         // A person of the book becomes a character card: answers with what they rest on, and lines word for word.
-        const casting = await R('#cs-cast').innerText();
+        const casting = await R('.cs-chapter').innerText();
         check(/Make a card of 沈砚/.test(casting) && /3 model calls/.test(casting) && !(await R('#cs-cast-secret').count()), 'the finished book offers a card of its main person');
         await R('#cs-cast-until').selectOption('0');
         const early = await R('#cs-cast').innerText();
@@ -240,7 +248,7 @@ try {
         await R('[data-cact="limits-ok"]').click({ timeout: 1000 }).catch(() => {});
         await R('[data-cact="write"]').click(); await idle();
         await R('[data-fold="lore"] summary').click();
-        const own = await page.locator('.cs-root #cs-step-2 .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value));
+        const own = await page.locator('.cs-root #cs-p-card .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value));
         check(own.includes('雾') && !own.includes('沈砚'), `the card takes the book's own entries along (${own.join(', ')})`);
         await R('[data-act="kind"][data-k="book"]').click();
         if (process.env.SHOTS) await R('#cs-cast').screenshot({ path: path.join(process.env.SHOTS, 'cast.png') });
@@ -254,7 +262,7 @@ try {
                 tx.oncomplete = () => { o.result.close(); ok(); };
             };
         }));
-        await page.reload(); await page.waitForSelector('.cs-root #cs-cover');
+        await page.reload(); await go(3); await page.waitForSelector('.cs-root #cs-cover');
         const adds = await R('[data-cact="cover-add"]').count();
         check(adds > 0, `the coverage report lists what was found without an entry (${adds})`);
         if (adds) {
@@ -321,7 +329,7 @@ try {
     {
         const zp = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1200, height: 850 } });
         await zp.goto(`http://127.0.0.1:${PAGE}/`); await zp.waitForSelector('.cs-root');
-        check(/还没有连接模型/.test(await zp.locator('.cs-root').innerText()) && await zp.locator('#sa-conn').isVisible(), 'a Chinese browser gets Chinese by default');
+        check(/先连接一个模型/.test(await zp.locator('.cs-root').innerText()) && await zp.locator('#sa-conn').isVisible(), 'a Chinese browser gets Chinese by default');
         let s = await strays(zp, 'zh');
         check(!s.length, `no English words on the first Chinese page${s.length ? `: ${s.join(', ')}` : ''}`);
         check(!(await zp.locator('#sa-preset').innerText()).match(/OpenAI|OpenRouter/), 'the Chinese service list does not offer OpenAI');

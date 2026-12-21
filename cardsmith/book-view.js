@@ -6,10 +6,10 @@ import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExt
 import { NamesView } from './names-view.js';
 import { CoverView } from './cover-view.js';
 import { CastView } from './cast-view.js';
+import { Step, esc, spin, loading } from './ui.js';
 import { t, errText } from './i18n.js';
 
 const ctx = () => SillyTavern.getContext();
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 const BATCH = 8;      // entries written per call
 // Errors that every other chunk will hit too (no model, wrong key, no money left): stop at once.
 const FATAL = /no model|not connected|status (401|402)\b|unauthori[sz]ed|invalid.{0,20}api key|insufficient.{0,20}(quota|balance|credit)|(account|low|no|out of) balance|余额/i;
@@ -100,20 +100,19 @@ async function pool(items, n, fn, signal) {
     if (err) throw err;
 }
 
-export class BookStep {
+const [BOOK, CAST, COVER, NAMES] = [1, 2, 3, 4];
+const canDrop = !globalThis.__TAURI__; // the desktop app's window does not pass dropped files on
+
+export class BookStep extends Step {
     constructor(bible) {
-        this.b = bible;
+        super(bible);
         this.state = null;   // progress, from IndexedDB
         this.text = null;    // the book, only while reading
-        this.working = '';
-        this.ctl = null;
-        this.notice = '';
         this.loaded = false;
         this.names = new NamesView(this);
         this.cover = new CoverView(this);
         this.cast = new CastView(this);
     }
-    get d() { return this.b.d; }
 
     async ensureLoaded() {
         return this.ready ??= (async () => {
@@ -151,73 +150,99 @@ export class BookStep {
         return { own: true, ...shownFacts(r, s.recs) };
     }
 
+    /** Finished, or finished before and waiting for entries to be written again: there is something to look over. */
+    get finished() { const s = this.state; return Boolean(s?.recs && (s.stage === 'done' || (s.stage === 'write' && s.ov))); }
+    /** How many entries wait to be written again, after names were merged or split or an entry was added. */
+    get again() { const s = this.state; return s?.stage === 'write' && s.ov ? s.recs.filter(r => !s.written[r.id]).length : 0; }
+
+    pages() {
+        const s = this.state; const off = !this.finished || (this.working && !this.cast.on) ? 'off' : '';
+        const left = off ? 0 : this.names.left;
+        return [
+            { n: BOOK, name: t('book.tab'), state: s?.stage === 'done' ? 'done' : 'todo' },
+            { n: CAST, name: t('cast.tab'), state: off || (s.stage !== 'done' ? 'off' : '') },
+            { n: COVER, name: t('cover.head'), state: off },
+            { n: NAMES, name: t('who.head'), state: off || (s.who ? (left ? 'warn' : '') : 'off'), badge: left },
+        ];
+    }
+    home() { return BOOK; }
+
     render(el) {
-        this.el = el ?? this.el;
-        if (!this.el) return;
-        if (!this.loaded) { this.el.innerHTML = ''; this.ensureLoaded().then(() => { if (this.b.kind === 'book') this.render(); }); return; }
+        this.el = el ?? this.el; if (!this.el) return;
+        if (!this.loaded) { this.el.innerHTML = ''; this.b.renderProgress(); this.ensureLoaded().then(() => { if (this.b.kind === 'book') this.render(); }); return; }
+        // The records behind the finished book: for the people, the coverage and the names.
+        if (this.finished && !this.names.all) this.names.load();
+        if (this.page !== BOOK && this.pages()[this.page - 1].state === 'off') this.page = BOOK;
+        super.render(this.el);
+    }
+
+    view() {
         const s = this.state; const busy = Boolean(this.working);
-        this.el.innerHTML = `
-            <header class="cs-ch-head">
-                <h3>${t('book.head')}</h3>
-                <p>${t('book.intro')} <span class="cs-dim">${t('book.privacy')}</span></p>
-            </header>
-            ${!s ? this.pickHtml() : this.bookHtml(s, busy)}
-            ${this.notice ? `<p class="cs-notice" role="alert">${this.notice}</p>` : ''}
-            ${s && (!busy || this.cast.on) ? `${this.cast.html(s, busy)}${this.cover.html(s, busy)}${this.names.html(s, busy)}` : ''}`;
+        if (!s) return this.pickView();
+        const left = this.back(); const right = this.nextBtn(s, busy);
+        if (this.page === BOOK) return this.bookView(s, busy, right);
+        if (!this.names.all) return { title: this.pages()[this.page - 1].name, body: `<p>${spin}</p>`, left };
+        if (this.page === CAST) return { id: 'cs-cast', left, ...this.cast.view(s, busy) };
+        const v = (this.page === COVER ? this.cover : this.names).view(s, busy);
+        const notice = this.noticeHtml() + (this.again ? `<p class="cs-callout">${t('book.stage.again', { n: this.again })}</p>` : '');
+        return { id: this.page === COVER ? 'cs-cover' : 'cs-who', left, right, ...v, body: notice + v.body };
     }
 
-    pickHtml() {
-        return `<section class="cs-step cs-current">
-            <h4>1. ${t('book.pick')}</h4>
-            <p class="cs-dim">${t('book.pickHelp')}</p>
-            <div class="cs-row"><label class="menu_button cs-primary cs-file">${t('book.choose')}<input type="file" accept=".txt,text/plain" data-cfield="file" hidden></label></div>
-        </section>`;
+    /** The button on the right of every page: read on, or open what came out. */
+    nextBtn(s, busy) {
+        const started = s.stage !== 'read' || s.todo.some(id => s.results[id]); const failed = s.todo.filter(id => s.failed?.[id]).length;
+        if (s.stage === 'done') return this.btn('open', t('book.open'), { primary: true, off: busy });
+        return `${failed && started && s.stage === 'read' && !busy ? this.btn('skip', t('book.skip', { n: failed })) : ''}
+            ${this.btn('run', this.again ? t('book.again') : t(started || failed ? 'book.continue' : 'book.start'), { primary: true, off: busy })}`;
     }
 
-    bookHtml(s, busy) {
+    pickView() {
+        return {
+            title: t('book.head'), intro: t('book.intro'),
+            body: `${this.noticeHtml()}<label class="cs-drop"><input type="file" accept=".txt,text/plain" data-cfield="file">
+                    <span class="menu_button cs-primary">${t('book.choose')}</span>${canDrop ? `<span>${t('book.drop')}</span>` : ''}</label>
+                <p class="cs-dim">${t('book.pickHelp')}</p><p class="cs-dim">${t('book.privacy')}</p>
+                <h4>${t('book.what')}</h4><ol class="cs-plan"><li>${t('book.what1')}</li><li>${t('book.what2')}</li><li>${t('book.what3')}</li></ol>`,
+        };
+    }
+
+    bookView(s, busy, right) {
         const total = s.todo.length; const { done, facts, dropped } = this.counts(s);
         const failed = s.todo.filter(id => s.failed?.[id]).length;
         const writ = s.recs ? Object.keys(s.written ?? {}).length / Math.max(1, s.recs.length) : 0;
         const pct = Math.round({ read: 85 * done / Math.max(1, total), merge: 87, write: 88 + 10 * writ, overview: 99, done: 100 }[s.stage] ?? 0);
-        // Finished once, and names were merged or split since: so many entries are to be written again.
-        const again = s.stage === 'write' && s.ov ? s.recs.filter(r => !s.written[r.id]).length : 0;
-        const est = s.estimate;
+        const again = this.again; const est = s.estimate; const from = s.from ?? 1;
         const started = done > 0 || s.stage !== 'read';
-        const from = s.from ?? 1;
         const opts = (on, ok) => (started ? '' : s.chapters.map((c, i) => (ok(i + 1) ? `<option value="${i + 1}" ${i + 1 === on ? 'selected' : ''}>${esc(c.title)}</option>` : '')).join(''));
-        return `<section class="cs-step ${s.stage === 'done' ? '' : 'cs-current'}">
-            <h4>${esc(s.title)}</h4>
-            <p>${t('book.stats', { chars: s.chars.toLocaleString(), ch: s.chapters.length, chunks: total })}${s.noHeads ? ` <span class="cs-dim">${t('book.noHeads')}</span>` : ''}${started && from > 1 ? ` <span class="cs-dim">${t('book.since', { ch: esc(s.chapters[from - 1].title) })}</span>` : ''}${started && s.cutoff < s.chapters.length ? ` <span class="cs-dim">${t('book.upTo', { ch: esc(s.chapters[s.cutoff - 1].title) })}</span>` : ''}</p>
-            ${this.modelHtml()}
-            ${started ? '' : `${s.chapters.length > 1 ? `<label class="cs-row">${t('book.from')}
-                <select class="text_pole" data-cfield="from" ${busy ? 'disabled' : ''}>${opts(from, n => n <= s.cutoff)}</select></label>` : ''}
-                <label class="cs-row">${t('book.cutoff')}
-                <select class="text_pole" data-cfield="cutoff" ${busy ? 'disabled' : ''}>${opts(s.cutoff, n => n >= from)}</select></label>
-                <p class="cs-dim">${t('book.cutoffHelp')}</p>
-                <p class="cs-dim">${t('book.estimate', { calls: est.calls, inp: Math.round(est.input / 1000), out: Math.round(est.output / 1000), min: Math.max(1, Math.round(est.calls * 25 / 60 / parallel())) })}</p>`}
-            <div class="cs-bookbar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
-            <p>${again ? t('book.stage.again', { n: again }) : t(`book.stage.${s.stage}`, { done, total })}${started ? ` · ${t(s.recs ? 'book.picked' : 'book.found', { n: s.found ?? 0, facts, dropped })}` : ''}</p>
-            ${failed && !busy ? `<p class="cs-error">${t('book.failed', { n: failed })} <span class="cs-dim">${esc(errText(Object.values(s.failed)[0]))}</span></p>` : ''}
-            ${this.working && !this.cast.on ? `<div class="cs-loading" role="status"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <span>${esc(this.working)}</span> <span class="cs-elapsed cs-dim"></span> <button class="cs-link" data-cact="stop">${t('stop')}</button></div>` : ''}
-            <div class="cs-row">
-                ${s.stage === 'done'
-                    ? `<button class="menu_button cs-primary" data-cact="open" ${busy ? 'disabled' : ''}>${t('book.open')}</button>`
-                    : `<button class="menu_button cs-primary" data-cact="run" ${busy ? 'disabled' : ''}>${again ? t('book.again') : t(started || failed ? 'book.continue' : 'book.start')}</button>`}
-                ${failed && done && s.stage === 'read' && !busy ? `<button class="menu_button" data-cact="skip">${t('book.skip', { n: failed })}</button>` : ''}
-                <button class="menu_button" data-cact="forget" ${busy ? 'disabled' : ''}>${t('book.forget')}</button>
-            </div>
-            ${s.stage === 'done' ? `<p class="cs-good">${t('book.done', { n: s.lore.length })}</p>${s.unwritten?.length ? `<p class="cs-dim">${t('book.unwritten', { n: s.unwritten.length, names: esc(s.unwritten.slice(0, 6).join(t('book.sep'))) })}</p>` : ''}` : ''}
-        </section>`;
+        const pick = (id, label, options) => `<div class="cs-pick"><label for="cs-book-${id}">${label}</label><select class="text_pole" id="cs-book-${id}" data-cfield="${id}" ${busy ? 'disabled' : ''}>${options}</select></div>`;
+        const left = this.names.left; const go = (n, text) => `<li><button class="cs-link" data-cact="goto" data-n="${n}">${this.pages()[n - 1].name}</button> <span>${text}</span></li>`;
+        return {
+            id: 'cs-p-book', title: esc(s.title),
+            intro: `${t('book.stats', { chars: s.chars.toLocaleString(), ch: s.chapters.length, chunks: total })}${s.noHeads ? ` <span class="cs-dim">${t('book.noHeads')}</span>` : ''}${started && from > 1 ? ` <span class="cs-dim">${t('book.since', { ch: esc(s.chapters[from - 1].title) })}</span>` : ''}${started && s.cutoff < s.chapters.length ? ` <span class="cs-dim">${t('book.upTo', { ch: esc(s.chapters[s.cutoff - 1].title) })}</span>` : ''}`,
+            body: `${this.noticeHtml()}
+                ${started ? '' : `<div class="cs-picks">${s.chapters.length > 1 ? pick('from', t('book.from'), opts(from, n => n <= s.cutoff)) : ''}${pick('cutoff', t('book.cutoff'), opts(s.cutoff, n => n >= from))}</div>
+                    <p class="cs-hint">${t('book.cutoffHelp')}</p>
+                    <p>${t('book.estimate', { calls: est.calls, inp: Math.round(est.input / 1000), out: Math.round(est.output / 1000), min: Math.max(1, Math.round(est.calls * 25 / 60 / parallel())) })}</p>`}
+                ${started || busy ? `<div class="cs-reading"><p><b>${again ? t('book.stage.again', { n: again }) : t(`book.stage.${s.stage}`, { done, total })}</b></p>
+                    ${s.stage === 'done' ? '' : `<div class="cs-bookbar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>`}
+                    ${busy ? loading(this.working) : ''}
+                    <p class="cs-dim">${t(s.recs ? 'book.picked' : 'book.found', { n: s.found ?? 0, facts, dropped })}</p></div>` : ''}
+                ${failed && !busy ? `<p class="cs-callout">${t('book.failed', { n: failed })} <span class="cs-dim">${esc(errText(Object.values(s.failed)[0]))}</span></p>` : ''}
+                ${s.stage === 'done' ? `<p>${t('book.done', { n: s.lore.length })}</p>${s.unwritten?.length ? `<p class="cs-dim">${t('book.unwritten', { n: s.unwritten.length, names: esc(s.unwritten.slice(0, 6).join(t('book.sep'))) })}</p>` : ''}
+                    <h4>${t('book.more')}</h4><ul class="cs-goto">${go(CAST, t('book.more.cast'))}${go(COVER, t('book.more.cover'))}${s.who ? go(NAMES, left ? t('book.more.namesN', { n: left }) : t('book.more.names')) : ''}</ul>` : ''}
+                ${s.stage === 'done' ? '' : this.modelHtml()}`,
+            left: this.btn('forget', t('book.forget'), { off: busy }), right,
+        };
     }
 
     /** Which model will read the book, and a warning when there is none or it is a thinking model. */
     modelHtml() {
         const c = ctx();
-        if (c.onlineStatus === 'no_connection') return `<p class="cs-error">${t('start.noModel')} ${t(c.standalone ? 'start.noModel.alone' : 'start.noModel.st')}</p>`;
+        if (c.onlineStatus === 'no_connection') return `<p class="cs-callout">${t('start.noModel')} ${t(c.standalone ? 'start.noModel.alone' : 'start.noModel.st')}</p>`;
         const model = c.cardsmithModel?.() ?? (c.mainApi === 'openai' ? c.getChatCompletionModel?.(c.chatCompletionSettings) : c.onlineStatus) ?? '';
         if (!model || typeof model !== 'string') return '';
         const thinking = /reason|\br1\b|think|qwq|\bo[134]\b/i.test(model);
-        return `<p class="cs-dim">${t('book.model', { m: esc(model) })}${thinking ? ` <span class="cs-error">${t('book.thinking')}</span>` : ''}</p>`;
+        return `<p class="cs-dim">${t('book.model', { m: esc(model) })}${thinking ? ` <span class="cs-warntext">${t('book.thinking')}</span>` : ''}</p>`;
     }
 
     // ----- reading the file -----
@@ -238,7 +263,7 @@ export class BookStep {
             const { results, ...rest } = state;
             await kv('readwrite', st => { st.clear(); st.put(text, 'text'); st.put(rest, 'state'); }); // all or nothing
             this.text = text; this.state = state; this.names.reset(); this.cast.reset();
-            this.d.name = title; ctx().saveSettingsDebounced(); this.b.renderKind();
+            this.d.name = title; ctx().saveSettingsDebounced(); this.b.renderKind(); this.page = BOOK;
         } catch (e) { this.notice = `<span class="cs-error">${esc(errText(e.message || e))}</span>`; }
         this.render();
     }
@@ -262,7 +287,7 @@ export class BookStep {
         if (this.working || !this.state) return;
         const s = this.state;
         this.ctl = new AbortController(); const signal = this.ctl.signal;
-        this.notice = ''; this.startedAt = Date.now(); this.fatal = null;
+        this.notice = ''; this.startedAt = Date.now(); this.fatal = null; this.page = BOOK;
         if (this.d.name?.trim() && s.stage !== 'done') s.title = this.d.name.trim();
         const tick = setInterval(() => { const el = this.el?.querySelector('.cs-elapsed'); if (el) el.textContent = `${Math.round((Date.now() - this.startedAt) / 1000)}s`; }, 1000);
         const step = (key, vars) => { this.working = t(key, vars); this.render(); };
@@ -427,7 +452,7 @@ export class BookStep {
         if (this.working) return;
         if (!window.confirm(t('book.forgetConfirm'))) return;
         await drop(); this.state = null; this.text = null; this.notice = ''; this.names.reset(); this.cast.reset();
-        this.d.name = ''; ctx().saveSettingsDebounced(); this.b.renderKind(); this.render();
+        this.d.name = ''; this.page = BOOK; ctx().saveSettingsDebounced(); this.b.renderKind(); this.render();
     }
 
     open() {

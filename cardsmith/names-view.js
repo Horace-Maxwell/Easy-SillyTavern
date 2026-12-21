@@ -1,9 +1,9 @@
 // "Who is who" on the book page: the names that were joined into one person and the people who may be the same,
 // each with what the book says, for the user to merge or split. A change writes only the entries it touches again.
 import { joinedNames, maybeSame, mergeTwo, splitNames, repick } from './book.js';
+import { esc } from './ui.js';
 import { t } from './i18n.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 
 export class NamesView {
     constructor(book) { this.k = book; this.reset(); }
@@ -26,35 +26,33 @@ export class NamesView {
         return this.q;
     }
 
-    html(s, busy) {
-        if (!s.who || !s.recs) return '';
-        if (!this.all) { this.load(); return ''; }
-        if (!this.all.length) return '';
+    /** Pairs still to look over, for the outline; null while the records are not here yet. */
+    get left() { const s = this.k.state; if (!s?.who || !s.recs || !this.all) return null; const q = this.questions(s); return q.joined.length + q.maybe.length; }
+
+    /** The page: {title, intro, body}. */
+    view(s, busy) {
         const off = busy ? 'disabled' : ''; const { joined, maybe } = this.questions(s);
         const list = (a) => esc(a.join(t('book.sep')));
         const facts = (fs) => `<ul class="cs-ev-list">${fs.map(f => this.k.factHtml(f)).join('')}</ul>`;
-        const btn = (act, key, label, primary) => `<button class="menu_button ${primary ? 'cs-primary' : ''}" data-cact="${act}" data-k="${esc(key)}" ${off}>${label}</button>`;
-        return `<section class="cs-step" id="cs-who">
-            <h4>${t('who.head')}</h4>
-            <p class="cs-dim">${t('who.help')}</p>
+        const btn = (act, key, label) => `<button class="menu_button" data-cact="${act}" data-k="${esc(key)}" ${off}>${label}</button>`;
+        return { title: t('who.head'), intro: t('who.help'), body: `
             ${!joined.length && !maybe.length ? `<p class="cs-good">${t('who.none')}</p>` : ''}
-            ${joined.length ? `<h5 class="cs-group">${t('who.joined', { n: joined.length })}</h5>${joined.map(q => `<div class="cs-who">
-                <p>${t('who.isAlso', { a: `<b>${esc(q.name)}</b>`, b: `<b>${list(q.names)}</b>` })}${q.told ? '' : ` <span class="cs-error">${t('who.untold')}</span>`}</p>
+            ${joined.length ? `<h4>${t('who.joined', { n: joined.length })}</h4>${joined.map(q => `<div class="cs-who">
+                <p>${t('who.isAlso', { a: `<b>${esc(q.name)}</b>`, b: `<b>${list(q.names)}</b>` })}${q.told ? '' : ` <span class="cs-warntext">${t('who.untold')}</span>`}</p>
                 ${facts(q.facts)}
-                <div class="cs-row">${btn('who-ok', q.key, t('who.same'))}${btn('who-split', q.key, t('who.split'))}
-                    <span class="cs-dim">${q.noted ? t('who.noted', { n: q.noted, b: list(q.names) }) : t('who.notedNone', { b: list(q.names) })}</span></div>
+                <p class="cs-dim">${q.noted ? t('who.noted', { n: q.noted, b: list(q.names) }) : t('who.notedNone', { b: list(q.names) })}</p>
+                <div class="cs-row">${btn('who-ok', q.key, t('who.same'))}${btn('who-split', q.key, t('who.split'))}</div>
             </div>`).join('')}` : ''}
-            ${maybe.length ? `<h5 class="cs-group">${t('who.maybe', { n: maybe.length })}</h5>${maybe.map(q => `<div class="cs-who">
+            ${maybe.length ? `<h4>${t('who.maybe', { n: maybe.length })}</h4>${maybe.map(q => `<div class="cs-who">
                 <p>${t('who.isMaybe', { a: `<b>${list([q.a.name, ...q.a.aliases.slice(0, 3)])}</b>`, b: `<b>${list([q.b.name, ...q.b.aliases.slice(0, 3)])}</b>` })}</p>
                 ${facts(q.facts)}
                 <div class="cs-row">${btn('who-merge', q.key, t('who.merge'))}${btn('who-ok', q.key, t('who.differ'))}</div>
             </div>`).join('')}` : ''}
             <div class="cs-row">
-                <button class="cs-link cs-fold" data-cact="who-hand" aria-expanded="${this.hand}">${this.hand ? '▾' : '▸'} ${t('who.hand')}</button>
+                <button class="cs-link cs-foldbtn" data-cact="who-hand" aria-expanded="${this.hand}">${t('who.hand')}</button>
                 ${this.undo.length ? `<button class="cs-link" data-cact="who-undo" ${off}>${t('who.undo')}</button>` : ''}
             </div>
-            ${this.hand ? this.handHtml(s, off) : ''}
-        </section>`;
+            ${this.hand ? this.handHtml(s, off) : ''}` };
     }
 
     /** Merge any two, or take any name away from a record. */
@@ -113,7 +111,6 @@ export class NamesView {
             else if (act === 'who-undo') { const u = this.undo.pop(); this.all = u.all; Object.assign(s, u.s); await this.k.storeAll(this.all); }
         } catch (e) { this.k.fail(e); }
         this.k.render();
-        this.k.el.querySelector('#cs-who h4')?.scrollIntoView({ block: 'nearest' });
     }
 
     onInput(el) {

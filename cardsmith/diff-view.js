@@ -1,9 +1,9 @@
 // In the World step, after the book was read again (or names were merged or split): every change it would make to
 // the lorebook the user has open, word by word, ticked or not, and an undo once applied.
 import { diffLore, applyDiff, wordDiff } from './review.js';
+import { esc, reveal } from './ui.js';
 import { t } from './i18n.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 
 export class DiffView {
     constructor(world) { this.ws = world; this.c = null; }
@@ -29,7 +29,7 @@ export class DiffView {
         }
         const list = this.changes(); const n = { add: 0, change: 0, remove: 0 }; for (const c of list) n[c.kind]++;
         const edited = list.filter(c => c.old?.mine).length;
-        return `<section class="cs-step cs-current" id="cs-diff">
+        return `<section class="cs-callout" id="cs-diff">
             <h4>${t(this.w.pending.same ? 'diff.headSame' : 'diff.head')}</h4>
             ${list.length ? `<p>${t('diff.intro', n)}${edited ? ` <span class="cs-error">${t('diff.edited', { n: edited })}</span>` : ''}</p>
                 <div class="cs-row">
@@ -77,7 +77,7 @@ export class DiffView {
             this.c = null; this.ws.save();
         }
         this.ws.render();
-        this.ws.el.querySelector('#cs-diff, .cs-lorelist')?.scrollIntoView({ block: 'nearest' });
+        reveal(this.ws.el.querySelector('#cs-diff, .cs-notice'));
     }
 
     onInput(el) {
