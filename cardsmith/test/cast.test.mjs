@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { castAt, lateNames, linesOf, pickLines, linesPrompt, readLines, linesAnswer, sceneBefore, castNotes, personPrompt, stagePrompt, secretPrompt, laterNotes, readCast, castLore, PERSON_KEYS, STAGE_KEYS } from '../cast.js';
+import { castAt, proposed, lateNames, linesOf, pickLines, linesPrompt, readLines, linesAnswer, sceneBefore, castNotes, personPrompt, stagePrompt, secretPrompt, laterNotes, readCast, castLore, PERSON_KEYS, STAGE_KEYS } from '../cast.js';
 import { checkCard, lateIn } from '../checks.js';
 import { QUESTIONS } from '../chapters.js';
 import { suggestPrompt, fillPrompt } from '../model.js';
@@ -77,7 +77,7 @@ test('their own lines: told by the tag, joined across it, never a term in quotes
     const people = castAt(recs, 1, known(1)); const who = people.find(p => p.name === '陆舟');
     const got = linesOf(text, { names: who.names, others: people.filter(p => p !== who).flatMap(p => p.names), chapters, until: 1 });
     const said = got.map(l => l.text);
-    assert.ok(said.includes('没灯，不渡。') && said.includes('这是规矩。'), said.join('|'));
+    assert.ok(said.includes('没灯，不渡。这是规矩。'), said.join('|')); // one breath, with “陆舟说” in the middle
     assert.ok(!said.includes('三不渡') && !said.includes('你见过沈白吗？') && !said.includes('册上没有这个人。') && !said.includes('我一直记得你。'));
     assert.ok(got.find(l => l.text === '腿是六年前断的。').score < 3, 'a line by "he" is for the model to decide');
     for (const l of got) assert.ok(text.slice(...l.at).startsWith(l.text.slice(0, 2)));
@@ -86,9 +86,9 @@ test('their own lines: told by the tag, joined across it, never a term in quotes
     const en = linesOf('"You are late," Anna said. "The tide does not wait."\n"I know," said Tom.\nAnna turned away. "Get in the boat."\n', { names: ['Anna'], others: ['Tom'], chapters: [{ start: 0, end: 999 }], until: 0 });
     assert.deepEqual(en.map(l => [l.text, l.score]), [['You are late,', 3], ['The tide does not wait.', 3], ['Get in the boat.', 2]]);
     const p = linesPrompt({ name: '陆舟', names: who.names, lines: got, chapterTitle: title });
-    assert.match(p.user, /^TASK: book_lines/); assert.match(p.user, /1\. \(第一章\) "没灯，不渡。"/);
+    assert.match(p.user, /^TASK: book_lines/); assert.match(p.user, /1\. \(第一章\) "没灯，不渡。这是规矩。"/);
     const picked = readLines('{"lines":[{"n":1,"when":"拒绝别人时："},{"n":1},{"n":77},2]}', got);
-    assert.equal(picked.length, 2); assert.equal(linesAnswer(picked), '拒绝别人时：“没灯，不渡。”\n“这是规矩。”');
+    assert.equal(picked.length, 2); assert.equal(linesAnswer(picked), '拒绝别人时：“没灯，不渡。这是规矩。”\n“那我等。”');
     assert.equal(pickLines(Array.from({ length: 300 }, (_, i) => ({ score: 1 + (i % 3), at: [i, i + 1] }))).length, 36);
 });
 
@@ -102,6 +102,7 @@ test('the questions asked are questions of the Story Bible, and the player can b
     const all = new Set(QUESTIONS.map(q => q.key)); for (const k of [...PERSON_KEYS, ...STAGE_KEYS]) assert.ok(all.has(k), k);
     assert.equal(new Set([...PERSON_KEYS, ...STAGE_KEYS]).size, PERSON_KEYS.length + STAGE_KEYS.length);
     const people = castAt(recs, 1, known(1)); const who = people.find(p => p.name === '陆舟'); const you = people.find(p => p.name === '沈秋');
+    assert.ok(proposed('hooks.three', [{}]) && proposed('character.looks', []) && !proposed('character.looks', [{}]));
     const notes = castNotes({ who, you, recs, until: 1 });
     assert.match(stagePrompt({ who, you, notes, chapter: 'x', chapterTitle: title }).user, /THE PLAYER plays 沈秋[\s\S]*NOTES ON 沈秋 \(THE PLAYER\)/);
     assert.match(stagePrompt({ who, notes, chapter: 'x', chapterTitle: title }).user, /somebody new/);

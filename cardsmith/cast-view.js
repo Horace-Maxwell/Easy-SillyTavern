@@ -1,7 +1,7 @@
 // "Make a character card" on the finished book page: pick where the story opens, a person, and who the player is.
 // Three model calls (a fourth for what the book reveals later) turn the book's notes and the person's own lines into
 // Story Bible answers, which open as the character card draft; from there on it is a card like any other.
-import { castAt, lateNames, linesOf, pickLines, linesPrompt, readLines, linesAnswer, sceneBefore, castNotes, personPrompt, stagePrompt, secretPrompt, laterNotes, readCast, castLore } from './cast.js';
+import { castAt, lateNames, linesOf, pickLines, linesPrompt, readLines, linesAnswer, sceneBefore, castNotes, personPrompt, stagePrompt, secretPrompt, laterNotes, readCast, castLore, proposed } from './cast.js';
 import { questionByKey } from './model.js';
 import { t } from './i18n.js';
 
@@ -123,13 +123,14 @@ export class CastView {
         const answers = {}; const ai = {}; const src = {};
         for (const [q, a] of Object.entries(all)) {
             answers[q] = a.text;
-            if (a.facts.length) src[q] = a.facts.map(f => ({ ch: title(f.ch ?? 0), text: f.text, ...(f.at ? { quote: quote(f.at) } : {}) })); else ai[q] = true;
+            if (a.facts.length) src[q] = a.facts.map(f => ({ ch: title(f.ch ?? 0), text: f.text, ...(f.at ? { quote: quote(f.at) } : {}) }));
+            if (proposed(q, a.facts)) ai[q] = true;
         }
         if (said) { answers['voice.sample_lines'] = said; src['voice.sample_lines'] = picked.map(({ line }) => ({ ch: title(line.ch), text: line.text, quote: cut(line.para, 180) })); }
         // The book's own entries fit only a card that opens where the reading ends: they tell how things stand there.
         const w = this.k.b.s.world?.world; const lore = w?.source === 'book' && w.bookId === s.id && w.bookRev === (s.rev ?? 0) && w.lore?.length ? w.lore : s.lore;
         const whole = c.until === c.last && !who.apart.length;
-        const n = Object.keys(answers).length; const own = Object.keys(src).length;
+        const n = Object.keys(answers).length; const own = Object.keys(answers).filter(q => !ai[q]).length;
         this.k.working = ''; this.on = false; this.got = null; // openBookCard leaves this page, which it may not while something runs
         this.k.b.openBookCard({
             name: who.name, answers, ai, src,

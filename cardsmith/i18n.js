@@ -486,7 +486,7 @@ export const STR = {
     'cast.step.secret': { en: 'Looking for what {name} hides', zh: '正在找{name}藏着的事' },
     'cast.step.stage': { en: 'Setting up the world and the opening', zh: '正在布置世界和开场' },
     'cast.replace': { en: 'Your character draft "{name}" already has answers. Replace it with this person from the book?', zh: '你的角色草稿「{name}」里已经有内容了。要用书里的这个人替换它吗？' },
-    'cast.done': { en: '{name}: {n} answers filled in. {own} rest on the book, shown under each one; {ai} are the model\'s suggestions, marked "AI draft". Look them over, then write the card.', zh: '{name}：填好了 {n} 个回答。其中 {own} 个有书里的依据，就列在回答下面；{ai} 个是模型的建议，标着「模型代写」。看一遍，然后写角色卡。' },
+    'cast.done': { en: '{name}: {n} answers filled in. {own} are about the person and the world and rest on the book, as shown under each one; {ai} are the model\'s proposals (the meeting, the hooks, who you are), marked "AI draft". Look them over, then write the card.', zh: '{name}：填好了 {n} 个回答。其中 {own} 个写的是人物和世界，都有书里的依据，就列在回答下面；{ai} 个是模型的提议（怎么相遇、钩子、你是谁），标着「模型代写」。看一遍，然后写角色卡。' },
     'cast.leaked': { en: 'Dropped because they named someone the book has not brought in yet: {n}.', zh: '有 {n} 个回答提到了书里后面才出现的名字，已经去掉。' },
     'src.tag': { en: 'From the book', zh: '来自原书' },
     'src.head': { en: 'What the book says ({n})', zh: '书里的依据（{n}）' },

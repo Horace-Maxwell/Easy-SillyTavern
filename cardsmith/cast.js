@@ -96,8 +96,9 @@ export function linesOf(text, { names, others = [], chapters, from = 0, until })
             const [pre, post] = seg[k]; const b = pre.slice(-24); const a = post.slice(0, hasCjk(post) ? 14 : 40);
             const tag = (is) => (is(a) && SAYS.test(a)) || (is(b) && (/[：:]\s*$/.test(b) || SAYS.test(b)));
             let score = !here && !near ? 0 : tag(me) ? 3 : tag(them) ? 0 : here && !someone ? 2 : here ? 1 : !someone && near && near <= 2 ? 1 : 0;
-            // “这条河，”陆师傅说，“我撑了十年。” is one line, said by whoever began it.
-            if (open2 && /[，,]$/.test(open2.text) && !/[。！？!?.]$/.test(pre.trim())) { open2.text += (hasCjk(s.text) ? '' : ' ') + s.text; open2.at[1] = p.at + s.z - 1; return; }
+            // “这条河，”陆师傅说，“我撑了十年。” is one line, said by whoever began it; so is “是你哥。”陆师傅说，“没人知道。”
+            const goesOn = pre.trim(); const samePerson = !them(goesOn) && goesOn.length <= 16 && /[，,：:]$/.test(goesOn);
+            if (open2 && open2.text.length + s.text.length <= max && !/[。！？!?.]$/.test(goesOn) && (/[，,]$/.test(open2.text) || samePerson)) { open2.text += (hasCjk(s.text) ? '' : ' ') + s.text; open2.at[1] = p.at + s.z - 1; return; }
             open2 = null;
             if (!score || s.text.length > max) return;
             const line = { text: s.text, at: [p.at + s.a + 1, p.at + s.z - 1], ch, score, para: p.line.trim(), prev: paras[i - 1]?.line.trim() ?? '' };
@@ -217,13 +218,17 @@ const ASK_STAGE = {
     'opening.already_happening': 'what is already going on when the first message begins',
     'opening.handoff': 'what the first message hands to the player: an event, a question or a choice',
 };
+// What nobody can read out of a book: the meeting, the hooks, the player. Always the model's proposal, whatever notes it grew from.
+const PROPOSED = new Set(['spark.idea', 'spark.fun', 'contract.player', 'contract.narration', 'moment.opening_moment', 'moment.unknown', 'bonds.him_you', 'bonds.tie', 'hooks.wrong', 'hooks.three', 'hooks.standing_dilemma', 'opening.already_happening', 'opening.handoff']);
+/** Is this answer the model's own, for the "AI draft" mark? facts: what it rests on. */
+export const proposed = (key, facts) => PROPOSED.has(key) || !facts.length;
 export const PERSON_KEYS = Object.keys(ASK_PERSON);
 export const STAGE_KEYS = Object.keys(ASK_STAGE);
 
 const rules = (name, chapter) => [
     `You turn what a book says about one person into the writer's notes for a SillyTavern roleplay character card. The person is ${name}.`,
     `The story opens right after "${chapter}". Nothing later has happened, and nobody knows of it. You may know this book: use none of it. All you may use is on this page.`,
-    'Never hint at what is still to come, not even by saying that something is still hidden.',
+    'Never hint at what is still to come. What the person hides may be told only as far as the notes show it by now.',
     'Be concrete: names, objects, places, what they did. No stacks of adjectives, and no judgement a fact does not carry.',
     'Never describe the player\'s personality, looks, thoughts or feelings, and never decide what the player says or does.',
     'Write as statements about the person and the world. Never mention the book, chapters, passages or notes in an answer.',
@@ -249,7 +254,7 @@ export function personPrompt({ who, notes, lines = '', chapter, chapterTitle }) 
         ...(lines ? ['', `LINES ${who.name} SAYS, WORD FOR WORD:`, lines] : []),
         '', 'Answer these from the notes, one to three sentences each:', ...asked(ASK_PERSON),
         '"from" lists the numbers of the notes an answer rests on. Where the notes say too little, you may draw a careful conclusion from what the person did; leave out a question they give no ground for at all.',
-        'Where notes disagree because things changed, the later one holds.',
+        'Where notes disagree, the later one holds; do not mention the disagreement.',
         SHAPE(PERSON_KEYS),
     ].join('\n');
     return { system: rules(who.name, chapter), user, maxTokens: 3200, temperature: 0.4, list: n.list, keys: PERSON_KEYS };
