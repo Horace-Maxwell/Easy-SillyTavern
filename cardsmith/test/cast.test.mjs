@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { castAt, proposed, lateNames, linesOf, pickLines, linesPrompt, readLines, linesAnswer, sceneBefore, castNotes, personPrompt, stagePrompt, secretPrompt, laterNotes, readCast, castLore, PERSON_KEYS, STAGE_KEYS } from '../cast.js';
+import { castAt, sureLines, proposed, lateNames, linesOf, pickLines, linesPrompt, readLines, linesAnswer, sceneBefore, castNotes, personPrompt, stagePrompt, secretPrompt, laterNotes, readCast, castLore, PERSON_KEYS, STAGE_KEYS } from '../cast.js';
+import { mergeRecords, sides, trueName, verifyExtract } from '../book.js';
 import { checkCard, lateIn } from '../checks.js';
 import { QUESTIONS } from '../chapters.js';
 import { suggestPrompt, fillPrompt } from '../model.js';
@@ -124,4 +125,71 @@ test('writing the card keeps to what the book has told by then', () => {
     assert.doesNotMatch(examplesPrompt({ answers, brief: 'x' }).user + corePrompt({ answers, brief: 'x' }).user, /the book/);
     const p = checkCard({ fields: { description: '说话慢。他认识许先生。', first_mes: '你来了？', scenario: 'x', mes_example: '<START>\n{{char}}: x' }, lore: [{ comment: '灯', keys: ['照骨灯'], content: 'x' }], late: ['许先生', '照骨灯'] });
     assert.deepEqual(p.filter(x => x.key === 'chk.late').map(x => [x.field, x.vars.name]), [['description', '许先生'], ['lore', '照骨灯']]);
+});
+
+const person = (name, aliases, facts, ties) => ({ ...rec(0, name, 'person', aliases, facts.map(([n, t, ch]) => fact(t, ch, n))), ...(ties ? { ties } : {}) });
+test('two names are one person once a note says X is Y, not when it merely speaks of both', () => {
+    const r = person('沈砚白', ['裴照川'], [['沈砚白', '沈砚白六年前离家', 0], ['裴照川', '裴照川说灯籍上没有名叫沈砚白的人', 1], ['裴照川', '有人怀疑裴照川就是沈砚白', 2], ['裴照川', '裴照川就是沈砚白', 3], ['沈砚白', '沈砚白回家了', 5]]);
+    assert.deepEqual([0, 1, 2, 3].map(n => sides(r, n).length), [2, 2, 2, 1]);
+    const said = (n, text) => sides(person('沈砚白', ['裴照川'], [['沈砚白', '沈砚白离家', 0], [n, text, 0]]), 0).length;
+    for (const [n, x] of [['裴照川', '真实身份是巡河司司主沈砚白'], ['裴照川', '照骨灯照出裴照川是沈砚白'], ['沈砚白', '沈砚白化名裴照川'], ['裴照川', '原来他就是沈砚白。']]) assert.equal(said(n, x), 1, x);
+    for (const [n, x] of [['裴照川', '裴照川冒充沈砚白'], ['裴照川', '据说裴照川就是沈砚白'], ['裴照川', '裴照川是沈砚白的旧识'], ['裴照川', '裴照川不是沈砚白'], ['沈砚白', '沈砚白见过裴照川']]) assert.equal(said(n, x), 2, x);
+    const en = (x) => sides(person('Aragorn', ['Strider'], [['Aragorn', 'A king.', 0], ['Strider', x, 0]]), 0).length;
+    assert.deepEqual(['Strider is Aragorn.', 'Strider is really Aragorn, heir of kings.', "Strider is Aragorn's friend.", 'Nobody knows that Strider is Aragorn.', 'Strider met Aragorn.'].map(en), [1, 1, 2, 2, 2]);
+});
+
+test('an open nickname is one person from the part that uses both names; a name the part does not use proves nothing', () => {
+    const chunk = (id, from, to) => ({ id, from, to }); const f = (text, ch) => ({ text, ch });
+    const [r] = mergeRecords([
+        { chunk: chunk(0, 0, 1), entries: [{ name: '孙悟空', kind: 'person', aliases: ['行者'], facts: [f('保唐僧取经', 0)] }] },
+        { chunk: chunk(1, 2, 3), entries: [{ name: '行者', kind: 'person', aliases: ['孙悟空', '斗战胜佛'], facts: [f('成佛', 3)] }] },
+    ]);
+    assert.deepEqual(r.ties.map(([, , ch]) => ch).sort(), [1, 3]);
+    assert.equal(sides(r, 0).length, 3); assert.deepEqual(sides(r, 1).map(g => g.length).sort(), [1, 2]); assert.equal(sides(r, 3).length, 1);
+    // The model was told of 沈砚白 and guessed; the part itself says only 裴照川.
+    const v = verifyExtract([{ name: '沈砚白', kind: 'person', aliases: ['裴照川'], facts: [{ text: '坐在堂上', quote: '裴照川坐在堂上' }] }], '裴照川坐在堂上，一句话也没有说。', ['沈砚白']);
+    const [g] = mergeRecords([{ chunk: chunk(0, 0, 0), entries: v.entries }]);
+    assert.equal(g.facts[0].n, '裴照川'); assert.equal(sides(g, 0).length, 2);
+});
+
+test('a name first used in a later chapter does not come along with a note from the same part', () => {
+    // Both chapters were read in one part, so the note of the first is under the name the second one gives.
+    const r = [person('林晚', ['灰先生'], [['林晚', '灰先生守着灯铺', 0], ['林晚', '在河边长大', 0], ['林晚', '林晚说出了名字', 1]])];
+    const t = '灰先生守着灯铺。\n他在河边长大。\n“我叫林晚。”'; const end = t.indexOf('“'); const seen = (n) => t.slice(0, end).includes(n);
+    const [p] = castAt(r, 0, seen);
+    assert.deepEqual([p.name, p.names, p.facts.map(f => f.text), p.apart], ['灰先生', ['灰先生'], ['灰先生守着灯铺'], []]);
+    assert.deepEqual(lateNames(r, t, end), ['林晚']);
+    assert.ok(castNotes({ who: { id: 9, names: ['x1'], facts: [] }, recs: [{ ...r[0], kind: 'rule' }], until: 0, late: ['林晚'] }).world.every(f => f.about === '灰先生'));
+});
+
+test('everyday words are no names, though the book calls somebody or some place so', () => {
+    const zh = (n, kind = 'person') => trueName(n, kind, '');
+    for (const n of ['提灯人', '哑巴', '老船工', '小姑娘']) assert.ok(!zh(n), n);
+    for (const n of ['皇宫', '京城', '医院']) assert.ok(!zh(n, 'place'), n);
+    for (const n of ['许先生', '沈白', '林晚', '伊丽莎白', '陆师傅']) assert.ok(zh(n), n);
+    assert.ok(zh('白骨滩', 'place'));
+    const book = 'They saw the harbor. Harbor lights. Will waited; you will see. Anna left Ravenscar.';
+    assert.deepEqual(['Harbor', 'Will', 'Anna', 'Ravenscar', 'the harbor'].map(n => trueName(n, 'place', book)), [false, false, true, true, false]);
+});
+
+const lines = (t, who, others) => linesOf(t, { names: [who], others, chapters: [{ start: 0, end: 9999 }], until: 0 }).map(l => [l.text, l.score]);
+test('two speakers in one paragraph stay two, and the one spoken to is not the one speaking', () => {
+    const mine = (t, who = '陆舟', others = ['沈秋']) => lines(`${t}\n`, who, others);
+    assert.deepEqual(mine('“你还记得他吗？”陆舟问。她摇头：“我不记得他了。”'), [['你还记得他吗？', 3], ['我不记得他了。', 1]]);
+    assert.deepEqual(mine('陆舟说：“你先上船，”她摇头，“我不上船。”'), [['你先上船，', 3], ['我不上船。', 1]]);
+    assert.deepEqual(mine('陆舟说：“这条河，”沈秋接过话头：“我来撑！”'), [['这条河，', 3]]);
+    for (const x of ['沈秋对陆舟说：“你先上船。”', '沈秋问陆舟：“你先上船？”', '“你先上船。”沈秋看着陆舟说。', '他对陆舟说：“你先上船。”', '陆舟起身，沈秋问：“你去哪里？”', '陆舟的妹妹说：“你先上船。”', '“你先上船？”她问身旁的陆舟。']) assert.ok(mine(x).every(l => l[1] < 3), `${x} ${JSON.stringify(mine(x))}`);
+    for (const x of ['陆舟对沈秋说：“你先上船。”', '“你先上船。”陆舟看着沈秋说。', '陆舟的声音低下去，说：“你先上船。”', '沈秋坐下，陆舟说：“你先上船。”']) assert.deepEqual(mine(x), [['你先上船。', 3]], x);
+    const tom = (t) => lines(`${t}\n`, 'Tom', ['Anna']);
+    for (const x of ['"Get in the boat." Anna said to Tom.', 'Anna told Tom, "Get in the boat."', '"Get in the boat," she asked Tom.']) assert.deepEqual(tom(x), [], x);
+    assert.deepEqual(tom('"Get in the boat?" asked Tom.'), [['Get in the boat?', 3]]);
+    assert.deepEqual(tom('"Get in the boat," said Tom to Anna.'), [['Get in the boat,', 3]]);
+});
+
+test('names inside names, Latin names that are words, other quotation marks', () => {
+    assert.deepEqual(lines('沈白露说：“我来撑船。”\n沈白说：“我来点灯。”\n', '沈白', ['沈白露']), [['我来点灯。', 3]]);
+    assert.deepEqual(lines('"Who will go there?" someone said. "They will see."\n', 'Will', []), []);
+    assert.deepEqual(lines('‘I don’t know the way,’ said Tom. ‘It’s Anna’s boat.’\n', 'Tom', ['Anna']), [['I don’t know the way,', 3], ['It’s Anna’s boat.', 3]]);
+    assert.deepEqual(lines('陸舟說：「沒有燈，不渡河。」\n', '陸舟', []), [['沒有燈，不渡河。', 3]]);
+    assert.deepEqual(sureLines([{ score: 3, text: 'a' }, { score: 2, text: 'b' }]).map(x => x.line.text), ['a']);
 });

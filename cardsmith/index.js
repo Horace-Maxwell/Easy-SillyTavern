@@ -3,6 +3,7 @@
 // This file: the frame (what to make, the outline) and the bible (chapters, "Inspire me", filling blanks).
 // card-view.js: writing, checking, saving and the health check of a card. world-view.js: the same for a world.
 import { chaptersOf, questionsOf } from './chapters.js';
+import { lateIn } from './checks.js';
 import { suggestPrompt, fillPrompt, askJson, readItems, readAnswers } from './model.js';
 import { CardStep } from './card-view.js';
 import { WorldStep } from './world-view.js';
@@ -84,6 +85,12 @@ class StoryBible {
         this.root.addEventListener('input', e => this.onInput(e));
         this.root.addEventListener('compositionend', e => this.onInput(e));
         this.root.addEventListener('change', e => this.onChange(e));
+        // The three kinds are one choice: arrow keys move through them, and Tab goes past.
+        this.root.querySelector('.cs-kind').addEventListener('keydown', e => {
+            const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!by) return;
+            e.preventDefault(); e.stopPropagation();
+            this.setKind(KINDS[(KINDS.indexOf(this.kind) + by + KINDS.length) % KINDS.length]); this.root.querySelector('.cs-kind [aria-checked="true"]').focus();
+        });
         this.root.addEventListener('focusin', e => {
             const key = e.target.closest('[data-key]')?.dataset.key;
             if (key && key !== this.d.active) this.setActive(key);
@@ -115,7 +122,7 @@ class StoryBible {
         const $ = (s) => this.root.querySelector(s);
         const label = (el, text, title) => { el.textContent = text; if (title) el.title = title; };
         $('.cs-kind').setAttribute('aria-label', t('kind.aria'));
-        this.root.querySelectorAll('[data-act="kind"]').forEach(b => { b.setAttribute('aria-checked', b.dataset.k === this.kind); label(b, t(`kind.${b.dataset.k}`), t(`kind.${b.dataset.k}.title`)); });
+        this.root.querySelectorAll('[data-act="kind"]').forEach(b => { b.setAttribute('aria-checked', b.dataset.k === this.kind); b.tabIndex = b.dataset.k === this.kind ? 0 : -1; label(b, t(`kind.${b.dataset.k}`), t(`kind.${b.dataset.k}.title`)); });
         $('.cs-name-label').textContent = this.w.name;
         $('[data-act="name"]').value = this.d.name ?? '';
         $('[data-act="name"]').placeholder = t('name.ph');
@@ -302,7 +309,7 @@ class StoryBible {
             <div class="cs-q-head"><label for="cs-${q.key}">${esc(qLabel(q))}</label>
                 ${this.undo[q.key] !== undefined ? `<button class="cs-link" data-act="undo">${t('undo')}</button>` : ''}
                 ${this.d.ai[q.key] ? `<span class="cs-tag" title="${t('q.aiTag.title')}">${t('q.aiTag')}</span>` : ''}
-                ${this.d.src?.[q.key]?.length && !this.d.ai[q.key] ? `<span class="cs-tag cs-from">${t('src.tag')}</span>` : ''}
+                ${this.d.src?.[q.key]?.length && !this.d.ai[q.key] && !this.d.own?.[q.key] ? `<span class="cs-tag cs-from">${t('src.tag')}</span>` : ''}
             </div>
             <p class="cs-hint" id="cs-h-${q.key}">${esc(qHint(q))}</p>
             <textarea id="cs-${q.key}" class="text_pole" aria-describedby="cs-h-${q.key}" data-act="answer">${esc(v)}</textarea>
@@ -391,11 +398,13 @@ class StoryBible {
         this.renderMargin();
         try {
             const p = suggestPrompt({ mode, key, count, answers: this.d.answers, name: this.d.name, book: this.d.book });
-            const items = await askJson(ctx(), p, raw => readItems(raw, count), signal);
+            const got = await askJson(ctx(), p, raw => readItems(raw, count), signal);
+            const items = got.filter(it => !lateIn(`${it.label} ${it.text}`, this.d.book?.late)); // nobody the book brings in later
+            if (!items.length) throw new Error(t('cast.leaked', { n: got.length }));
             if (this.margin.key === key) this.margin = { key, mode, items, loading: false, error: '' };
         } catch (e) {
             if (this.margin.key === key) this.margin = { key, mode, items: [], loading: false, error: signal.aborted ? 'Stopped.' : String(e?.message || e) };
-        }
+        } finally { if (this.busy?.signal === signal) this.busy = null; }
         if (this.d.active === key) this.renderMargin();
     }
 
@@ -403,32 +412,39 @@ class StoryBible {
         const key = this.d.active; const it = this.margin.items[i];
         if (!it || this.margin.key !== key) return;
         const old = this.d.answers[key] ?? '';
-        this.undo = { [key]: old };
+        this.undo = { [key]: { text: old, ai: this.d.ai[key], src: this.d.src?.[key], own: this.d.own?.[key] } };
         this.d.answers[key] = how === 'add' && old.trim() ? `${old.trim()} ${it.text}` : it.text;
         delete this.d.ai[key];
+        if (how !== 'add') delete this.d.src?.[key]; // another answer: what the book says is not behind it
+        this.changed(key);
         save();
         this.refreshQuestion(key);
         this.renderProgress();
         this.renderMargin();
     }
 
+    /** This answer is no longer as it came from the book. */
+    changed(key) { if (this.d.src?.[key]) (this.d.own ??= {})[key] = true; }
+
     // ----- filling blanks -----
     async fillChapter(chapter, signal) {
         const p = fillPrompt({ chapter, answers: this.d.answers, name: this.d.name, kind: this.kind, book: this.d.book });
         if (!p.keys.length) return 0;
         const got = await askJson(ctx(), p, raw => readAnswers(raw, p.keys), signal);
+        let n = 0;
         for (const [k, v] of Object.entries(got)) {
             if (this.d.answers[k]?.trim()) continue; // the writer typed something meanwhile
-            this.d.answers[k] = v; this.d.ai[k] = true;
+            if (lateIn(v, this.d.book?.late)) { this.tooSoon++; continue; } // it names somebody the book brings in later
+            this.d.answers[k] = v; this.d.ai[k] = true; delete this.d.src?.[k]; n++;
         }
         save();
-        return Object.keys(got).length;
+        return n;
     }
 
     async runFill(all) {
         if (this.filling) return;
         this.fillCtl = new AbortController(); const signal = this.fillCtl.signal;
-        this.filling = true; this.setButtons(true);
+        this.filling = true; this.tooSoon = 0; this.setButtons(true);
         const CHAPTERS = this.chapters;
         const chapters = all ? CHAPTERS.map((_, i) => i) : [this.d.chapter];
         let n = 0;
@@ -440,7 +456,7 @@ class StoryBible {
                 n += await this.fillChapter(i, signal);
                 if (i === this.d.chapter) this.renderChapter(); else this.renderProgress();
             }
-            this.status(esc(signal.aborted ? t('fill.stopped', { n }) : n ? t('fill.done', { n }) : t('fill.nothing')));
+            this.status(esc([signal.aborted ? t('fill.stopped', { n }) : n ? t('fill.done', { n }) : this.tooSoon ? '' : t('fill.nothing'), this.tooSoon ? t('cast.leaked', { n: this.tooSoon }) : ''].filter(Boolean).join(' ')));
         } catch (e) {
             this.status(esc(signal.aborted ? t('fill.stopped', { n }) : t('fill.failed', { e: friendly(e) })), true);
         } finally {
@@ -505,7 +521,11 @@ class StoryBible {
         else if (act === 'stop-fill') this.fillCtl?.abort();
         else if (act === 'undo') {
             const key = b.closest('[data-key]').dataset.key;
-            if (this.undo[key] !== undefined) { d.answers[key] = this.undo[key]; delete this.undo[key]; save(); this.refreshQuestion(key); this.renderProgress(); }
+            if (this.undo[key] !== undefined) {
+                const was = this.undo[key]; delete this.undo[key]; d.answers[key] = was.text;
+                for (const f of ['ai', 'src', 'own']) { if (was[f] !== undefined) (d[f] ??= {})[key] = was[f]; else delete d[f]?.[key]; }
+                save(); this.refreshQuestion(key); this.renderProgress();
+            }
         }
         else if (act === 'fill') this.runFill(false);
         else if (act === 'fill-all') this.runFill(true);
@@ -530,7 +550,7 @@ class StoryBible {
         if (t.dataset.act === 'answer') {
             const key = t.closest('[data-key]').dataset.key;
             this.d.answers[key] = t.value;
-            if (this.d.ai[key]) { delete this.d.ai[key]; t.closest('.cs-q').querySelector('.cs-tag:not(.cs-from)')?.remove(); }
+            delete this.d.ai[key]; this.changed(key); t.closest('.cs-q').querySelector('.cs-tag')?.remove();
             fit(t);
             save(); this.renderProgress();
         } else if (t.dataset.act === 'name') { this.d.name = t.value; save(); }

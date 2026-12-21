@@ -243,6 +243,18 @@ try {
         check(/雾大，别往北走。/.test(line) && text.concat(lines.join('')).includes('雾大，别往北走。'), `the sample lines are the book's (${line.split('\n')[0]})`);
         await R('[data-act="chapter"][data-i="8"]').click();
         check(await R('.cs-q .cs-tag:not(.cs-from)').count() > 0, 'what the book does not say is marked as the model\'s');
+        // The tag goes with the text it stands for: gone once another answer is used or typed, back with Undo.
+        await R('[data-act="chapter"][data-i="5"]').click();
+        const q = '.cs-q:has(.cs-from)'; const k5 = await R(q).first().getAttribute('data-key'); const one = `.cs-q[data-key="${k5}"]`;
+        await R(`${one} textarea`).click(); await R('[data-act="inspire"]').click(); await R('[data-act="use"]').first().click();
+        const used = [await R(`${one} .cs-from`).count(), await R(`${one} .cs-src`).count()];
+        await R(`${one} [data-act="undo"]`).click(); const back = [await R(`${one} .cs-from`).count(), await R(`${one} .cs-src`).count()];
+        await R(`${one} textarea`).press('End'); await R(`${one} textarea`).pressSequentially('x'); const typed = [await R(`${one} .cs-from`).count(), await R(`${one} .cs-src`).count()];
+        check(JSON.stringify([used, back, typed]) === '[[0,0],[1,1],[0,1]]', `"From the book" stays only on what came from it (${JSON.stringify([used, back, typed])})`);
+        await R('[data-act="kind"][data-k="world"]').click();
+        check(await R('[data-act="kind"][data-k="world"]').getAttribute('aria-checked') === 'true', 'after an idea came in, the other kinds open again');
+        await R('[data-act="kind"][data-k="world"]').press('ArrowLeft');
+        check(await page.evaluate(() => document.activeElement.dataset.k) === 'card' && await R(`${one} textarea, .cs-q textarea`).count() > 0, 'arrow keys move through the kinds');
         await R('.cs-card-tab').click();
         await R('[data-cact="brief"]').click(); await idle();
         await R('[data-cact="limits-ok"]').click({ timeout: 1000 }).catch(() => {});

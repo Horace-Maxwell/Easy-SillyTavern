@@ -127,6 +127,8 @@ export class BookStep extends Step {
     /** The state, together with the full records when they changed: both or neither. */
     storeAll(all) { const { results, ...rest } = this.state; return kv('readwrite', st => { if (all) st.put(all, 'all'); st.put(rest, 'state'); }); }
     ask(prompt, parse, signal) { return ask(prompt, parse, signal); }
+    /** Is the set-up at fault (no key, no credit), so that asking again would fail the same way? */
+    fatal(e) { return FATAL.test(String(e?.message || e)); }
     fail(e) { this.notice = `<span class="cs-error">${esc(errText(e?.message || e))}</span>`; }
 
     /** A fact with its chapter and, when the book's text is here, the passage it was taken from. wide: more of the text around it. */
