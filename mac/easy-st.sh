@@ -19,7 +19,7 @@
 
 set -u
 
-EST_VERSION="0.4.0"
+EST_VERSION="0.5.0"
 EST_REPO="${EST_REPO:-Horace-Maxwell/Easy-SillyTavern}"
 EST_BRANCH="${EST_BRANCH:-main}"
 
@@ -178,11 +178,16 @@ ask() {
 state_get() { [ -f "$STATE" ] && sed -n "s/^$1=//p" "$STATE" | tail -n 1; }
 state_set() {
     mkdir -p "$EST_HOME"
-    if [ -f "$STATE" ]; then
-        grep -v "^$1=" "$STATE" > "$STATE.tmp" || true
-        mv "$STATE.tmp" "$STATE"
-    fi
-    printf '%s=%s\n' "$1" "$2" >> "$STATE"
+    # 整个写好再换上：中途断电、硬盘满时，原来的记录还在
+    { [ -f "$STATE" ] && grep -v "^$1=" "$STATE"; printf '%s=%s\n' "$1" "$2"; } > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+
+# 临时文件都放在一个文件夹里，退出时（包括中途失败）一起删掉，不在系统里留几十 MB 的垃圾。
+# 结果在 TMP_NEW 里，不用 $(…) 取：子进程里记下的东西外面看不到
+WORK_TMP=""
+new_tmp() {
+    [ -n "$WORK_TMP" ] || WORK_TMP="$(mktemp -d)" || die "建不了临时文件夹，硬盘可能满了。" "Could not create a temporary folder; the disk may be full."
+    TMP_NEW="$(mktemp -d "$WORK_TMP/XXXXXX")" || die "建不了临时文件夹，硬盘可能满了。" "Could not create a temporary folder; the disk may be full."
 }
 
 is_installed() { [ -x "$NODE" ] && [ -f "$APP_DIR/server.js" ] && [ -f "$CONFIG" ]; }
@@ -325,8 +330,19 @@ termux_diag_block() {
 # 读「系统设置 → 网络 → 代理」（Clash、Surge 等开了「系统代理」就会写在这里）。
 # 终端里的程序默认不走系统代理，这里把它找出来，并确认代理软件真的开着。
 detect_proxy() {
+    # 上一次是我们自己设进环境变量的话先清掉，重新看：工具箱开着的时候，代理软件可能已经关了
+    if [ -n "${PROXY_SET:-}" ]; then
+        unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY no_proxy NO_PROXY
+        PROXY_SET=""
+    fi
+    PROXY_DEAD=""
     PROXY_URL=""
     PROXY_SRC=""
+    # curl 认没写 http:// 的地址，酒馆和 npm 不认，所以环境变量里的也要补上
+    local v
+    for v in http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY; do
+        case "${!v:-}" in ''|*://*) ;; *) export "$v=http://${!v}" ;; esac
+    done
     if [ -n "${https_proxy:-${HTTPS_PROXY:-${all_proxy:-${ALL_PROXY:-}}}}" ]; then
         PROXY_URL="${https_proxy:-${HTTPS_PROXY:-${all_proxy:-${ALL_PROXY:-}}}}"
         PROXY_SRC="env"
@@ -358,13 +374,37 @@ detect_proxy() {
 }
 
 # 代理地址里可能带账号密码，屏幕和诊断报告上都不显示
-safe_url() { printf '%s' "$1" | sed 's#//[^/@]*@#//***@#'; }
+safe_url() { printf '%s' "$1" | sed 's#//[^/[:space:]]*@#//***@#g'; }
+
+# 诊断报告里的每一行都过一遍：去掉代理和网址里的账号密码、像密钥的东西。
+# 酒馆自己会把代理地址原样写进运行记录，AI 服务商报错时也常把密钥的一部分写回来
+redact() {
+    # 一行一行地出，不然启动时屏幕上半天没动静。Mac 的 sed 用 -l，别的用 -u
+    local each=-u
+    [ "$PLATFORM" = mac ] && each=-l
+    sed "$each" -E -e 's#//[^/[:space:]]*@#//***@#g' \
+        -e 's#(sk|pk|rk|gsk|xai|hf|nvapi|pplx)[-_][A-Za-z0-9_*-]{12,}#***#g' -e 's#AIza[A-Za-z0-9_-]{20,}#***#g' \
+        -e 's#([Bb]earer)[[:space:]]+[^[:space:]"]+#\1 ***#g' \
+        -e 's#([?&]([a-zA-Z_-]*)(key|token|secret|password)=)[^&[:space:]"]*#\1***#g'
+}
+
+# 运行记录里可能夹着内容的行去掉：图片描述、AI 服务商退回来的原文。留下查问题要用的错误码和调用位置
+scrub_log() {
+    awk '
+        /[Cc]aption/ { next }
+        /^[[:space:]]+at / { print; next }
+        /^[[:space:]]+(code|errno|syscall|address|port|hostname|host|status|statusText|type|name|path|requireStack):/ { print; next }
+        /^[[:space:]]+[\047"`]/ { next }
+        /^[[:space:]]+[A-Za-z_$][A-Za-z0-9_$]*:/ { next }
+        { if (length($0) > 300) print substr($0, 1, 300) " ..."; else print }'
+}
 
 apply_proxy() {
     if [ -n "$PROXY_URL" ] && [ "$PROXY_SRC" = system ]; then
         export http_proxy="$PROXY_URL" https_proxy="$PROXY_URL" all_proxy="$PROXY_URL"
         export HTTP_PROXY="$PROXY_URL" HTTPS_PROXY="$PROXY_URL" ALL_PROXY="$PROXY_URL"
         export no_proxy="localhost,127.0.0.1,::1" NO_PROXY="localhost,127.0.0.1,::1"
+        PROXY_SET=1
     fi
 }
 
@@ -399,14 +439,23 @@ choose_sources() {
     if [ -n "$PROXY_URL" ]; then
         ok "发现代理 $(safe_url "$PROXY_URL")，下载会走代理" "Using proxy $(safe_url "$PROXY_URL")"
     elif [ -n "${PROXY_DEAD:-}" ]; then
-        warn "系统代理设置成了 ${PROXY_DEAD}，但它没在运行，先不走代理" \
-            "System proxy $PROXY_DEAD is set but not running; ignoring it"
+        warn "系统代理设置成了 $(safe_url "$PROXY_DEAD")，但它没在运行，先不走代理" \
+            "System proxy $(safe_url "$PROXY_DEAD") is set but not running; ignoring it"
     fi
     apply_proxy
 
     local npm_official="https://registry.npmjs.org" npm_cn="https://registry.npmmirror.com"
     local winner
     winner="$(pick_fastest "$npm_official/sillytavern/latest" "$npm_cn/sillytavern/latest")"
+    if [ -z "$winner" ] && [ -n "$PROXY_URL" ]; then
+        # 代理软件开着但线路断了（比如节点过期）：国内镜像不走代理也连得上
+        warn "走代理连不上，改成不走代理再试一次" "Nothing answers through the proxy; trying again without it"
+        unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
+        PROXY_SET=""
+        winner="$(pick_fastest "$npm_official/sillytavern/latest" "$npm_cn/sillytavern/latest")"
+        [ -n "$winner" ] || die "连不上网络，走不走代理都不行。请检查网络和代理软件（$(safe_url "$PROXY_URL")）后重试。" \
+            "No network, with or without the proxy ($(safe_url "$PROXY_URL")). Check your connection and your proxy app, then try again."
+    fi
     case "$winner" in
         "$npm_official"*) NPM_REGISTRY="$npm_official"; NPM_FALLBACK="$npm_cn"; REGION=global ;;
         "$npm_cn"*)       NPM_REGISTRY="$npm_cn"; NPM_FALLBACK="$npm_official"; REGION=cn ;;
@@ -451,7 +500,7 @@ fetch() {
         [ -n "$u" ] || continue
         rm -f "$dest.part"
         # 30 秒内几乎没数据就放弃：国内网络常见「连上了但不给数据」，不设这个会一直卡着
-        if curl -fL --connect-timeout 10 --retry 2 --retry-delay 2 --speed-time 30 --speed-limit 1000 \
+        if curl -fL --proto '=https' --connect-timeout 10 --retry 2 --retry-delay 2 --speed-time 30 --speed-limit 1000 \
                 --progress-bar -o "$dest.part" "$u"; then
             mv "$dest.part" "$dest"
             return 0
@@ -468,7 +517,7 @@ fetch_quiet() {
     shift
     for u in "$@"; do
         [ -n "$u" ] || continue
-        if curl -fsSL --connect-timeout 8 --max-time 60 -o "$dest.part" "$u" 2>/dev/null; then
+        if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 60 --speed-time 15 --speed-limit 100 -o "$dest.part" "$u" 2>/dev/null; then
             mv "$dest.part" "$dest"
             return 0
         fi
@@ -479,7 +528,11 @@ fetch_quiet() {
 
 # --------------------------------------------------------- 安装 Node ---
 
-node_major_installed() { [ -x "$NODE" ] && "$NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null; }
+# 打印能用的 Node.js 的大版本。npm 的文件被杀毒软件删过也算不能用，要重新下载
+node_major_installed() {
+    [ -x "$NODE" ] && [ -f "$NODE_DIR/lib/node_modules/npm/bin/npm-cli.js" ] &&
+        "$NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null
+}
 
 sha256_of() {
     if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"; else sha256sum "$1"; fi | awk '{print $1}'
@@ -500,19 +553,24 @@ install_node_termux() {
     ok "Node.js $("$NODE" -v) 安装完成" "Node.js $("$NODE" -v) installed"
 }
 
+# keep_node 中文 英文：装不了新的 Node.js。手上那份还能用就接着用，不能用才停下来
+keep_node() {
+    if [ "$(node_major_installed)" = "$NODE_MAJOR" ]; then
+        warn "Node.js 这次没更新成，先用现在的 $("$NODE" -v)" "Could not update Node.js this time; keeping $("$NODE" -v)"
+        return 0
+    fi
+    die "$1" "$2"
+}
+
 install_node() {
     step "准备 Node.js（酒馆的运行环境）" "Setting up Node.js"
     if [ "$PLATFORM" = termux ]; then
         install_node_termux
         return
     fi
-    if [ "$(node_major_installed)" = "$NODE_MAJOR" ]; then
-        ok "已经有 Node.js $("$NODE" -v)，跳过" "Node.js $("$NODE" -v) already installed"
-        return 0
-    fi
 
-    local tmp base ver file
-    tmp="$(mktemp -d)"
+    local tmp base ver="" file
+    new_tmp; tmp="$TMP_NEW"
     for base in $NODE_MIRRORS; do
         # index.json 一行一个版本，从新到旧排
         if fetch_quiet "$tmp/index.json" "$base/index.json"; then
@@ -520,34 +578,53 @@ install_node() {
             [ -n "$ver" ] && break
         fi
     done
-    [ -n "${ver:-}" ] || die "查不到 Node.js 的版本列表，网络可能不稳定，请稍后重试。" \
-        "Could not get the Node.js version list."
+    if [ -z "$ver" ]; then
+        keep_node "查不到 Node.js 的版本列表，网络可能不稳定，请稍后重试。" "Could not get the Node.js version list."
+        return
+    fi
+    # 同一个大版本里也要跟着更新：Node.js 的安全修复都在小版本里
+    if [ "$(node_major_installed)" = "$NODE_MAJOR" ] && ! version_gt "${ver#v}" "$("$NODE" -p process.versions.node)"; then
+        ok "已经有 Node.js $("$NODE" -v)，跳过" "Node.js $("$NODE" -v) already installed"
+        return 0
+    fi
 
     file="node-$ver-$NODE_OS-$ARCH.tar.gz"
     info "下载 Node.js ${ver}（${ARCH}，约 50 MB）" "Downloading Node.js $ver ($ARCH, ~50 MB)"
-    local got=""
+    local want have="" got=""
     for base in $NODE_MIRRORS; do
+        # 校验不通过也换下一个源：可能只是这个源的文件坏了
         if fetch "$tmp/$file" "$base/$ver/$file" && fetch_quiet "$tmp/SHASUMS256.txt" "$base/$ver/SHASUMS256.txt"; then
-            got="$base"
-            break
+            want="$(awk -v f="$file" '$2 == f {print $1}' "$tmp/SHASUMS256.txt")"
+            have="$(sha256_of "$tmp/$file")"
+            if [ -n "$want" ] && [ "$want" = "$have" ]; then got=1; break; fi
+            warn "校验不通过，换一个下载源" "Checksum mismatch, trying another mirror"
         fi
     done
-    [ -n "$got" ] || die "Node.js 下载失败，请检查网络后重试。" "Node.js download failed."
-
-    local want have
-    want="$(awk -v f="$file" '$2 == f {print $1}' "$tmp/SHASUMS256.txt")"
-    have="$(sha256_of "$tmp/$file")"
-    [ -n "$want" ] && [ "$want" = "$have" ] || die "Node.js 安装包校验不通过（文件可能下坏了），请重试。" \
-        "Node.js checksum mismatch."
+    if [ -z "$got" ]; then
+        if [ -n "$have" ]; then
+            keep_node "Node.js 安装包校验不通过（文件可能下坏了），请重试。" "Node.js checksum mismatch."
+        else
+            keep_node "Node.js 下载失败，请检查网络后重试。" "Node.js download failed."
+        fi
+        return
+    fi
 
     mkdir -p "$EST_HOME/runtime"
     rm -rf "$NODE_DIR.new"
     mkdir -p "$NODE_DIR.new"
-    tar -xzf "$tmp/$file" -C "$NODE_DIR.new" --strip-components 1 || die "Node.js 解压失败。" "Failed to unpack Node.js."
+    # 先在旁边解开、跑一下，确认能用再换掉旧的
+    if ! tar -xzf "$tmp/$file" -C "$NODE_DIR.new" --strip-components 1; then
+        rm -rf "$NODE_DIR.new"
+        keep_node "Node.js 解压失败，硬盘可能满了。" "Failed to unpack Node.js; the disk may be full."
+        return
+    fi
+    if ! "$NODE_DIR.new/bin/node" -v >/dev/null 2>&1; then
+        rm -rf "$NODE_DIR.new"
+        keep_node "Node.js 装好了但运行不了。" "Node.js was installed but does not run."
+        return
+    fi
     rm -rf "$NODE_DIR"
-    mv "$NODE_DIR.new" "$NODE_DIR"
-    rm -rf "$tmp"
-    "$NODE" -v >/dev/null 2>&1 || die "Node.js 装好了但运行不了。" "Node.js was installed but does not run."
+    mv "$NODE_DIR.new" "$NODE_DIR" || die "Node.js 放不进安装文件夹。" "Could not put Node.js in place."
     ok "Node.js $("$NODE" -v) 安装完成" "Node.js $("$NODE" -v) installed"
 }
 
@@ -556,7 +633,7 @@ install_node() {
 # 只用我们自己的 npm 配置和缓存，避开用户 ~/.npmrc 里可能的怪设置和 sudo 留下的权限问题
 npm_env() {
     mkdir -p "$EST_HOME/runtime"
-    printf 'registry=%s\nfund=false\naudit=false\nupdate-notifier=false\n' "$NPM_REGISTRY" > "$EST_HOME/runtime/npmrc"
+    printf 'registry=%s\nfund=false\naudit=false\nupdate-notifier=false\nfetch-timeout=60000\n' "$NPM_REGISTRY" > "$EST_HOME/runtime/npmrc"
     export NPM_CONFIG_USERCONFIG="$EST_HOME/runtime/npmrc"
     export NPM_CONFIG_CACHE="$EST_HOME/runtime/npm-cache"
     export PATH="$NODE_DIR/bin:$PATH"
@@ -601,10 +678,64 @@ app_healthy() {
     [ -d "$APP_DIR/node_modules" ] && (cd "$APP_DIR" && "$NODE" -e 'require.resolve("express")') >/dev/null 2>&1
 }
 
+# 酒馆里有两样东西是用户装的，却放在程序文件夹里：点「Install for all users」装的扩展，和服务器插件。
+# keep_addons 旧程序 新程序：把旧程序里有、新程序里没有的带过去。更新会换掉整个程序文件夹，不带就没了
+ADDON_DIRS="public/scripts/extensions/third-party plugins"
+keep_addons() {
+    local dir item name
+    for dir in $ADDON_DIRS; do
+        [ -d "$1/$dir" ] || continue
+        mkdir -p "$2/$dir" || return 1
+        for item in "$1/$dir"/*; do
+            [ -e "$item" ] || continue
+            name="$(basename "$item")"
+            [ -e "$2/$dir/$name" ] && continue
+            # 先复制成临时名字再改名，复制到一半断了不会留下半个扩展
+            rm -rf "${2:?}/${dir:?}/.${name:?}.part"
+            cp -R "$item" "$2/$dir/.$name.part" && mv "$2/$dir/.$name.part" "$2/$dir/$name" || return 1
+            [ "$dir" = plugins ] && [ ! -d "$item" ] || info "保留你装的扩展：$name" "Kept your extension: $name"
+        done
+    done
+}
+
+# 0.4.0 以前的工具箱更新时不会带上这些扩展。ADDONS 记着「哪个版本的扩展已经带齐了」：
+# 和现在的版本对不上，说明上次换版本的是旧工具箱，就从上一个版本里捡回来
+rescue_addons() {
+    local ver
+    ver="$(st_version)"
+    if [ -z "$ver" ] || [ "$(state_get ADDONS)" = "$ver" ]; then return 0; fi
+    if [ -d "$APP_DIR.prev" ]; then keep_addons "$APP_DIR.prev" "$APP_DIR" || return 0; fi
+    state_set ADDONS "$ver"
+}
+
+# 换上新程序的那一刻被打断（断电、强行关机）过的话，把旧程序放回原位再说
+restore_app() {
+    local d
+    if [ ! -d "$NODE_DIR" ] && [ -x "$NODE_DIR.old/bin/node" ]; then mv "$NODE_DIR.old" "$NODE_DIR"; fi
+    if [ -d "$APP_DIR" ]; then
+        # 退回上一个版本时断在最后一步：换下来的那份还没改回「上一个版本」的名字
+        if [ -d "$APP_DIR.rollback" ] && [ ! -d "$APP_DIR.prev" ]; then mv "$APP_DIR.rollback" "$APP_DIR.prev"; fi
+        return 0
+    fi
+    for d in "$APP_DIR.broken" "$APP_DIR.rollback" "$APP_DIR.prev"; do
+        if [ -f "$d/server.js" ]; then mv "$d" "$APP_DIR"; return; fi
+    done
+}
+
+# 更新要同时放下新旧两份程序。提前说，比下载到一半失败好
+need_space() {
+    detect_free_mb
+    [ -n "$FREE_MB" ] && [ "$FREE_MB" -lt 1000 ] || return 0
+    die "硬盘空间不够，至少需要 1 GB，现在只剩 ${FREE_MB} MB。清出一些空间再来，酒馆和聊天记录都没有动。" \
+        "Not enough disk space: need 1 GB, have ${FREE_MB} MB. Free some up and try again; nothing was changed."
+}
+
 # install_st [force]：装最新版酒馆；已经是最新版而且文件完整就跳过
 install_st() {
     step "下载酒馆 SillyTavern" "Downloading SillyTavern"
     npm_env
+    restore_app
+    rescue_addons
     local meta ver url sri cur
     meta="$(st_latest_meta)" || die "查不到酒馆的最新版本，网络可能不稳定，请稍后重试。" \
         "Could not look up the latest SillyTavern version."
@@ -617,15 +748,26 @@ EOF
         return 0
     fi
     [ -n "$cur" ] && info "当前版本 $cur → 最新版本 $ver" "Current $cur → latest $ver"
+    need_space
 
     local tmp new="$APP_DIR.new"
-    tmp="$(mktemp -d)"
+    new_tmp; tmp="$TMP_NEW"
+    if [ -n "${BACKUP_FIRST:-}" ]; then
+        info "更新前先自动备份" "Backing up before updating"
+        local f
+        if f="$(do_backup auto)"; then ok "$f"; else warn "备份失败，继续更新（聊天记录不会被更新动到）" "Backup failed; continuing (updating does not touch your chats)"; fi
+    fi
     info "下载酒馆 ${ver}（约 40 MB）" "Downloading SillyTavern $ver (~40 MB)"
     # 两个源的包是同一个文件，完整性校验值一样
-    fetch "$tmp/st.tgz" "$url" "$NPM_FALLBACK/sillytavern/-/sillytavern-$ver.tgz" \
-        || die "酒馆下载失败，请检查网络后重试。" "SillyTavern download failed."
-    verify_integrity "$tmp/st.tgz" "$sri" || die "酒馆安装包校验不通过（文件可能下坏了），请重试。" \
-        "SillyTavern package checksum mismatch."
+    local got="" u
+    for u in "$url" "$NPM_FALLBACK/sillytavern/-/sillytavern-$ver.tgz"; do
+        fetch "$tmp/st.tgz" "$u" || continue
+        if verify_integrity "$tmp/st.tgz" "$sri"; then got=1; break; fi
+        got=bad
+        warn "校验不通过，换一个下载源" "Checksum mismatch, trying another mirror"
+    done
+    [ "$got" = bad ] && die "酒馆安装包校验不通过（文件可能下坏了），请重试。" "SillyTavern package checksum mismatch."
+    [ -n "$got" ] || die "酒馆下载失败，请检查网络后重试。" "SillyTavern download failed."
 
     rm -rf "$new"
     mkdir -p "$new"
@@ -660,22 +802,39 @@ EOF
     done
     [ "$ok_npm" = 1 ] || die "酒馆的组件没装上。" "Failed to install SillyTavern's dependencies."
     rm -rf "$EST_HOME/runtime/npm-cache" "$tmp"
+    if [ -d "$APP_DIR" ]; then
+        keep_addons "$APP_DIR" "$new" || die "你装的扩展复制不过去，硬盘可能满了。酒馆还是原来的版本，没有动。" \
+            "Could not carry your extensions over; the disk may be full. SillyTavern was left as it was."
+    fi
 
-    # 换上新版本；旧版本留一份，新版本出问题时可以退回
-    rm -rf "$APP_DIR.prev"
-    [ -d "$APP_DIR" ] && mv "$APP_DIR" "$APP_DIR.prev"
-    mv "$new" "$APP_DIR"
+    # 换上新版本；旧版本留一份，新版本出问题时可以退回。
+    # 重装同一个版本、修复坏掉的程序时，换下来的那份没有用，原来的「上一个版本」要留着
+    local old="$APP_DIR.prev"
+    if [ -z "$cur" ] || [ "$cur" = "$ver" ] || [ "${1:-}" = force ]; then old="$APP_DIR.broken"; fi
+    # 上次没删干净的也清掉：只剩半份的 .broken 不能在断电后被当成好的放回来
+    rm -rf "$old" "$APP_DIR.broken" "$APP_DIR.rollback"
+    if [ -d "$APP_DIR" ]; then
+        mv "$APP_DIR" "$old" || die "换不上新版本，酒馆还是原来的版本。" "Could not swap in the new version; SillyTavern was left as it was."
+    fi
+    if ! mv "$new" "$APP_DIR"; then
+        [ -d "$old" ] && mv "$old" "$APP_DIR"
+        die "换不上新版本，已经放回原来的版本。" "Could not swap in the new version; put the old one back."
+    fi
+    state_set ADDONS "$ver"
+    rm -rf "$APP_DIR.broken"
     ok "酒馆 $ver 安装完成" "SillyTavern $ver installed"
 }
 
 # ------------------------------------------------------------- 配置 ---
 
 # 酒馆默认的 DEBUG 级别会把发给 AI 的完整聊天内容写进运行记录，而诊断报告带着运行记录的末尾。
-# 改成 INFO。v0.1.0 留下的旧记录里可能有聊天内容，趁改配置时一起删掉。
+# INFO 也不行：AI Horde、NovelAI 的回复、语音转出来的文字、图片描述都是 INFO。所以改成 WARN。
+# 启动时那几行（版本、网址）不受级别影响，照样看得到。
+# 旧记录里可能有聊天内容，趁改配置时一起删掉。
 # 启动时也要跑：旧工具箱自更新后，那一次更新走的还是旧代码
 quiet_logs() {
-    [ -f "$CONFIG" ] && grep -q '^  minLogLevel: 0' "$CONFIG" || return 0
-    sed 's/^  minLogLevel: 0/  minLogLevel: 1/' "$CONFIG" > "$CONFIG.tmp" && mv "$CONFIG.tmp" "$CONFIG"
+    [ -f "$CONFIG" ] && grep -q '^  minLogLevel: [01]' "$CONFIG" || return 0
+    sed 's/^  minLogLevel: [01]/  minLogLevel: 2/' "$CONFIG" > "$CONFIG.tmp" && mv "$CONFIG.tmp" "$CONFIG"
     rm -f "$LOG_DIR"/st-*.log
 }
 
@@ -719,13 +878,14 @@ seed_tokenizers() {
 # 找这台 Mac 上别的酒馆（官方安装、免安装包、STL 启动器……）的数据文件夹
 find_old_data() {
     local d
+    # 从 GitHub 下载的压缩包解开来叫 SillyTavern-release、SillyTavern-1.13.0，所以名字后面放宽
     {
-        for d in "$HOME"/SillyTavern*/data "$HOME"/SillyTavern*/SillyTavern/data; do
+        for d in "$HOME"/SillyTavern*/data "$HOME"/SillyTavern*/SillyTavern*/data; do
             [ -d "$d/default-user" ] && printf '%s\n' "$d"
         done
         find "$EST_DESKTOP" "$HOME/Downloads" "$HOME/Documents" -maxdepth 6 -type d \
-            -path '*/SillyTavern/data/default-user' 2>/dev/null | sed 's#/default-user$##'
-    } | grep -v "^$EST_HOME/" | awk '!seen[$0]++'
+            -path '*/SillyTavern*/data/default-user' 2>/dev/null | sed 's#/default-user$##'
+    } | EST_SELF_DIR="$EST_HOME/" awk 'index($0, ENVIRON["EST_SELF_DIR"]) != 1 && !seen[$0]++'
 }
 
 # 把 src 里的东西合并复制到 dest，原文件不动
@@ -741,19 +901,33 @@ describe_data() {
     t "$chars 个角色、$chats 段聊天" "$chars characters, $chats chats"
 }
 
+# 导入会盖掉同名的文件，所以现在的数据没备份成功就不能往下走
 import_data() {
-    local src="$1"
+    local src="$1" saved=""
     if [ -d "$DATA_DIR/default-user" ]; then
         info "先把现在的数据备份一下" "Backing up current data first"
-        do_backup auto >/dev/null || true
+        saved="$(do_backup before)" || die "现在的数据备份不了（硬盘可能满了），所以没有动它。清出一些空间再试。" \
+            "Could not back up your current data (the disk may be full), so nothing was changed. Free up some space and try again."
     fi
-    mkdir -p "$DATA_DIR"
-    merge_copy "$src" "$DATA_DIR" || return 1
+    if ! { mkdir -p "$DATA_DIR" && merge_copy "$src" "$DATA_DIR"; }; then
+        if [ -n "$saved" ]; then
+            die "没有复制完，硬盘可能满了。导入之前的数据备份在 $saved" \
+                "The copy did not finish; the disk may be full. Your data from before is in $saved"
+        fi
+        # 第一次安装时导入失败，不拦着安装：原来的文件还在，以后可以在工具箱里再导入
+        warn "没有复制完，硬盘可能满了。原来的文件没动，清出空间后可以在工具箱里选 5 再导入一次。" \
+            "The copy did not finish; the disk may be full. The originals are untouched; free up space and choose 5 in the toolbox to try again."
+        return 1
+    fi
+    # 挨个试着恢复几份备份时，最早那份「恢复前」里才是今天的聊天，不能被后面的挤掉
+    keep_newest before 3 14
     ok "已导入：${2:-$src}" "Imported: ${2:-$src}"
 }
 
 offer_import() {
     local list n src i=1 choice
+    # 酒馆开着的时候导入，网页一保存设置就会把刚导入的盖掉
+    st_running_port >/dev/null && die "请先关掉酒馆再导入。" "Close SillyTavern first."
     list="$(find_old_data)"
     [ -n "$list" ] || { [ "${1:-}" = menu ] && info "没有找到别的酒馆数据。" "No other SillyTavern data found."; return 0; }
     n="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
@@ -784,6 +958,10 @@ install_self() {
     # 不能用 $0：bash -c 运行时 $0 是 /bin/bash 本身
     local me="${BASH_SOURCE[0]:-}"
     rm -f "$SELF.new"
+    # 下载缓存可能给一份旧的安装脚本，旧的不能盖掉新的工具箱
+    local have
+    have="$(sed -n 's/^EST_VERSION="\(.*\)"$/\1/p' "$SELF" 2>/dev/null | head -n 1)"
+    if [ -n "$have" ] && version_gt "$have" "$EST_VERSION" && "$BASH_BIN" -n "$SELF" 2>/dev/null; then return 0; fi
     if [ -n "$me" ] && [ -f "$me" ]; then
         [ "$(cd "$(dirname "$me")" && pwd)/$(basename "$me")" = "$SELF" ] && return 0
         cp "$me" "$SELF.new"
@@ -859,6 +1037,7 @@ make_shortcuts_termux() {
     ok "命令放好了：tavern 启动酒馆，tavern-tools 打开工具箱" "Commands ready: tavern starts it, tavern-tools opens the toolbox"
 }
 
+SHORTCUT_FAILED=""
 make_shortcuts() {
     [ "${EST_NO_SHORTCUTS:-}" = 1 ] && return 0
     case "$PLATFORM" in
@@ -873,6 +1052,7 @@ make_shortcuts() {
         ok "桌面上放好了「$(t "酒馆 SillyTavern" "SillyTavern")」和「$(t "酒馆工具箱" "SillyTavern Toolbox")」" \
             "Shortcuts created on the Desktop"
     else
+        SHORTCUT_FAILED=1
         warn "没能在桌面放图标（可能点了「不允许」）。以后打开「访达」，按 ⌘⇧H，进「SillyTavern-Easy」文件夹，双击里面的「酒馆 SillyTavern」" \
             "Could not put shortcuts on the Desktop. Open Finder, press Cmd+Shift+H, go into SillyTavern-Easy and double-click \"SillyTavern\"."
         open "$EST_HOME" 2>/dev/null
@@ -938,6 +1118,10 @@ free_port() {
 
 cmd_start() {
     printf '\033]0;%s\007' "$(t "酒馆 SillyTavern（用的时候别关这个窗口）" "SillyTavern (keep this window open)")"
+    if lock_owner >/dev/null; then
+        die "另一个窗口正在安装或更新，等它跑完再启动。" "Another window is installing or updating. Start SillyTavern once it finishes."
+    fi
+    restore_app
     is_installed || die "酒馆还没装好，请重新运行安装命令。" "SillyTavern is not installed yet."
 
     local port
@@ -952,14 +1136,16 @@ cmd_start() {
     [ "$port" != "$PORT_FIRST" ] && warn "$PORT_FIRST 端口被别的程序占了，这次用 $port" \
         "Port $PORT_FIRST is busy, using $port"
     quiet_logs
+    rescue_addons
 
-    local extra=""
+    # 多出来的启动参数放在 $@ 里：bash 3.2 的空数组在 set -u 下会报错
+    set --
     detect_proxy
     if [ -n "$PROXY_URL" ]; then
         # 让酒馆连 OpenAI、Claude、Gemini 这些接口时也走代理
-        extra="--requestProxyEnabled=true --requestProxyUrl=$PROXY_URL"
+        set -- --requestProxyEnabled=true "--requestProxyUrl=$PROXY_URL"
     fi
-    [ "${EST_NO_BROWSER:-}" = 1 ] && extra="$extra --browserLaunchEnabled=false"
+    [ "${EST_NO_BROWSER:-}" = 1 ] && set -- "$@" --browserLaunchEnabled=false
     [ "$HAS_CLT" = 1 ] || export PATH="$NOGIT_DIR:$PATH"
     export PATH="$NODE_DIR/bin:$PATH"
 
@@ -999,9 +1185,9 @@ EOF
 
     cd "$APP_DIR" || die "找不到酒馆程序文件夹。" "SillyTavern folder missing."
     # 用 sh 先记下自己的进程号再 exec 成 node：st_running_port 靠它认出这一份酒馆
-    # shellcheck disable=SC2016,SC2086
+    # shellcheck disable=SC2016
     NODE_ENV=production sh -c 'echo "$$ $1" > "$2"; shift 2; exec "$@"' sh "$port" "$RUN_INFO" \
-        "$NODE" server.js --configPath "$CONFIG" --dataRoot "$DATA_DIR" --port "$port" $extra 2>&1 | tee -a "$log"
+        "$NODE" server.js --configPath "$CONFIG" --dataRoot "$DATA_DIR" --port "$port" "$@" 2>&1 | redact | tee -a "$log"
     local code="${PIPESTATUS[0]}"
     rm -f "$RUN_INFO"
     [ "$PLATFORM" = termux ] && termux-wake-unlock 2>/dev/null
@@ -1034,42 +1220,57 @@ offer_repair() {
 }
 
 cmd_repair() {
+    st_running_port >/dev/null && die "请先关掉酒馆再修复。" "Close SillyTavern first."
     detect_system
     lock
     choose_sources
     install_node
     install_st force
-    # 换下来的那份是坏的，不能留着当「上一个版本」让人退回去
-    rm -rf "$APP_DIR.prev"
     write_config
     unlock
 }
 
 # ------------------------------------------------------------- 备份 ---
 
-# do_backup [auto]：把 data 和 config.yaml 打包到 backups/，自动备份只留最近 5 份
+# do_backup [类型]：把 data 和 config.yaml 打包到 backups/，打印文件路径。
+# auto 是更新前的，只留最近 5 份；before 是恢复、导入之前的，单独算，
+# 不然挨个试着恢复时，会把正要恢复的那份旧备份挤掉
 do_backup() {
     [ -d "$DATA_DIR" ] || return 1
     mkdir -p "$BACKUP_DIR"
     local kind="${1:-manual}" f
     f="$BACKUP_DIR/$kind-$(date +%Y%m%d-%H%M%S).tar.gz"
-    # 缓存类的文件夹不备份，能自己重新生成
+    # 缓存类的文件夹不备份，能自己重新生成。
+    # umask：里面有 API 密钥，这台电脑上的别的用户不该读得到。
+    # COPYFILE_DISABLE：Mac 的 tar 会给文件配一个「._名字」装附加信息，拿到别的系统上恢复会多出一堆打不开的角色卡
     local rc=0
-    tar -czf "$f" -C "$EST_HOME" --exclude 'data/_cache' --exclude 'data/_webpack' --exclude 'data/_uploads' \
-        data config.yaml 2>/dev/null || rc=$?
+    (umask 077; COPYFILE_DISABLE=1 tar -czf "$f.part" -C "$EST_HOME" \
+        --exclude 'data/_cache' --exclude 'data/_webpack' --exclude 'data/_uploads' data config.yaml 2>/dev/null) || rc=$?
     # Linux 和 Termux 的 tar 用 1 表示「打包时有文件正在变」，酒馆开着时备份很常见，包是好的
-    if [ "$rc" -ne 0 ] && ! { [ "$rc" -eq 1 ] && [ "$PLATFORM" != mac ] && [ -s "$f" ]; }; then
-        rm -f "$f"
+    if [ "$rc" -ne 0 ] && ! { [ "$rc" -eq 1 ] && [ "$PLATFORM" != mac ] && [ -s "$f.part" ]; }; then
+        rm -f "$f.part"
         return 1
     fi
-    ls -1t "$BACKUP_DIR"/auto-*.tar.gz 2>/dev/null | tail -n +6 | while IFS= read -r old; do rm -f "$old"; done
+    # 做完了才改成正式的名字：备份到一半窗口被关掉，不会留下一个看着正常、其实不全的备份
+    mv "$f.part" "$f" || return 1
+    keep_newest auto 5
     printf '%s' "$f"
+}
+
+# keep_newest 类型 几份 [天数]：给了天数的话，比这更新的一份都不删
+keep_newest() {
+    ls -1t "$BACKUP_DIR/$1"-*.tar.gz 2>/dev/null | tail -n +"$(($2 + 1))" | while IFS= read -r old; do
+        [ -z "${3:-}" ] || [ -n "$(find "$old" -mtime +"$3" 2>/dev/null)" ] || continue
+        rm -f "$old"
+    done
 }
 
 cmd_backup() {
     step "备份聊天记录和设置" "Backing up your data"
     local f
-    f="$(do_backup manual)" || die "备份失败。" "Backup failed."
+    lock
+    f="$(do_backup manual)" || die "备份失败，硬盘可能满了。清出一些空间再试。" "Backup failed; the disk may be full. Free up some space and try again."
+    unlock
     ok "备份好了：${f}（$(du -h "$f" | awk '{print $1}')）" "Backup saved: $f"
     warn "备份里有你的聊天记录和 API 密钥，只拷给自己，别发给别人。" \
         "This backup contains your chats and API keys. Keep it to yourself."
@@ -1090,7 +1291,8 @@ unzip_to() {
     if [ "$PLATFORM" = mac ]; then
         ditto -x -k "$1" "$2" 2>/dev/null
     elif command -v unzip >/dev/null 2>&1; then
-        unzip -q "$1" -d "$2" 2>/dev/null
+        # 返回 1 只是有提醒，文件都解出来了
+        unzip -q "$1" -d "$2" 2>/dev/null || [ $? -eq 1 ]
     elif command -v python3 >/dev/null 2>&1; then
         python3 -m zipfile -e "$1" "$2" 2>/dev/null
     else
@@ -1108,7 +1310,7 @@ cmd_restore() {
         cands="$cands
 $BACKUP_DIR/*.$ext"
         for d in "$EST_DESKTOP" "$HOME/Downloads" "$HOME"; do
-            for p in 酒馆数据备份 SillyTavern-backup manual auto final; do
+            for p in 酒馆数据备份 SillyTavern-backup manual auto before final; do
                 cands="$cands
 $d/$p-*.$ext"
             done
@@ -1132,15 +1334,28 @@ $d/$p-*.$ext"
     case "$choice" in ''|*[!0-9]*) return 0 ;; esac
     [ "$choice" -ge 1 ] && [ "$choice" -le "$n" ] || return 0
     f="$(printf '%s\n' "$list" | sed -n "${choice}p")"
-    tmp="$(mktemp -d)"
+    lock
+    # 解在安装文件夹里，不用系统的临时文件夹：有的 Linux 上那是内存，放不下几个 GB 的聊天记录
+    tmp="$EST_HOME/.restore"
+    rm -rf "$tmp"
+    (umask 077; mkdir -p "$tmp") || die "建不了临时文件夹，硬盘可能满了。" "Could not create a temporary folder; the disk may be full."
+    # 传到一半断掉的备份也能解出前面一部分，所以要看解压有没有报错，不能只看文件夹在不在
+    local rc=0
     case "$f" in
-        *.zip) unzip_to "$f" "$tmp" ;;
-        *)     tar -xzf "$f" -C "$tmp" data 2>/dev/null ;;
+        *.zip) unzip_to "$f" "$tmp" || rc=1 ;;
+        *)     tar -xzf "$f" -C "$tmp" data 2>/dev/null || rc=1 ;;
     esac
-    [ -d "$tmp/data" ] || { rm -rf "$tmp"; die "这个备份文件打不开。" "Cannot read this backup."; }
+    if [ "$rc" -ne 0 ] || [ ! -d "$tmp/data" ]; then
+        rm -rf "$tmp"
+        die "这个备份打不开或者不完整（可能没传完），也可能是硬盘满了。现在的数据没有动。重新拷一次再试。" \
+            "This backup cannot be read or is incomplete (a cut-off copy?), or the disk is full. Your current data was not touched. Copy it over again and retry."
+    fi
+    # 0.4.0 以前在 Mac 上做的备份里夹着「._名字」的附加信息文件，不是真的角色卡和聊天
+    find "$tmp/data" -name '._*' -type f -exec rm -f {} + 2>/dev/null
     # 恢复前 import_data 会先把现在的数据再备份一份，恢复错了还能回来
     import_data "$tmp/data" "$(basename "$f")"
     rm -rf "$tmp"
+    unlock
 }
 
 # ------------------------------------------------------------- 更新 ---
@@ -1155,38 +1370,52 @@ version_gt() {
 }
 
 self_update() {
-    local tmp new_ver
-    tmp="$(mktemp -d)"
+    local new="$SELF.new" new_ver
     # shellcheck disable=SC2046
-    if fetch_quiet "$tmp/easy-st.sh" $(gh_urls "$EST_REPO" "$EST_BRANCH" mac/easy-st.sh); then
-        new_ver="$(sed -n 's/^EST_VERSION="\(.*\)"$/\1/p' "$tmp/easy-st.sh" | head -n 1)"
-        # 先检查语法，下坏了或者被网页替换了都不会覆盖
-        if [ -n "$new_ver" ] && version_gt "$new_ver" "$EST_VERSION" && "$BASH_BIN" -n "$tmp/easy-st.sh" 2>/dev/null; then
-            # 用 mv 换成新文件，不能直接覆盖：bash 是边读边跑的，脚本被改写后会读到错位的内容
-            chmod +x "$tmp/easy-st.sh" && mv "$tmp/easy-st.sh" "$SELF"
-            ok "工具箱已更新到 ${new_ver}。关掉工具箱再打开，才能看到新功能。" "Toolbox updated to $new_ver. Close the toolbox and open it again to see what is new."
+    if fetch_quiet "$new" $(gh_urls "$EST_REPO" "$EST_BRANCH" mac/easy-st.sh); then
+        new_ver="$(sed -n 's/^EST_VERSION="\(.*\)"$/\1/p' "$new" | head -n 1)"
+        # 先检查语法和结尾，下坏了、没下完或者被网页替换了都不会覆盖
+        if [ -n "$new_ver" ] && version_gt "$new_ver" "$EST_VERSION" && grep -q '^main "\$@"$' "$new" && "$BASH_BIN" -n "$new" 2>/dev/null; then
+            # 用 mv 换成新文件，不能直接覆盖：bash 是边读边跑的，脚本被改写后会读到错位的内容。
+            # 新文件就放在旁边，这样 mv 只是改名，断电也不会留下半个工具箱
+            chmod +x "$new" && mv "$new" "$SELF" &&
+                ok "工具箱已更新到 ${new_ver}。关掉工具箱再打开，才能看到新功能。" "Toolbox updated to $new_ver. Close the toolbox and open it again to see what is new."
         fi
     fi
-    rm -rf "$tmp"
+    rm -f "$new"
 }
 
 # 同一时间只让一个安装 / 更新动程序文件：命令粘贴了两次、开了两个工具箱都更新，会互相踩坏。
 # 锁是一个文件夹，里面记着进程号；那个进程不在了就是上次被强行关掉留下的，可以接手
+lock_owner() {
+    local pid
+    pid="$(cat "$EST_HOME/.lock/pid" 2>/dev/null)"
+    [ -n "$pid" ] && [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null || return 1
+    # 进程号会被重复使用：断电重启后，锁里的号码可能已经是别的程序的了。安装器都是用 bash 跑的
+    case "$(proc_cmdline "$pid")" in *bash*) printf '%s' "$pid" ;; *) return 1 ;; esac
+}
+
 lock() {
-    local dir="$EST_HOME/.lock" pid
+    local dir="$EST_HOME/.lock"
+    [ -n "$LOCK_HELD" ] && return 0
     mkdir -p "$EST_HOME"
-    if ! mkdir "$dir" 2>/dev/null; then
-        pid="$(cat "$dir/pid" 2>/dev/null)"
-        if [ -n "$pid" ] && [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null; then
-            err "另一个窗口正在安装或更新，等它跑完就行，这个窗口可以关掉。" \
-                "Another window is already installing or updating. Let it finish; you can close this one."
-            pause
-            DIAG_SHOWN=1
-            exit 1
-        fi
+    if ! mkdir "$dir" 2>/dev/null && lock_owner >/dev/null; then
+        err "另一个窗口正在安装或更新，等它跑完就行，这个窗口可以关掉。" \
+            "Another window is already installing or updating. Let it finish; you can close this one."
+        pause
+        DIAG_SHOWN=1
+        exit 1
     fi
     echo "$$" > "$dir/pid"
     LOCK_HELD=1
+    # 上次装到一半、备份到一半被强行关掉的话，半成品能占好几百 MB
+    clean_leftovers
+}
+
+# 半成品只有自己拿着锁的时候才能删，别的窗口可能正在用
+clean_leftovers() {
+    rm -rf "$APP_DIR.new" "$NODE_DIR.new" "$EST_HOME/.restore" "$SELF.new"
+    rm -f "$BACKUP_DIR"/*.part
 }
 
 unlock() {
@@ -1198,7 +1427,8 @@ unlock() {
 LOCK_HELD=""
 on_exit() {
     local rc=$?
-    [ -n "$LOCK_HELD" ] && unlock
+    [ -n "$LOCK_HELD" ] && { clean_leftovers; unlock; }
+    [ -n "$WORK_TMP" ] && rm -rf "$WORK_TMP"
     case "$rc" in 0|2|130) return 0 ;; esac
     if [ "$PLATFORM" = termux ] && [ -z "$DIAG_SHOWN" ]; then termux_diag_block; fi
     return 0
@@ -1212,12 +1442,14 @@ cmd_update() {
     detect_system
     lock
     choose_sources
+    # 粘贴安装命令进来的，跑的是刚下载的新脚本，装好的那份可能还是旧的
+    install_self
     self_update
-    step "更新前先自动备份" "Backing up before updating"
-    local f
-    if f="$(do_backup auto)"; then ok "$f"; else warn "备份失败，继续更新（聊天记录不会被更新动到）" "Backup failed; continuing"; fi
     install_node
+    # 真的有新版本要换才备份：不然多点几次「检查更新」，5 份自动备份就全变成今天的了
+    BACKUP_FIRST=1
     install_st
+    BACKUP_FIRST=""
     write_config
     seed_tokenizers
     bundle_cardsmith
@@ -1234,9 +1466,19 @@ cmd_rollback() {
     cur="$(st_version)"
     prev="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$APP_DIR.prev/package.json" | head -n 1)"
     ask "从 $cur 退回到 ${prev}？" "Roll back from $cur to $prev?" y || return 0
-    mv "$APP_DIR" "$APP_DIR.rollback"
-    mv "$APP_DIR.prev" "$APP_DIR"
+    lock
+    # 更新以后新装的扩展也带过去
+    keep_addons "$APP_DIR" "$APP_DIR.prev" || die "你装的扩展复制不过去，硬盘可能满了。版本没有变。" \
+        "Could not carry your extensions over; the disk may be full. The version was not changed."
+    rm -rf "$APP_DIR.rollback"
+    mv "$APP_DIR" "$APP_DIR.rollback" || die "退回失败，版本没有变。" "Could not roll back; the version was not changed."
+    if ! mv "$APP_DIR.prev" "$APP_DIR"; then
+        mv "$APP_DIR.rollback" "$APP_DIR"
+        die "退回失败，版本没有变。" "Could not roll back; the version was not changed."
+    fi
     mv "$APP_DIR.rollback" "$APP_DIR.prev"
+    state_set ADDONS "$prev"
+    unlock
     ok "已退回到 $prev" "Rolled back to $prev"
 }
 
@@ -1289,30 +1531,33 @@ cmd_doctor() {
         done
         echo "--- config (non-default keys)"
         if [ -f "$CONFIG" ] && [ -f "$APP_DIR/default/config.yaml" ]; then
-            diff "$APP_DIR/default/config.yaml" "$CONFIG" | grep '^>' | grep -viE 'pass|token|secret|key' | head -n 30
+            diff "$APP_DIR/default/config.yaml" "$CONFIG" | grep '^>' | grep -viE 'pass|token|secret|key|username' | head -n 30
         fi
         echo "--- last log"
         local last
         last="$(ls -1t "$LOG_DIR"/st-*.log 2>/dev/null | head -n 1)"
-        [ -n "$last" ] && tail -n 80 "$last" | sed "s#$HOME#~#g"
-    } > "$report" 2>&1
+        [ -n "$last" ] && tail -n 80 "$last" | scrub_log | sed "s#$HOME#~#g"
+    } 2>&1 | redact > "$report"
+    # 文件夹能写，硬盘满了照样写不进去
+    [ -s "$report" ] || { rm -f "$report"; die "报告没写成，硬盘可能满了。" "Could not write the report; the disk may be full."; }
     ok "报告在：$report" "Report saved: $report"
-    info "报告里没有你的 API 密钥和聊天内容，可以放心发给别人。" \
-        "The report contains no API keys or chats."
+    info "密钥、代理密码和聊天内容都已经去掉了，可以发给帮你的人。发之前也可以自己打开看一眼。" \
+        "API keys, proxy passwords and chats have been taken out, so you can share it. Feel free to read it first."
     show_path -e "$report"
 }
 
 # ------------------------------------------------------------- 卸载 ---
 
 cmd_uninstall() {
-    [ -f "$MARKER" ] || die "$EST_HOME 不是 Easy SillyTavern 的安装目录，不敢删。" \
+    [ -f "$MARKER" ] && safe_home || die "$EST_HOME 不是 Easy SillyTavern 的安装目录，不敢删。" \
         "$EST_HOME does not look like an Easy SillyTavern install; refusing to delete it."
     st_running_port >/dev/null && die "请先关掉酒馆再卸载。" "Close SillyTavern first."
     step "卸载酒馆" "Uninstall"
     local keep=""
     if [ -d "$DATA_DIR/default-user" ] && ask "先把聊天记录和角色卡备份到桌面吗？（强烈建议）" \
             "Save your chats and characters to the Desktop first? (recommended)" y; then
-        keep="$(do_backup final)" || die "备份失败，没有卸载。" "Backup failed; nothing was removed."
+        keep="$(do_backup final)" && tar -tzf "$keep" >/dev/null 2>&1 \
+            || die "备份失败，没有卸载。" "Backup failed; nothing was removed."
         # 备份绝不能留在马上要删的文件夹里。桌面放不了（比如点过「不允许」）就放用户文件夹
         local dir dest
         dir="$(writable_dir "$EST_DESKTOP" "$HOME")" || die "备份没地方放（还在 ${keep}），没有卸载。" \
@@ -1323,14 +1568,22 @@ cmd_uninstall() {
         keep="$dest"
         ok "备份在：$keep" "Backup: $keep"
     fi
+    local f olds
+    olds="$(find "$BACKUP_DIR" -name '*.tar.gz' 2>/dev/null | wc -l | tr -d ' ')"
+    [ "$olds" -gt 0 ] && warn "以前做的 $olds 份备份也在这个文件夹里，会一起删掉。想留着就先回答 n，去 $BACKUP_DIR 拷出来。" \
+        "This folder also holds $olds earlier backups, which will be deleted too. To keep them, answer n and copy them from $BACKUP_DIR first."
     ask "确定删除 $EST_HOME 吗？" "Delete $EST_HOME?" n || { info "已取消" "Cancelled"; return 0; }
-    local f
+    lock
     # SHORTCUTS 是用 | 隔开的一串路径
     state_get SHORTCUTS | tr '|' '\n' | while IFS= read -r f; do
         [ -n "$f" ] && rm -f "$f"
     done
     cd "$HOME" || true
+    LOCK_HELD=""
     rm -rf "$EST_HOME"
+    # 标记放回去：不然以后重装时，会以为这是别人的文件夹，不肯装
+    [ ! -d "$EST_HOME" ] || : > "$MARKER"
+    [ ! -d "$EST_HOME" ] || die "有些文件删不掉，请手动删除 $EST_HOME" "Some files could not be deleted; please remove $EST_HOME yourself."
     ok "已卸载。" "Uninstalled."
     exit 0
 }
@@ -1347,7 +1600,7 @@ get_cardsmith() {
     local ext="$DATA_DIR/default-user/extensions" dest tmp f
     dest="$ext/SillyTavern-Cardsmith"
     step "下载写卡助手 Cardsmith" "Downloading Cardsmith"
-    tmp="$(mktemp -d)" || { cs_fail "" "建不了临时文件夹。" "Could not create a temporary folder."; return 1; }
+    new_tmp; tmp="$TMP_NEW"
     # 用最新发布的版本号（v1.2.3），这样所有文件都来自同一个版本；jsDelivr 对 @main 会缓存好几个小时，
     # 新旧文件混在一起扩展就打不开。查不到版本号才退回 main。
     local ref=main ver=""
@@ -1462,6 +1715,21 @@ EOF
 
 # ------------------------------------------------------------- 安装 ---
 
+# 安装文件夹以后会被整个删掉（卸载），所以绝不能是用户文件夹、它的上一层，或者根目录
+safe_home() {
+    # 根目录去掉末尾的 / 就空了，在这里挡住
+    local h="${EST_HOME%/}"
+    case "$h" in /*) ;; *) return 1 ;; esac
+    case "$HOME/" in "$h"/*) return 1 ;; esac
+    return 0
+}
+
+# 这个文件夹里已经有别的东西，而且不是我们装的（以前装到一半的会留下 state.env 或者锁）
+foreign_home() {
+    [ -d "$EST_HOME" ] && [ -n "$(ls -A "$EST_HOME" 2>/dev/null)" ] || return 1
+    [ ! -e "$MARKER" ] && [ ! -e "$STATE" ] && [ ! -e "$EST_HOME/.lock" ]
+}
+
 cmd_install() {
     printf '\033]0;%s\007' "$(t "安装酒馆 SillyTavern" "Installing SillyTavern")"
     cat <<EOF
@@ -1495,6 +1763,12 @@ EOF
     elif [ "$FREE_MB" -lt 1500 ]; then
         die "硬盘空间不够，至少需要 1.5 GB，现在只剩 ${FREE_MB} MB。" \
             "Not enough disk space: need 1.5 GB, have ${FREE_MB} MB."
+    fi
+    if ! safe_home || foreign_home; then
+        err "不能装在 ${EST_HOME}：卸载时会删掉整个文件夹。请把 EST_HOME 设成一个新的、单独的文件夹，要写完整路径。" \
+            "Cannot install into $EST_HOME: uninstalling deletes the whole folder. Set EST_HOME to a new folder of its own, as a full path."
+        pause
+        exit 1
     fi
     if is_installed; then
         st_running_port >/dev/null && die "酒馆正在运行。请先关掉酒馆的窗口，再来安装。" "SillyTavern is running. Close it first."
@@ -1531,6 +1805,8 @@ EOF
         termux) done_msg="$(t "  安装完成！以后打开 Termux，输入 tavern 按回车就能用。" \
                     "  Done! Open Termux and run tavern to start it.")" ;;
     esac
+    [ -n "$SHORTCUT_FAILED" ] && done_msg="$(t "  安装完成！以后在「SillyTavern-Easy」文件夹里双击「酒馆 SillyTavern」就能用。" \
+        "  Done! Double-click \"SillyTavern\" in the SillyTavern-Easy folder to start it.")"
     printf '\n  %s================================================%s\n' "$C_G" "$C_0"
     printf '  %s%s%s\n' "$C_G" "$done_msg" "$C_0"
     printf '  %s================================================%s\n' "$C_G" "$C_0"
@@ -1552,7 +1828,7 @@ main() {
     trap on_exit EXIT
     if [ -z "$cmd" ]; then
         # 装到一半被打断的，再运行一次要接着装，不能直接进工具箱（桌面图标还没放呢）
-        if setup_done && [ -f "$SELF" ]; then cmd=menu; else cmd=install; fi
+        if setup_done && [ -f "$SELF" ]; then cmd=menu; install_self; else cmd=install; fi
     fi
     case "$cmd" in
         install)   cmd_install ;;

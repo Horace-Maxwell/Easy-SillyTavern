@@ -31,7 +31,7 @@ SillyTavern cannot run on an iPhone or iPad.
 2. Paste this line and press Enter:
 
 ```bash
-bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/mac/easy-st.sh || curl -fsSL -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/mac/easy-st.sh)"
+bash -c "$(s=$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/mac/easy-st.sh) || s=$(curl -fsSL -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/mac/easy-st.sh) && printf %s "$s")"
 ```
 
 3. Wait for it to finish. When it asks *Start SillyTavern now?*, press Enter, and your browser opens it.
@@ -64,7 +64,7 @@ macOS blocks it the first time. Press *Done*, open **System Settings > Privacy &
 2. Paste this line with `Ctrl + V` or a right-click, and press Enter:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -Command "cd ([IO.Path]::GetTempPath()); del easy-st.ps1 -ea 0; curl.exe -fsSLo easy-st.ps1 --ssl-no-revoke -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/windows/easy-st.ps1; if (!(Test-Path easy-st.ps1)) { curl.exe -fsSLo easy-st.ps1 --ssl-no-revoke -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/windows/easy-st.ps1 }; powershell -NoProfile -ExecutionPolicy Bypass -File easy-st.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "cd ([IO.Path]::GetTempPath()); cmd /c '(curl.exe -fsSLo easy-st.ps1 --ssl-no-revoke -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/windows/easy-st.ps1 || curl.exe -fsSLo easy-st.ps1 --ssl-no-revoke -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/windows/easy-st.ps1) && powershell -NoProfile -ExecutionPolicy Bypass -File easy-st.ps1'"
 ```
 
 3. Wait for it to finish. When it asks *Start SillyTavern now?*, press Enter, and your browser opens it.
@@ -85,7 +85,7 @@ If you see *Windows protected your PC*, press *More info*, then *Run anyway*.
 2. Open Termux, long-press the screen, tap **Paste** to paste this line, and press Enter:
 
 ```bash
-bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/mac/easy-st.sh || curl -fsSL -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/mac/easy-st.sh)"
+bash -c "$(s=$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/mac/easy-st.sh) || s=$(curl -fsSL -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/mac/easy-st.sh) && printf %s "$s")"
 ```
 
 3. Wait for it to finish, and keep Termux open meanwhile. Press Enter whenever it asks something.
@@ -108,7 +108,7 @@ You create the key on the provider's website. Without one, you can start with AI
 
 - **Downloads.** It picks the fastest source by itself, also from mainland China, and verifies every file.
 - **Earlier chats.** If it finds another SillyTavern on your computer, it offers to copy the chats over and leaves the originals alone.
-- **Updates.** Each one starts with a backup, and a bad version can be rolled back. The program and your data are kept apart.
+- **Updates.** Each one starts with a backup, your extensions move along with it, and a bad version can be rolled back. The program and your data are kept apart.
 - **A new computer.** A backup is one file, and it restores on Mac, Windows, Linux and Android alike.
 - **Problems.** *Diagnose* writes a report without keys or chats, ready to send to whoever is helping you.
 

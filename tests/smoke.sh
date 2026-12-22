@@ -49,7 +49,7 @@ pass "安装"
 check "酒馆程序在" test -f "$EST_HOME/app/server.js"
 cs_ext="$EST_HOME/data/default-user/extensions/SillyTavern-Cardsmith"
 check "写卡助手一起装好了" test -s "$cs_ext/manifest.json"
-check "酒馆日志级别不是 DEBUG" grep -q '^  minLogLevel: 1' "$EST_HOME/config.yaml"
+check "酒馆日志级别不是 DEBUG" grep -q '^  minLogLevel: 2' "$EST_HOME/config.yaml"
 
 case "$(uname -s)" in
     Darwin) check "桌面图标" test -x "$EST_DESKTOP/酒馆 SillyTavern.command" ;;
@@ -71,13 +71,14 @@ node_bin="$EST_HOME/runtime/node/bin/node"
 # ---------------------------------------------------------------- 启动 ---
 
 # 模拟 v0.1.0 留下的状态：DEBUG 级别，旧记录里有聊天内容
-sed 's/^  minLogLevel: 1/  minLogLevel: 0/' "$EST_HOME/config.yaml" > "$work/config" && cp "$work/config" "$EST_HOME/config.yaml"
+sed 's/^  minLogLevel: 2/  minLogLevel: 0/' "$EST_HOME/config.yaml" > "$work/config" && cp "$work/config" "$EST_HOME/config.yaml"
 mkdir -p "$EST_HOME/logs"
 echo "OLD_PRIVATE_CHAT" > "$EST_HOME/logs/st-20200101-000000.log"
 
 bash "$script" start > "$work/start.log" 2>&1 < /dev/null &
 port=""
-for _ in $(seq 1 120); do
+# 第一次启动要编译前端，机器忙的时候能到几分钟；好了就立刻往下走
+for _ in $(seq 1 420); do
     if [ -f "$EST_HOME/run.info" ]; then
         port="$(cut -d' ' -f2 "$EST_HOME/run.info")"
         [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/" 2>/dev/null)" = 200 ] && break
@@ -93,7 +94,7 @@ else
 fi
 run start > "$work/again.log" 2>&1
 check "重复启动不会开第二份" grep -q '已经在运行' "$work/again.log"
-check "旧版 DEBUG 配置被改掉" grep -q '^  minLogLevel: 1' "$EST_HOME/config.yaml"
+check "旧版 DEBUG 配置被改掉" grep -q '^  minLogLevel: 2' "$EST_HOME/config.yaml"
 refuse "旧记录里的聊天内容被清掉" grep -rq OLD_PRIVATE_CHAT "$EST_HOME/logs"
 
 # ---------------------------------------------------------------- 隐私 ---
@@ -172,7 +173,24 @@ check "检查更新" grep -q '更新完成' "$work/update.log"
 # 工具箱 10：装写卡助手 Cardsmith（从 GitHub 下载，要等它的仓库公开以后才过得了）
 check "更新时写卡助手还在" test -s "$cs_ext/manifest.json"
 rm -rf "$cs_ext"
+# 真的换一次版本：把现在这份的版本号改旧，更新就会重新下载。用户装在程序文件夹里的扩展和插件要跟着走
+version_of() { sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$1/package.json" 2>/dev/null | head -n 1; }
+latest="$(version_of "$EST_HOME/app")"
+sed "s/\"version\": \"$latest\"/\"version\": \"1.0.0\"/" "$EST_HOME/app/package.json" > "$work/pkg" && cp "$work/pkg" "$EST_HOME/app/package.json"
+shared="$EST_HOME/app/public/scripts/extensions/third-party/my-extension"
+mkdir -p "$shared" "$EST_HOME/app/plugins/my-plugin"
+echo '{}' > "$shared/manifest.json"
+echo '//' > "$EST_HOME/app/plugins/my-plugin/index.js"
 run update > "$work/update2.log" 2>&1
+check "更新换上了新版本" test "$(version_of "$EST_HOME/app")" = "$latest"
+check "更新前自动备份了" test -n "$(ls "$EST_HOME"/backups/auto-* 2>/dev/null)"
+check "更新后给所有用户装的扩展还在" test -f "$shared/manifest.json"
+check "更新后服务器插件还在" test -f "$EST_HOME/app/plugins/my-plugin/index.js"
+run rollback > "$work/rollback.log" 2>&1
+check "退回上一个版本" test "$(version_of "$EST_HOME/app")" = 1.0.0
+check "退回后扩展还在" test -f "$shared/manifest.json"
+run rollback > "$work/rollback2.log" 2>&1
+check "再退一次就回到新版本" test "$(version_of "$EST_HOME/app")" = "$latest"
 run install > "$work/install2.log" 2>&1
 check "用户删掉的写卡助手不会自己装回来" test ! -e "$cs_ext"
 # 下载不到写卡助手时（这里换成一个不存在的仓库），酒馆照样装完
@@ -203,6 +221,7 @@ rm -rf "$EST_HOME/app/node_modules/express"
 EST_ANSWERS=y run start > "$work/repair.log" 2>&1
 check "程序文件坏了能自己修好" test -f "$EST_HOME/app/node_modules/express/package.json"
 check "修复不动聊天记录" test -f "$chat"
+check "修复后还能退回真正的上一个版本" test "$(version_of "$EST_HOME/app.prev")" = 1.0.0
 refuse "修完锁放开了" test -e "$EST_HOME/.lock"
 
 # ---------------------------------------------------------------- 卸载 ---

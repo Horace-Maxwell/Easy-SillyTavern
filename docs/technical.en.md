@@ -21,7 +21,7 @@ SillyTavern-Easy/
 ├── app/             SillyTavern, replaced by updates; app.prev is the previous version
 ├── data/            chats, characters and settings, never touched by updates
 ├── config.yaml      SillyTavern's configuration
-├── backups/         backups, .zip on Windows and .tar.gz elsewhere
+├── backups/         backups, usually .zip on Windows and .tar.gz elsewhere
 ├── logs/            the last 5 run logs
 └── easy-st.sh       the toolbox itself, easy-st.ps1 on Windows
 ```
@@ -45,7 +45,7 @@ SillyTavern-Easy/
 | Linux with glibc 2.28 or newer | 24, 22 on 32-bit ARM |
 | Android | `nodejs-lts` from Termux |
 
-SillyTavern starts with `--configPath` and `--dataRoot`, so the program folder can be replaced as a whole. Its default DEBUG log records full chats; the installer sets it to INFO, which keeps chats out of the logs and the diagnostic report.
+SillyTavern starts with `--configPath` and `--dataRoot`, so the program folder can be replaced as a whole. Its default log records full chats, so the installer turns it down to warnings and errors. API keys and proxy passwords are also removed before anything reaches a log file or the diagnostic report.
 
 ## Commands
 
@@ -69,4 +69,4 @@ On Windows: `powershell -ExecutionPolicy Bypass -File easy-st.ps1 <command>`
 
 ## Tests
 
-The end-to-end tests are [tests/smoke.sh](../tests/smoke.sh) and [tests/smoke.ps1](../tests/smoke.ps1). CI runs them on macOS, Ubuntu, Termux and Windows, and also runs the install commands from the README word for word.
+The unit tests, [tests/unit.sh](../tests/unit.sh) and [tests/unit.ps1](../tests/unit.ps1), take seconds and need no network. The full tests, [tests/smoke.sh](../tests/smoke.sh) and [tests/smoke.ps1](../tests/smoke.ps1), go from installing to uninstalling. CI runs them on macOS, Ubuntu, Termux and Windows, and also runs the install commands from the README word for word.

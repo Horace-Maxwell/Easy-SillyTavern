@@ -30,7 +30,7 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
 # 不关掉进度条的话 Invoke-WebRequest、Expand-Archive 会慢几十倍
 $ProgressPreference = 'SilentlyContinue'
 
-$EST_VERSION = '0.4.0'
+$EST_VERSION = '0.5.0'
 
 function env_or([string]$name, [string]$default) {
     $v = [Environment]::GetEnvironmentVariable($name)
@@ -80,7 +80,8 @@ try { [Console]::OutputEncoding = $UTF8 } catch {}
 # 后面各个函数会改这些值；先占位，免得 StrictMode 报「变量没设置」
 $WIN_MAJOR = 0; $WIN_BUILD = 0; $WIN_NAME = 'Windows'; $WIN_DISPLAY = ''
 $ARCH = 'x64'; $FREE_MB = 0; $NODE_MAJOR = ''
-$PROXY_URL = ''; $PROXY_SRC = ''; $PROXY_DEAD = ''
+$PROXY_URL = ''; $PROXY_SRC = ''; $PROXY_DEAD = ''; $PROXY_SET = $false
+$LOCK_HANDLE = $null; $BACKUP_SKIPPED = 0; $SHORTCUT_FAILED = $false
 $REGION = ''; $NPM_REGISTRY = ''; $NPM_FALLBACK = ''
 $NODE_MIRRORS = @(); $GH_ROUTES = @()
 
@@ -161,6 +162,8 @@ function help_lines {
 
 function die([string]$zh, [string]$en = '') {
     err $zh $en
+    # 半成品只有自己拿着锁的时候才能删，别的窗口可能正在用
+    if ($LOCK_HANDLE) { clean_leftovers; unlock }
     help_lines
     pause
     exit 1
@@ -189,9 +192,38 @@ function set_title([string]$zh, [string]$en) {
     try { $Host.UI.RawUI.WindowTitle = (t $zh $en) } catch {}
 }
 
-# 报告和提示里把用户目录换成 ~，免得把用户名发出去
+# 报告和提示里把用户目录换成 ~，免得把用户名发出去。同一个文件夹在运行记录里有好几种写法：
+# C:\Users\某某、C:\\Users\\某某、C:/Users/某某，还有 file:///C:/Users/%E6%9F%90%E6%9F%90
 function tilde([string]$s) {
-    if ($env:USERPROFILE) { $s -replace [regex]::Escape($env:USERPROFILE), '~' } else { $s }
+    if (-not $env:USERPROFILE) { return $s }
+    $p = $env:USERPROFILE.TrimEnd('\')
+    $url = (@($p.Split('\') | ForEach-Object { [Uri]::EscapeDataString($_) }) -join '/').Replace('%3A', ':')
+    foreach ($way in @($p.Replace('\', '\\'), $p, $p.Replace('\', '/'), $url)) { $s = $s -replace [regex]::Escape($way), '~' }
+    $s
+}
+
+# 运行记录和诊断报告里的每一行都过一遍：去掉代理和网址里的账号密码、像密钥的东西。
+# 酒馆自己会把代理地址原样写进运行记录，AI 服务商报错时也常把密钥的一部分写回来
+$REDACT = @(
+    @('//[^/\s]*@', '//***@'),
+    @('(sk|pk|rk|gsk|xai|hf|nvapi|pplx)[-_][A-Za-z0-9_*-]{12,}', '***'),
+    @('AIza[A-Za-z0-9_-]{20,}', '***'),
+    @('(bearer)\s+[^\s"]+', '$1 ***'),
+    @('([?&][a-z_-]*(?:key|token|secret|password)=)[^&\s"]*', '$1***')
+)
+function redact([string]$s) {
+    foreach ($rule in $REDACT) { $s = $s -replace $rule[0], $rule[1] }
+    $s
+}
+
+# 运行记录里可能夹着内容的行去掉：图片描述、AI 服务商退回来的原文。留下查问题要用的错误码和调用位置
+function scrub_log([string[]]$lines) {
+    foreach ($l in $lines) {
+        if ($l -match 'caption') { continue }
+        $useful = $l -match '^\s+at ' -or $l -match '^\s+(code|errno|syscall|address|port|hostname|host|status|statusText|type|name|path|requireStack):'
+        if (-not $useful -and ($l -match '^\s+[''"`]' -or $l -match '^\s+[A-Za-z_$][A-Za-z0-9_$]*:')) { continue }
+        if ($l.Length -gt 300) { $l.Substring(0, 300) + ' ...' } else { $l }
+    }
 }
 
 function stamp { Get-Date -Format 'yyyyMMdd-HHmmss' }
@@ -214,7 +246,8 @@ function remove_dir([string]$p) {
     if ((Test-Path -LiteralPath $NODE) -and -not $NODE_DIR.StartsWith($p, [StringComparison]::OrdinalIgnoreCase)) {
         & $NODE -e "require('fs').rmSync(process.argv[1],{recursive:true,force:true,maxRetries:5})" $p 2>&1 | Out-Null
     }
-    if (Test-Path -LiteralPath $p) { cmd.exe /d /c rd /s /q $p 2>&1 | Out-Null }
+    # 路径必须带引号：里面有 & 的话，cmd 会当成两条命令，删到别的文件夹去
+    if (Test-Path -LiteralPath $p) { cmd.exe /d /s /c "rd /s /q `"$p`"" 2>&1 | Out-Null }
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
@@ -226,14 +259,33 @@ function move_dir([string]$from, [string]$to) {
     $false
 }
 
+# 用旁边写好的新文件换掉旧文件。杀毒软件、备份软件常常把刚写好的文件占住一小会儿，所以多试几次
+function replace_file([string]$new, [string]$dest) {
+    for ($i = 0; $i -lt 10; $i++) {
+        try {
+            if (Test-Path -LiteralPath $dest) { [IO.File]::Replace($new, $dest, [NullString]::Value) } else { [IO.File]::Move($new, $dest) }
+            return $true
+        } catch { Start-Sleep -Milliseconds 200 }
+    }
+    $false
+}
+
+# 合并复制，原文件不动；中文文件名、长路径都没问题。返回值 8 以上才是出错
+function copy_dir([string]$from, [string]$to) {
+    & robocopy.exe $from $to /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    $LASTEXITCODE -lt 8
+}
+
 function size_text([string]$f) {
     '{0:N1} MB' -f ((Get-Item -LiteralPath $f).Length / 1MB)
 }
 
 # 只留最新的几个
-function prune([string]$dir, [string]$filter, [int]$keep) {
+# prune 文件夹 名字 留几份 [天数]：给了天数的话，比这更新的一份都不删
+function prune([string]$dir, [string]$filter, [int]$keep, [int]$days = 0) {
+    $limit = (Get-Date).AddDays(-$days)
     Get-ChildItem -LiteralPath $dir -Filter $filter -File -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -Skip $keep |
+        Sort-Object LastWriteTime -Descending | Select-Object -Skip $keep | Where-Object { $days -eq 0 -or $_.LastWriteTime -lt $limit } |
         Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
@@ -254,11 +306,22 @@ function state_get([string]$key) {
 function state_set([string]$key, [string]$value) {
     ensure_dir $EST_HOME
     $lines = @()
+    # 读不出来（杀毒软件正占着）就先不记，不能把记着的别的设置弄丢
     if (Test-Path -LiteralPath $STATE) {
-        $lines = @([IO.File]::ReadAllLines($STATE) | Where-Object { -not $_.StartsWith("$key=") })
+        $old = $null
+        for ($i = 0; $i -lt 10 -and $null -eq $old; $i++) {
+            try { $old = [IO.File]::ReadAllLines($STATE) } catch { Start-Sleep -Milliseconds 200 }
+        }
+        if ($null -eq $old) { return }
+        $lines = @($old | Where-Object { -not $_.StartsWith("$key=") })
     }
     $lines += "$key=$value"
-    [IO.File]::WriteAllLines($STATE, [string[]]$lines, $UTF8)
+    # 先写在旁边再换上：写到一半断电的话，记着的设置不会变成空文件。
+    # 换不上就直接写；还不行也只是这次没记住，不能让酒馆因此打不开
+    try { [IO.File]::WriteAllLines("$STATE.new", [string[]]$lines, $UTF8) } catch { return }
+    if (-not (replace_file "$STATE.new" $STATE)) {
+        try { [IO.File]::WriteAllLines($STATE, [string[]]$lines, $UTF8) } catch {}
+    }
 }
 
 function is_installed { (Test-Path -LiteralPath $NODE) -and (Test-Path -LiteralPath "$APP_DIR\server.js") -and (Test-Path -LiteralPath $CONFIG) }
@@ -280,10 +343,32 @@ function node_version {
     ''
 }
 
+# 能用的 Node.js 的版本，大版本要对得上。npm 的文件被杀毒软件删过也算不能用，要重新下载
+function node_usable {
+    $v = node_version
+    if ($v -match "^v$NODE_MAJOR\." -and (Test-Path -LiteralPath $NPM_CLI)) { $v } else { '' }
+}
+
+# 版本号 a 比 b 新。写得不像版本号的（下坏了的文件）一律算不新
+function newer([string]$a, [string]$b) {
+    $x = [version]'0.0'
+    $y = [version]'0.0'
+    [version]::TryParse($a.TrimStart('v'), [ref]$x) -and [version]::TryParse($b.TrimStart('v'), [ref]$y) -and ($x -gt $y)
+}
+
 # -------------------------------------------------------- 系统检测 ---
 
 function regval([string]$path, [string]$name) {
     try { (Get-ItemProperty -LiteralPath $path -Name $name -ErrorAction Stop).$name } catch { $null }
+}
+
+function detect_free {
+    try {
+        $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot("$EST_HOME\"))
+        $script:FREE_MB = [int]($drive.AvailableFreeSpace / 1MB)
+    } catch {
+        $script:FREE_MB = 999999
+    }
 }
 
 function detect_system {
@@ -309,12 +394,7 @@ function detect_system {
         default { $script:ARCH = 'x64' }
     }
 
-    try {
-        $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($EST_HOME))
-        $script:FREE_MB = [int]($drive.AvailableFreeSpace / 1MB)
-    } catch {
-        $script:FREE_MB = 999999
-    }
+    detect_free
 
     # Node.js 24 最低要 Win10；32 位系统 Node 23 以后就没有了，只能用 22
     if ($WIN_MAJOR -ge 10) {
@@ -342,12 +422,22 @@ function tcp_open([string]$hostname, [int]$port) {
 # 读「设置 → 网络 → 代理」（Clash、v2rayN 等开了「系统代理」就会写在这里）。
 # 命令行里的程序默认不走系统代理，这里把它找出来，并确认代理软件真的开着。
 function detect_proxy {
+    # 上一次是我们自己设进环境变量的话先清掉，重新看：工具箱开着的时候，代理软件可能已经关了
+    if ($PROXY_SET) { clear_proxy }
     $script:PROXY_URL = ''
     $script:PROXY_SRC = ''
     $script:PROXY_DEAD = ''
+    # curl 认没写 http:// 的地址，酒馆和 npm 不认，所以环境变量里的也要补上
+    foreach ($name in @('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY')) {
+        $v = [Environment]::GetEnvironmentVariable($name)
+        if ($v -and $v -notmatch '://') { [Environment]::SetEnvironmentVariable($name, "http://$v") }
+    }
     # Windows 的环境变量不分大小写，https_proxy 和 HTTPS_PROXY 是同一个
     foreach ($v in @($env:HTTPS_PROXY, $env:ALL_PROXY)) {
-        if ($v) { $script:PROXY_URL = $v; $script:PROXY_SRC = 'env'; return }
+        if (-not $v) { continue }
+        $script:PROXY_URL = $v
+        $script:PROXY_SRC = 'env'
+        return
     }
     if ((state_get 'PROXY') -eq 'off') { return }
 
@@ -385,7 +475,13 @@ function detect_proxy {
 }
 
 # 代理地址里可能带账号密码，屏幕和诊断报告上都不显示
-function safe_url([string]$u) { $u -replace '//[^/@]*@', '//***@' }
+function safe_url([string]$u) { $u -replace '^([A-Za-z0-9+.-]+://)?.*@', '$1***@' }
+
+function clear_proxy {
+    foreach ($v in @('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY')) { [Environment]::SetEnvironmentVariable($v, $null) }
+    try { [Net.WebRequest]::DefaultWebProxy = [Net.WebRequest]::GetSystemWebProxy() } catch {}
+    $script:PROXY_SET = $false
+}
 
 function apply_proxy {
     if ($PROXY_URL -and $PROXY_SRC -eq 'system') {
@@ -393,6 +489,7 @@ function apply_proxy {
         $env:HTTPS_PROXY = $PROXY_URL
         $env:ALL_PROXY = $PROXY_URL
         $env:NO_PROXY = 'localhost,127.0.0.1,::1'
+        $script:PROXY_SET = $true
     }
     # 没有 curl.exe 时用 Invoke-WebRequest，它默认走系统代理；系统代理是死的就得让它直连
     try {
@@ -463,13 +560,25 @@ function choose_sources {
         $shown = safe_url $PROXY_URL
         ok "发现代理 ${shown}，下载会走代理" "Using proxy $shown"
     } elseif ($PROXY_DEAD) {
-        warn "系统代理设置成了 ${PROXY_DEAD}，但它没在运行，先不走代理" "System proxy $PROXY_DEAD is set but not running; ignoring it"
+        $shown = safe_url $PROXY_DEAD
+        warn "系统代理设置成了 ${shown}，但它没在运行，先不走代理" "System proxy $shown is set but not running; ignoring it"
     }
     apply_proxy
 
     $npmOfficial = 'https://registry.npmjs.org'
     $npmCn = 'https://registry.npmmirror.com'
     $winner = pick_fastest @("$npmOfficial/sillytavern/latest", "$npmCn/sillytavern/latest")
+    if (-not $winner -and $PROXY_URL) {
+        # 代理软件开着但线路断了（比如节点过期）：国内镜像不走代理也连得上
+        warn '走代理连不上，改成不走代理再试一次' 'Nothing answers through the proxy; trying again without it'
+        clear_proxy
+        try { [Net.WebRequest]::DefaultWebProxy = $null } catch {}
+        $winner = pick_fastest @("$npmOfficial/sillytavern/latest", "$npmCn/sillytavern/latest")
+        if (-not $winner) {
+            $shown = safe_url $PROXY_URL
+            die "连不上网络，走不走代理都不行。请检查网络和代理软件（${shown}）后重试。" "No network, with or without the proxy ($shown). Check your connection and your proxy app, then try again."
+        }
+    }
     if ($winner.StartsWith($npmOfficial)) {
         $script:NPM_REGISTRY = $npmOfficial; $script:NPM_FALLBACK = $npmCn; $script:REGION = 'global'
     } elseif ($winner.StartsWith($npmCn)) {
@@ -507,10 +616,10 @@ function gh_urls([string]$repo, [string]$ref, [string]$path) {
 function download([string]$url, [string]$out, [bool]$quiet) {
     if ($CURL) {
         if ($quiet) {
-            & $CURL -fsSL --connect-timeout 8 --max-time 60 @CURL_TLS -o $out $url 2>$null
+            & $CURL -fsSL --proto '=https' --connect-timeout 8 --max-time 60 --speed-time 15 --speed-limit 100 @CURL_TLS -o $out $url 2>$null
         } else {
             # 30 秒内几乎没数据就放弃：国内网络常见「连上了但不给数据」，不设这个会一直卡着
-            & $CURL -fL --connect-timeout 10 --retry 2 --retry-delay 2 --speed-time 30 --speed-limit 1000 --progress-bar @CURL_TLS -o $out $url
+            & $CURL -fL --proto '=https' --connect-timeout 10 --retry 2 --retry-delay 2 --speed-time 30 --speed-limit 1000 --progress-bar @CURL_TLS -o $out $url
         }
         return ($LASTEXITCODE -eq 0)
     }
@@ -566,14 +675,15 @@ function unzip([string]$zip, [string]$dest) {
     }
 }
 
+# keep_node 中文 英文：装不了新的 Node.js。手上那份还能用就接着用，不能用才停下来
+function keep_node([string]$zh, [string]$en) {
+    $v = node_usable
+    if (-not $v) { die $zh $en }
+    warn "Node.js 这次没更新成，先用现在的 $v" "Could not update Node.js this time; keeping $v"
+}
+
 function install_node {
     step '准备 Node.js（酒馆的运行环境）' 'Setting up Node.js'
-    $cur = node_version
-    if ($cur -match "^v$NODE_MAJOR\.") {
-        ok "已经有 Node.js ${cur}，跳过" "Node.js $cur already installed"
-        return
-    }
-
     $tmp = new_tmp
     $ver = ''
     foreach ($base in $NODE_MIRRORS) {
@@ -588,45 +698,73 @@ function install_node {
             if ($ver) { break }
         }
     }
-    if (-not $ver) { die '查不到 Node.js 的版本列表，网络可能不稳定，请稍后重试。' 'Could not get the Node.js version list.' }
+    if (-not $ver) { keep_node '查不到 Node.js 的版本列表，网络可能不稳定，请稍后重试。' 'Could not get the Node.js version list.'; return }
+    # 同一个大版本里也要跟着更新：Node.js 的安全修复都在小版本里
+    $cur = node_usable
+    if ($cur -and -not (newer $ver $cur)) {
+        ok "已经有 Node.js ${cur}，跳过" "Node.js $cur already installed"
+        return
+    }
 
     $file = "node-$ver-win-$ARCH.zip"
     info "下载 Node.js ${ver}（${ARCH}，约 35 MB）" "Downloading Node.js $ver ($ARCH, ~35 MB)"
     $got = $false
+    $bad = $false
     foreach ($base in $NODE_MIRRORS) {
-        if ((fetch "$tmp\$file" @("$base/$ver/$file")) -and (fetch "$tmp\SHASUMS256.txt" @("$base/$ver/SHASUMS256.txt") -Quiet)) {
-            $got = $true
-            break
+        if (-not ((fetch "$tmp\$file" @("$base/$ver/$file")) -and (fetch "$tmp\SHASUMS256.txt" @("$base/$ver/SHASUMS256.txt") -Quiet))) { continue }
+        $want = ''
+        foreach ($line in [IO.File]::ReadAllLines("$tmp\SHASUMS256.txt")) {
+            $f = $line.Trim() -split '\s+'
+            if ($f.Count -ge 2 -and $f[1] -eq $file) { $want = $f[0].ToLower() }
         }
+        $have = file_hash "$tmp\$file" ([Security.Cryptography.SHA256]::Create())
+        $have = (($have | ForEach-Object { $_.ToString('x2') }) -join '')
+        if ($want -and $want -eq $have) { $got = $true; break }
+        # 校验不通过也换下一个源：可能只是这个源的文件坏了
+        $bad = $true
+        warn '校验不通过，换一个下载源' 'Checksum mismatch, trying another mirror'
     }
-    if (-not $got) { die 'Node.js 下载失败，请检查网络后重试。' 'Node.js download failed.' }
-
-    $want = ''
-    foreach ($line in [IO.File]::ReadAllLines("$tmp\SHASUMS256.txt")) {
-        $f = $line.Trim() -split '\s+'
-        if ($f.Count -ge 2 -and $f[1] -eq $file) { $want = $f[0].ToLower() }
+    if (-not $got) {
+        if ($bad) { keep_node 'Node.js 安装包校验不通过（文件可能下坏了），请重试。' 'Node.js checksum mismatch.' }
+        else { keep_node 'Node.js 下载失败，请检查网络后重试。' 'Node.js download failed.' }
+        return
     }
-    $have = file_hash "$tmp\$file" ([Security.Cryptography.SHA256]::Create())
-    $have = (($have | ForEach-Object { $_.ToString('x2') }) -join '')
-    if (-not $want -or $want -ne $have) { die 'Node.js 安装包校验不通过（文件可能下坏了），请重试。' 'Node.js checksum mismatch.' }
 
-    # zip 里是一层 node-v…-win-x64 文件夹，解到 runtime\x 后把这一层挪成 runtime\node（路径越短越好）
+    # zip 里是一层 node-v…-win-x64 文件夹，解到 runtime\x 后把这一层挪成 runtime\node（路径越短越好）。
+    # 先在旁边解开、跑一下，确认能用再换掉旧的
     ensure_dir "$EST_HOME\runtime"
     $stage = "$EST_HOME\runtime\x"
     remove_dir $stage
-    if (-not (unzip "$tmp\$file" $stage)) { die 'Node.js 解压失败。' 'Failed to unpack Node.js.' }
-    $inner = @(Get-ChildItem -LiteralPath $stage -Directory)
     remove_dir "$NODE_DIR.new"
-    if ($inner.Count -ne 1 -or -not (move_dir $inner[0].FullName "$NODE_DIR.new")) { die 'Node.js 解压失败。' 'Failed to unpack Node.js.' }
-    remove_dir $stage
-    remove_dir $NODE_DIR
-    if (Test-Path -LiteralPath $NODE_DIR) {
-        die '旧的 Node.js 删不掉，可能酒馆还开着。请关掉所有酒馆窗口后重试。' 'Could not replace Node.js; close SillyTavern and try again.'
+    $inner = @()
+    if (unzip "$tmp\$file" $stage) { $inner = @(Get-ChildItem -LiteralPath $stage -Directory) }
+    if ($inner.Count -ne 1 -or -not (move_dir $inner[0].FullName "$NODE_DIR.new")) {
+        remove_dir $stage
+        keep_node 'Node.js 解压失败，硬盘可能满了。' 'Failed to unpack Node.js; the disk may be full.'
+        return
     }
-    if (-not (move_dir "$NODE_DIR.new" $NODE_DIR)) { die 'Node.js 安装失败。' 'Failed to install Node.js.' }
+    remove_dir $stage
+    $runs = $false
+    try { & "$NODE_DIR.new\node.exe" -v 2>$null | Out-Null; $runs = $LASTEXITCODE -eq 0 } catch {}
+    if (-not $runs) {
+        remove_dir "$NODE_DIR.new"
+        keep_node 'Node.js 装好了但运行不了，可能被杀毒软件拦住了。' 'Node.js was installed but does not run; antivirus software may be blocking it.'
+        return
+    }
+    remove_dir "$NODE_DIR.old"
+    if ((Test-Path -LiteralPath $NODE_DIR) -and -not (move_dir $NODE_DIR "$NODE_DIR.old")) {
+        remove_dir "$NODE_DIR.new"
+        keep_node '旧的 Node.js 换不掉，可能酒馆还开着。请关掉所有酒馆窗口后重试。' 'Could not replace Node.js; close SillyTavern and try again.'
+        return
+    }
+    if (-not (move_dir "$NODE_DIR.new" $NODE_DIR)) {
+        if (Test-Path -LiteralPath "$NODE_DIR.old") { [void](move_dir "$NODE_DIR.old" $NODE_DIR) }
+        keep_node 'Node.js 放不进安装文件夹。' 'Could not put Node.js in place.'
+        return
+    }
+    remove_dir "$NODE_DIR.old"
     remove_dir $tmp
     $v = node_version
-    if (-not $v) { die 'Node.js 装好了但运行不了。' 'Node.js was installed but does not run.' }
     ok "Node.js $v 安装完成" "Node.js $v installed"
 }
 
@@ -635,7 +773,7 @@ function install_node {
 # 只用我们自己的 npm 配置和缓存，避开用户 .npmrc 里可能的怪设置
 function npm_env {
     ensure_dir "$EST_HOME\runtime"
-    [IO.File]::WriteAllText("$EST_HOME\runtime\npmrc", "registry=$NPM_REGISTRY`nfund=false`naudit=false`nupdate-notifier=false`n", $UTF8)
+    [IO.File]::WriteAllText("$EST_HOME\runtime\npmrc", "registry=$NPM_REGISTRY`nfund=false`naudit=false`nupdate-notifier=false`nfetch-timeout=60000`n", $UTF8)
     $env:NPM_CONFIG_USERCONFIG = "$EST_HOME\runtime\npmrc"
     $env:NPM_CONFIG_CACHE = "$EST_HOME\runtime\npm-cache"
     if (-not $env:Path.StartsWith("$NODE_DIR;")) { $env:Path = "$NODE_DIR;$env:Path" }
@@ -694,7 +832,7 @@ function verify_integrity([string]$file, [string]$sri) {
         'sha256' { $h = [Security.Cryptography.SHA256]::Create() }
         default { return $false }
     }
-    [Convert]::ToBase64String((file_hash $file $h)) -eq $sri.Substring($i + 1)
+    [Convert]::ToBase64String((file_hash $file $h)) -ceq $sri.Substring($i + 1)
 }
 
 # 解 .tar.gz。优先用 npm 自带的 tar 库：中文路径、长路径都没问题；不行再用系统的 tar.exe
@@ -719,26 +857,114 @@ function app_healthy {
 }
 
 # 同一时间只让一个安装 / 更新动程序文件：命令粘贴了两次、开了两个工具箱都更新，会互相踩坏。
-# 锁文件里记着进程号；那个进程不在了就是上次被强行关掉留下的，可以接手
+# 锁是一个一直开着、不让别人打开的文件。窗口被强行关掉、断电时系统会自己放开，不会留下解不开的锁
+function open_alone([string]$file) {
+    New-Object IO.FileStream($file, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 8, [IO.FileOptions]::DeleteOnClose)
+}
+
+# 别的窗口正拿着这个文件
+function held_elsewhere([string]$file) {
+    if (-not (Test-Path -LiteralPath $file)) { return $false }
+    try { (open_alone $file).Dispose(); $false } catch { $true }
+}
+
+# 0.4.0 以前的锁只是写着进程号的文件，没有一直占着。旧工具箱更新时先换上新的工具箱、再花几分钟装酒馆，
+# 这时点了启动图标，跑的就是新代码，要认得旧的锁
+function old_lock_alive {
+    try { $text = [IO.File]::ReadAllText("$EST_HOME\.lock").Trim() } catch { return $false }
+    if ($text -notmatch '^\d{1,9}$' -or [int]$text -eq $PID) { return $false }
+    $p = Get-Process -Id ([int]$text) -ErrorAction SilentlyContinue
+    [bool]($p -and $p.ProcessName -match '^(powershell|pwsh)$')
+}
+function lock_taken { (-not $LOCK_HANDLE) -and ((old_lock_alive) -or (held_elsewhere "$EST_HOME\.lock")) }
+
 function lock {
+    if ($LOCK_HANDLE) { return }
     ensure_dir $EST_HOME
-    $f = "$EST_HOME\.lock"
-    $other = 0
-    try { $other = [int]([IO.File]::ReadAllText($f).Trim()) } catch {}
-    if ($other -and $other -ne $PID -and (Get-Process -Id $other -ErrorAction SilentlyContinue)) {
+    if (-not (old_lock_alive)) { try { $script:LOCK_HANDLE = open_alone "$EST_HOME\.lock" } catch {} }
+    if (-not $LOCK_HANDLE) {
+        if (-not (Test-Path -LiteralPath "$EST_HOME\.lock")) {
+            die "写不进 ${EST_HOME}，可能是硬盘满了，或者被杀毒软件拦住了。" "Cannot write to $EST_HOME; the disk may be full, or antivirus software is blocking it."
+        }
         err '另一个窗口正在安装或更新，等它跑完就行，这个窗口可以关掉。' 'Another window is already installing or updating. Let it finish; you can close this one.'
         pause
         exit 1
     }
-    [IO.File]::WriteAllText($f, "$PID")
+    # 上次装到一半被关掉的话，半成品能占好几百 MB
+    clean_leftovers
 }
 
-function unlock { Remove-Item -LiteralPath "$EST_HOME\.lock" -Force -ErrorAction SilentlyContinue }
+function unlock {
+    if ($LOCK_HANDLE) { $LOCK_HANDLE.Dispose(); $script:LOCK_HANDLE = $null }
+}
 
-# install_st [force]：装最新版酒馆；已经是最新版而且文件完整就跳过
-function install_st([string]$mode = '') {
+function clean_leftovers {
+    foreach ($d in @("$APP_DIR.new", "$NODE_DIR.new", "$EST_HOME\runtime\x", "$EST_HOME\runtime\npm-cache", "$EST_HOME\.r", $TMP_ROOT)) { remove_dir $d }
+    Get-ChildItem -LiteralPath $BACKUP_DIR -Filter '*.part' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "$SELF.new" -Force -ErrorAction SilentlyContinue
+}
+
+# 酒馆里有两样东西是用户装的，却放在程序文件夹里：点「Install for all users」装的扩展，和服务器插件。
+# keep_addons 旧程序 新程序：把旧程序里有、新程序里没有的带过去。更新会换掉整个程序文件夹，不带就没了
+$ADDON_DIRS = @('public\scripts\extensions\third-party', 'plugins')
+function keep_addons([string]$from, [string]$to) {
+    foreach ($dir in $ADDON_DIRS) {
+        if (-not (Test-Path -LiteralPath "$from\$dir")) { continue }
+        ensure_dir "$to\$dir"
+        foreach ($item in @(Get-ChildItem -LiteralPath "$from\$dir")) {
+            $dest = "$to\$dir\$($item.Name)"
+            if ($item.Name.StartsWith('.') -or (Test-Path -LiteralPath $dest)) { continue }
+            if ($item.PSIsContainer) {
+                # 先复制成临时名字再改名，复制到一半断了不会留下半个扩展
+                $part = "$to\$dir\.$($item.Name).part"
+                remove_dir $part
+                if (-not (copy_dir $item.FullName $part) -or -not (move_dir $part $dest)) { return $false }
+                info "保留你装的扩展：$($item.Name)" "Kept your extension: $($item.Name)"
+            } else {
+                try { Copy-Item -LiteralPath $item.FullName -Destination $dest -ErrorAction Stop } catch { return $false }
+            }
+        }
+    }
+    $true
+}
+
+# 0.4.0 以前的工具箱更新时不会带上这些扩展。ADDONS 记着「哪个版本的扩展已经带齐了」：
+# 和现在的版本对不上，说明上次换版本的是旧工具箱，就从上一个版本里捡回来
+function rescue_addons {
+    $ver = st_version
+    if (-not $ver -or (state_get 'ADDONS') -eq $ver) { return }
+    if ((Test-Path -LiteralPath "$APP_DIR.prev") -and -not (keep_addons "$APP_DIR.prev" $APP_DIR)) { return }
+    state_set 'ADDONS' $ver
+}
+
+# 换上新程序的那一刻被打断（断电、强行关机）过的话，把旧程序放回原位再说
+function restore_app {
+    if (-not (Test-Path -LiteralPath $NODE_DIR) -and (Test-Path -LiteralPath "$NODE_DIR.old\node.exe")) { [void](move_dir "$NODE_DIR.old" $NODE_DIR) }
+    if (Test-Path -LiteralPath $APP_DIR) {
+        # 退回上一个版本时断在最后一步：换下来的那份还没改回「上一个版本」的名字
+        if ((Test-Path -LiteralPath "$APP_DIR.rollback") -and -not (Test-Path -LiteralPath "$APP_DIR.prev")) { [void](move_dir "$APP_DIR.rollback" "$APP_DIR.prev") }
+        return
+    }
+    foreach ($d in @("$APP_DIR.broken", "$APP_DIR.rollback", "$APP_DIR.prev")) {
+        if (Test-Path -LiteralPath "$d\server.js") { [void](move_dir $d $APP_DIR); return }
+    }
+}
+
+# 更新要同时放下新旧两份程序。提前说，比下载到一半失败好
+function need_space {
+    detect_free
+    if ($FREE_MB -lt 1000) {
+        die "硬盘空间不够，至少需要 1 GB，现在只剩 ${FREE_MB} MB。清出一些空间再来，酒馆和聊天记录都没有动。" "Not enough disk space: need 1 GB, have $FREE_MB MB. Free some up and try again; nothing was changed."
+    }
+}
+
+# install_st [force] [-Backup]：装最新版酒馆；已经是最新版而且文件完整就跳过。
+# -Backup：真的要换版本时，先备份一次聊天记录
+function install_st([string]$mode = '', [switch]$Backup) {
     step '下载酒馆 SillyTavern' 'Downloading SillyTavern'
     npm_env
+    restore_app
+    rescue_addons
     $meta = st_latest_meta
     if (-not $meta) { die '查不到酒馆的最新版本，网络可能不稳定，请稍后重试。' 'Could not look up the latest SillyTavern version.' }
     $ver = $meta.Version
@@ -748,17 +974,28 @@ function install_st([string]$mode = '') {
         return
     }
     if ($cur) { info "当前版本 $cur → 最新版本 $ver" "Current $cur → latest $ver" }
+    need_space
 
     $new = "$APP_DIR.new"
     $tmp = new_tmp
+    # 真的有新版本要换才备份：不然多点几次「检查更新」，5 份自动备份就全变成今天的了
+    if ($Backup) {
+        info '更新前先自动备份' 'Backing up before updating'
+        $f = do_backup 'auto'
+        if ($f) { ok $f } else { warn '备份失败，继续更新（聊天记录不会被更新动到）' 'Backup failed; continuing (updating does not touch your chats)' }
+    }
     info "下载酒馆 ${ver}（约 40 MB）" "Downloading SillyTavern $ver (~40 MB)"
     # 两个源的包是同一个文件，完整性校验值一样
-    if (-not (fetch "$tmp\st.tgz" @($meta.Url, "$NPM_FALLBACK/sillytavern/-/sillytavern-$ver.tgz"))) {
-        die '酒馆下载失败，请检查网络后重试。' 'SillyTavern download failed.'
+    $got = $false
+    $bad = $false
+    foreach ($u in @($meta.Url, "$NPM_FALLBACK/sillytavern/-/sillytavern-$ver.tgz")) {
+        if (-not (fetch "$tmp\st.tgz" @($u))) { continue }
+        if (verify_integrity "$tmp\st.tgz" $meta.Sri) { $got = $true; break }
+        $bad = $true
+        warn '校验不通过，换一个下载源' 'Checksum mismatch, trying another mirror'
     }
-    if (-not (verify_integrity "$tmp\st.tgz" $meta.Sri)) {
-        die '酒馆安装包校验不通过（文件可能下坏了），请重试。' 'SillyTavern package checksum mismatch.'
-    }
+    if (-not $got -and $bad) { die '酒馆安装包校验不通过（文件可能下坏了），请重试。' 'SillyTavern package checksum mismatch.' }
+    if (-not $got) { die '酒馆下载失败，请检查网络后重试。' 'SillyTavern download failed.' }
 
     remove_dir $new
     if (-not (extract_tgz "$tmp\st.tgz" $new 1)) { die '酒馆解压失败。' 'Failed to unpack SillyTavern.' }
@@ -802,26 +1039,41 @@ function install_st([string]$mode = '') {
     remove_dir "$EST_HOME\runtime\npm-cache"
     remove_dir $tmp
 
-    # 换上新版本；旧版本留一份，新版本出问题时可以退回
-    remove_dir "$APP_DIR.prev"
-    if ((Test-Path -LiteralPath $APP_DIR) -and -not (move_dir $APP_DIR "$APP_DIR.prev")) {
+    if ((Test-Path -LiteralPath $APP_DIR) -and -not (keep_addons $APP_DIR $new)) {
+        die '你装的扩展复制不过去，硬盘可能满了。酒馆还是原来的版本，没有动。' 'Could not carry your extensions over; the disk may be full. SillyTavern was left as it was.'
+    }
+
+    # 换上新版本；旧版本留一份，新版本出问题时可以退回。
+    # 重装同一个版本、修复坏掉的程序时，换下来的那份没有用，原来的「上一个版本」要留着
+    $old = "$APP_DIR.prev"
+    if (-not $cur -or $cur -eq $ver -or $mode -eq 'force') { $old = "$APP_DIR.broken" }
+    # 上次没删干净的也清掉：只剩半份的 .broken 不能在断电后被当成好的放回来
+    foreach ($d in @("$APP_DIR.broken", "$APP_DIR.rollback", $old)) { remove_dir $d }
+    if ((Test-Path -LiteralPath $APP_DIR) -and -not (move_dir $APP_DIR $old)) {
         die '旧版本的酒馆文件被占用，换不了。请关掉所有酒馆窗口后重试。' 'The old SillyTavern folder is in use; close SillyTavern and try again.'
     }
-    if (-not (move_dir $new $APP_DIR)) { die '新版本的酒馆放不进去。' 'Could not move the new SillyTavern into place.' }
+    if (-not (move_dir $new $APP_DIR)) {
+        if (Test-Path -LiteralPath $old) { [void](move_dir $old $APP_DIR) }
+        die '换不上新版本，已经放回原来的版本。' 'Could not swap in the new version; put the old one back.'
+    }
+    state_set 'ADDONS' $ver
+    remove_dir "$APP_DIR.broken"
     ok "酒馆 $ver 安装完成" "SillyTavern $ver installed"
 }
 
 # ------------------------------------------------------------- 配置 ---
 
 # 酒馆默认的 DEBUG 级别会把发给 AI 的完整聊天内容写进运行记录，而诊断报告带着运行记录的末尾。
-# 改成 INFO。v0.1.0 留下的旧记录里可能有聊天内容，趁改配置时一起删掉。
+# INFO 也不行：AI Horde、NovelAI 的回复、语音转出来的文字、图片描述都是 INFO。所以改成 WARN。
+# 启动时那几行（版本、网址）不受级别影响，照样看得到。
+# 旧记录里可能有聊天内容，趁改配置时一起删掉。
 # 启动时也要跑：旧工具箱自更新后，那一次更新走的还是旧代码
 function quiet_logs {
     if (-not (Test-Path -LiteralPath $CONFIG)) { return }
     $text = [IO.File]::ReadAllText($CONFIG)
-    if ($text -notmatch '(?m)^  minLogLevel: 0') { return }
-    [IO.File]::WriteAllText($CONFIG, ($text -replace '(?m)^  minLogLevel: 0', '  minLogLevel: 1'), $UTF8)
-    Remove-Item -Path "$LOG_DIR\st-*.log" -Force -ErrorAction SilentlyContinue
+    if ($text -notmatch '(?m)^  minLogLevel: [01]') { return }
+    [IO.File]::WriteAllText($CONFIG, ($text -replace '(?m)^  minLogLevel: [01]', '  minLogLevel: 2'), $UTF8)
+    Get-ChildItem -LiteralPath $LOG_DIR -Filter 'st-*.log' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
 function write_config {
@@ -918,21 +1170,32 @@ function describe_data([string]$dir) {
     t "$chars 个角色、$chats 段聊天" "$chars characters, $chats chats"
 }
 
+# 导入会盖掉同名的文件，所以现在的数据没备份成功就不能往下走
 function import_data([string]$src, [string]$label = '') {
+    $saved = ''
     if (Test-Path -LiteralPath "$DATA_DIR\default-user") {
         info '先把现在的数据备份一下' 'Backing up current data first'
-        [void](do_backup 'auto')
+        $saved = do_backup 'before'
+        if (-not $saved -or $BACKUP_SKIPPED -gt 0) {
+            die '现在的数据备份不了（硬盘可能满了，或者有文件正被占用），所以没有动它。关掉酒馆、清出一些空间再试。' 'Could not back up your current data (the disk may be full, or files are in use), so nothing was changed. Close SillyTavern, free up some space and try again.'
+        }
     }
     ensure_dir $DATA_DIR
-    # robocopy 合并复制，原文件不动；中文文件名、长路径都没问题。返回值 8 以上才是出错
-    & robocopy.exe $src $DATA_DIR /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) { return $false }
+    if (-not (copy_dir $src $DATA_DIR)) {
+        if ($saved) { die "没有复制完，硬盘可能满了。导入之前的数据备份在 $saved" "The copy did not finish; the disk may be full. Your data from before is in $saved" }
+        # 第一次安装时导入失败，不拦着安装：原来的文件还在，以后可以在工具箱里再导入
+        warn '没有复制完，硬盘可能满了。原来的文件没动，清出空间后可以在工具箱里选 5 再导入一次。' 'The copy did not finish; the disk may be full. The originals are untouched; free up space and choose 5 in the toolbox to try again.'
+        return
+    }
+    # 挨个试着恢复几份备份时，最早那份「恢复前」里才是今天的聊天，不能被后面的挤掉
+    foreach ($type in 'zip', 'tar.gz') { prune $BACKUP_DIR "before-*.$type" 3 14 }
     if (-not $label) { $label = tilde $src }
     ok "已导入：$label" "Imported: $label"
-    $true
 }
 
 function offer_import([string]$mode = '') {
+    # 酒馆开着的时候导入，网页一保存设置就会把刚导入的盖掉
+    if (st_is_running) { die '请先关掉酒馆再导入。' 'Close SillyTavern first.' }
     $list = @(find_old_data)
     if ($list.Count -eq 0) {
         if ($mode -eq 'menu') { info '没有找到别的酒馆数据。' 'No other SillyTavern data found.' }
@@ -950,7 +1213,10 @@ function offer_import([string]$mode = '') {
     }
     $n = read_number '要导入哪一个？输入编号，直接回车跳过：' 'Import which one? Enter a number, or press Enter to skip:'
     if ($n -lt 1 -or $n -gt $list.Count) { info '跳过导入' 'Skipped'; return }
-    if (-not (import_data $list[$n - 1])) { err '导入失败。' 'Import failed.' }
+    $mine = -not $LOCK_HANDLE
+    lock
+    import_data $list[$n - 1]
+    if ($mine) { unlock }
 }
 
 # --------------------------------------------------------- 快捷方式 ---
@@ -968,7 +1234,8 @@ function script_ok([string]$file) {
         $tokens = $null
         $errors = $null
         [void][Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors)
-        (@($errors).Count -eq 0) -and [bool](script_version $file)
+        # 最后一行也要在：正好断在两个函数中间的半个文件，语法上是对的
+        (@($errors).Count -eq 0) -and [bool](script_version $file) -and [IO.File]::ReadAllText($file).TrimEnd().EndsWith('# end of easy-st.ps1')
     } catch {
         $false
     }
@@ -979,8 +1246,11 @@ function install_self {
     $me = $SCRIPT_PATH
     if (-not $me -or -not (Test-Path -LiteralPath $me)) { return }
     if ([IO.Path]::GetFullPath($me) -eq [IO.Path]::GetFullPath($SELF)) { return }
+    # 下载缓存可能给一份旧的安装脚本，旧的不能盖掉新的工具箱
+    if ((Test-Path -LiteralPath $SELF) -and (script_ok $SELF) -and (newer (script_version $SELF) $EST_VERSION)) { return }
     if (script_ok $me) {
-        Copy-Item -LiteralPath $me -Destination $SELF -Force
+        Copy-Item -LiteralPath $me -Destination "$SELF.new" -Force
+        [void](replace_file "$SELF.new" $SELF)
         Unblock-File -LiteralPath $SELF -ErrorAction SilentlyContinue
     }
 }
@@ -1034,6 +1304,7 @@ function make_shortcuts {
     if ($onDesktop) {
         ok "桌面上放好了「${startName}」和「${toolsName}」" 'Shortcuts created on the Desktop'
     } else {
+        $script:SHORTCUT_FAILED = $true
         warn "没能在桌面放图标。以后点开始菜单，搜索「${startName}」就能打开。" "Could not add Desktop shortcuts. Search for $startName in the Start menu."
     }
 }
@@ -1057,22 +1328,29 @@ function listeners {
     $rows
 }
 
-# 正在运行的「这一份」酒馆的端口。别的酒馆（比如用户自己另装的一份）占着端口不算：
-# 看监听端口的进程命令行里是不是我们的 app\server.js
-function st_running_port {
-    if (-not (Test-Path -LiteralPath $APP_DIR)) { return '' }
+# 正在运行的「这一份」酒馆的进程号。别的酒馆（比如用户自己另装的一份）不算：
+# 看 node 的命令行里是不是我们的 app\server.js。刚启动、还没开始监听端口的也算
+function st_pids {
     $want = "$APP_DIR\server.js"
-    $mine = @(listeners | Where-Object { $_.Port -ge $PORT_FIRST -and $_.Port -le $PORT_LAST } | Sort-Object Port)
-    foreach ($l in $mine) {
-        $cmdline = ''
-        try { $cmdline = [string](Get-CimInstance Win32_Process -Filter "ProcessId=$($l.Owner)" -ErrorAction Stop).CommandLine } catch {}
-        if ($cmdline) {
-            if ($cmdline.IndexOf($want, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return [string]$l.Port }
-        } else {
-            try { if ((Get-Process -Id $l.Owner -ErrorAction Stop).Path -eq $NODE) { return [string]$l.Port } } catch {}
+    try {
+        foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop)) {
+            if (([string]$p.CommandLine).IndexOf($want, [StringComparison]::OrdinalIgnoreCase) -ge 0) { [int]$p.ProcessId }
+        }
+    } catch {
+        foreach ($p in @(Get-Process -Name node -ErrorAction SilentlyContinue)) {
+            try { if ($p.Path -eq $NODE) { [int]$p.Id } } catch {}
         }
     }
-    ''
+}
+# 启动窗口刚打开、还没轮到 node 的那几秒也算：它一直占着 .running
+function st_is_running { (@(st_pids).Count -gt 0) -or (held_elsewhere "$EST_HOME\.running") }
+
+function st_running_port {
+    $ids = @(st_pids)
+    if ($ids.Count -eq 0) { return '' }
+    $ports = @(listeners | Where-Object { $ids -contains $_.Owner } | ForEach-Object { $_.Port } | Sort-Object)
+    foreach ($p in $ports) { if ($p -ge $PORT_FIRST -and $p -le $PORT_LAST) { return [string]$p } }
+    if ($ports.Count -gt 0) { [string]$ports[0] } else { '' }
 }
 
 # 光看有没有人监听不够：Hyper-V / WSL 会整段保留端口（常见 7900～8000），
@@ -1095,6 +1373,8 @@ function free_port {
 
 function cmd_start {
     set_title '酒馆 SillyTavern（用的时候别关这个窗口）' 'SillyTavern (keep this window open)'
+    if (lock_taken) { die '另一个窗口正在安装或更新，等它跑完再启动。' 'Another window is installing or updating. Start SillyTavern once it finishes.' }
+    restore_app
     if (-not (is_installed)) { die '酒馆还没装好，请重新运行安装命令。' 'SillyTavern is not installed yet.' }
 
     $port = st_running_port
@@ -1104,12 +1384,21 @@ function cmd_start {
         Start-Sleep -Seconds 3
         exit 0
     }
+    # 图标连点了两次：第一个窗口还在准备，再开一份的话两份会抢着写同一份聊天记录
+    $running = $null
+    try { $running = open_alone "$EST_HOME\.running" } catch {}
+    if (-not $running -and (Test-Path -LiteralPath "$EST_HOME\.running")) {
+        ok '酒馆正在另一个窗口里启动，好了会自动打开浏览器。这个窗口可以关掉。' 'SillyTavern is starting in another window and will open your browser by itself. You can close this one.'
+        Start-Sleep -Seconds 3
+        exit 0
+    }
     $port = free_port
     if (-not $port) {
         die "端口 ${PORT_FIRST}～$PORT_LAST 都被占用了，重启电脑后再试。" "Ports $PORT_FIRST-$PORT_LAST are all busy. Restart your PC and try again."
     }
     if ($port -ne [string]$PORT_FIRST) { warn "$PORT_FIRST 端口被别的程序占了，这次用 $port" "Port $PORT_FIRST is busy, using $port" }
     quiet_logs
+    rescue_addons
 
     $extra = @()
     detect_proxy
@@ -1150,13 +1439,14 @@ function cmd_start {
     try {
         # 用 app\server.js 的完整路径启动，st_running_port 靠它认出「这一份」酒馆
         & $NODE "$APP_DIR\server.js" --configPath $CONFIG --dataRoot $DATA_DIR --port $port @extra 2>&1 | ForEach-Object {
-            $line = "$_"
+            $line = redact "$_"
             Write-Host $line
             $writer.WriteLine($line)
         }
         $code = $LASTEXITCODE
     } finally {
         $writer.Close()
+        if ($running) { $running.Dispose() }
     }
 
     Write-Host ''
@@ -1188,13 +1478,12 @@ function offer_repair([string]$log) {
 function cmd_repair {
     # 启动失败后走到这里时，当前文件夹还是 app；Windows 上被占着的文件夹改不了名
     Set-Location -LiteralPath $EST_HOME
+    if (st_is_running) { die '请先关掉酒馆再修复。' 'Close SillyTavern first.' }
     detect_system
     lock
     choose_sources
     install_node
     install_st 'force'
-    # 换下来的那份是坏的，不能留着当「上一个版本」让人退回去
-    remove_dir "$APP_DIR.prev"
     write_config
     remove_dir $TMP_ROOT
     unlock
@@ -1218,11 +1507,20 @@ function zip_data([string]$zipPath) {
             $skip = $false
             foreach ($e in $exclude) { if ($rel.StartsWith($e, [StringComparison]::OrdinalIgnoreCase)) { $skip = $true } }
             if ($skip) { continue }
+            # 酒馆开着时备份很常见：别的程序正在写的文件也照样读
+            $in = $null
             try {
-                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file, $rel.Replace('\', '/'), [IO.Compression.CompressionLevel]::Fastest)
+                $in = New-Object IO.FileStream($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]'ReadWrite, Delete'))
+                $entry = $zip.CreateEntry($rel.Replace('\', '/'), [IO.Compression.CompressionLevel]::Fastest)
+                try { $entry.LastWriteTime = [IO.File]::GetLastWriteTime($file) } catch {}
             } catch {
+                if ($in) { $in.Dispose() }
                 $skipped++
+                continue
             }
+            # 写到一半出错（硬盘满了）不能算「跳过一个文件」，要让整个备份失败
+            $out = $entry.Open()
+            try { $in.CopyTo($out) } finally { $out.Dispose(); $in.Dispose() }
         }
     } finally {
         $zip.Dispose()
@@ -1230,50 +1528,77 @@ function zip_data([string]$zipPath) {
     $skipped
 }
 
-# do_backup [auto|manual|final]：打包到 backups\，返回文件路径；自动备份只留最近 5 份
+# 路径超过 260 个字符的文件，5.1 底下的 .NET 打不开（角色名很长时就会：聊天记录的路径里它要出现两次）。
+# 这时改用 npm 自带的 tar 库打成 .tar.gz，恢复时两种都认。有一个文件没打进去就算失败
+$TAR_JS = 'let bad=0;require(process.argv[1]).c({file:process.argv[2],cwd:process.argv[3],gzip:{level:1},portable:true,sync:true,' +
+    'filter:p=>!/^data.(_cache|_webpack|_uploads)([^a-z]|$)/.test(p),onwarn:()=>{bad=1}},process.argv.slice(4));process.exit(bad)'
+function tar_data([string]$file) {
+    $lib = "$NODE_DIR\node_modules\npm\node_modules\tar"
+    if (-not (Test-Path -LiteralPath $NODE) -or -not (Test-Path -LiteralPath $lib)) { return $false }
+    $items = @('data')
+    if (Test-Path -LiteralPath $CONFIG) { $items += 'config.yaml' }
+    & $NODE -e $TAR_JS $lib $file $EST_HOME @items 2>&1 | Out-Null
+    ($LASTEXITCODE -eq 0) -and (Test-Path -LiteralPath $file)
+}
+
+# do_backup [类型]：打包到 backups\，返回文件路径；没备份上的文件数记在 $BACKUP_SKIPPED 里。
+# auto 是更新前的，只留最近 5 份；before 是恢复、导入之前的，单独算，
+# 不然挨个试着恢复时，会把正要恢复的那份旧备份挤掉
 function do_backup([string]$kind = 'manual') {
+    $script:BACKUP_SKIPPED = 0
     if (-not (Test-Path -LiteralPath $DATA_DIR)) { return $null }
-    ensure_dir $BACKUP_DIR
-    $f = "$BACKUP_DIR\$kind-$(stamp).zip"
+    $base = "$BACKUP_DIR\$kind-$(stamp)"
+    $f = "$base.zip"
+    # 做完了才改成正式的名字：备份到一半窗口被关掉，不会留下一个看着正常、其实不全的备份
+    $made = $false
     try {
-        $skipped = zip_data $f
-        if ($skipped -gt 0) { warn "有 $skipped 个文件正被占用，没备份上" "$skipped file(s) were in use and skipped" }
-    } catch {
-        Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
-        return $null
+        ensure_dir $BACKUP_DIR
+        $script:BACKUP_SKIPPED = zip_data "$f.part"
+        $made = $true
+    } catch {}
+    if ((-not $made -or $BACKUP_SKIPPED -gt 0) -and (tar_data "$base.tar.gz.part")) {
+        Remove-Item -LiteralPath "$f.part" -Force -ErrorAction SilentlyContinue
+        $f = "$base.tar.gz"
+        $made = $true
+        $script:BACKUP_SKIPPED = 0
     }
-    prune $BACKUP_DIR 'auto-*.zip' 5
+    if ($made) { try { [IO.File]::Move("$f.part", $f) } catch { $made = $false } }
+    foreach ($type in 'zip', 'tar.gz') { Remove-Item -LiteralPath "$base.$type.part" -Force -ErrorAction SilentlyContinue }
+    if (-not $made) { return $null }
+    if ($BACKUP_SKIPPED -gt 0) { warn "有 $BACKUP_SKIPPED 个文件正被占用，没备份上" "$BACKUP_SKIPPED file(s) were in use and skipped" }
+    foreach ($type in 'zip', 'tar.gz') { prune $BACKUP_DIR "auto-*.$type" 5 }
     $f
 }
 
 function cmd_backup {
     step '备份聊天记录和设置' 'Backing up your data'
+    lock
     $f = do_backup 'manual'
-    if (-not $f) { die '备份失败。' 'Backup failed.' }
+    if (-not $f) { die '备份失败，硬盘可能满了。清出一些空间再试。' 'Backup failed; the disk may be full. Free up some space and try again.' }
+    unlock
     ok "备份好了：${f}（$(size_text $f)）" "Backup saved: $f ($(size_text $f))"
     warn '备份里有你的聊天记录和 API 密钥，只拷给自己，别发给别人。' 'This backup contains your chats and API keys. Keep it to yourself.'
-    Start-Process explorer.exe -ArgumentList "/select,`"$f`""
+    if ($env:EST_NO_BROWSER -ne '1') { Start-Process explorer.exe -ArgumentList "/select,`"$f`"" }
 }
 
 function backup_list {
     $items = @()
-    $items += @(Get-ChildItem -Path "$BACKUP_DIR\*" -Include '*.zip', '*.tar.gz' -File -ErrorAction SilentlyContinue)
+    $items += @(Get-ChildItem -LiteralPath $BACKUP_DIR -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*.zip' -or $_.Name -like '*.tar.gz' })
     $downloads = [string](regval 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders' '{374DE290-123F-4565-9164-39C4925E467B}')
     if (-not $downloads) { $downloads = "$env:USERPROFILE\Downloads" }
     # 桌面和下载文件夹（微信、浏览器存的文件常在这里）只认备份的文件名。
     # Mac 版做的 .tar.gz 备份也认，换电脑时直接拷过来就能恢复
-    $names = @()
-    foreach ($p in @('酒馆数据备份', 'SillyTavern-backup', 'manual', 'auto', 'final')) { $names += "$p-*.zip"; $names += "$p-*.tar.gz" }
-    foreach ($d in @($EST_DESKTOP, $downloads)) {
+    $backup = '^(酒馆数据备份|SillyTavern-backup|manual|auto|before|final)-.*\.(zip|tar\.gz)$'
+    foreach ($d in @($EST_DESKTOP, $downloads, $env:USERPROFILE)) {
         if ($d -and (Test-Path -LiteralPath $d)) {
-            $items += @(Get-ChildItem -Path "$d\*" -Include $names -File -ErrorAction SilentlyContinue)
+            $items += @(Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $backup })
         }
     }
     $items | Sort-Object LastWriteTime -Descending
 }
 
 function cmd_restore {
-    if (st_running_port) { die '请先关掉酒馆再恢复。' 'Close SillyTavern first.' }
+    if (st_is_running) { die '请先关掉酒馆再恢复。' 'Close SillyTavern first.' }
     $list = @(backup_list)
     if ($list.Count -eq 0) { info '还没有备份。' 'No backups yet.'; return }
     step '选一个备份恢复（越靠上越新）' 'Pick a backup to restore (newest first)'
@@ -1285,45 +1610,49 @@ function cmd_restore {
     $n = read_number '输入编号，直接回车取消：' 'Enter a number, or press Enter to cancel:'
     if ($n -lt 1 -or $n -gt $list.Count) { return }
     $f = $list[$n - 1]
-    $tmp = new_tmp
+    lock
+    # 名字越短越好：聊天记录的文件名很长，解压的地方再深一点就超过 Windows 的路径长度了
+    $tmp = "$EST_HOME\.r"
     if ($f.Name -like '*.zip') { $okx = unzip $f.FullName $tmp } else { $okx = extract_tgz $f.FullName $tmp 0 }
     if (-not $okx -or -not (Test-Path -LiteralPath "$tmp\data")) {
-        remove_dir $tmp
-        die '这个备份文件打不开。' 'Cannot read this backup.'
+        die '这个备份打不开或者不完整（可能没传完），也可能是硬盘满了。现在的数据没有动。重新拷一次再试。' 'This backup cannot be read or is incomplete (a cut-off copy?), or the disk is full. Your current data was not touched. Copy it over again and retry.'
     }
+    # 0.4.0 以前在 Mac 上做的备份里夹着「._名字」的附加信息文件，不是真的角色卡和聊天
+    Get-ChildItem -LiteralPath "$tmp\data" -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name.StartsWith('._') } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
     # 恢复前 import_data 会先把现在的数据再备份一份，恢复错了还能回来
-    if (-not (import_data "$tmp\data" $f.Name)) { err '恢复失败。' 'Restore failed.' }
+    import_data "$tmp\data" $f.Name
     remove_dir $tmp
+    unlock
 }
 
 # ------------------------------------------------------------- 更新 ---
 
 function self_update {
-    $tmp = new_tmp
-    if (fetch "$tmp\easy-st.ps1" (gh_urls $EST_REPO $EST_BRANCH 'windows/easy-st.ps1') -Quiet) {
-        $newVer = script_version "$tmp\easy-st.ps1"
+    $new = "$SELF.new"
+    if (fetch $new (gh_urls $EST_REPO $EST_BRANCH 'windows/easy-st.ps1') -Quiet) {
+        $newVer = script_version $new
         # 只往新版本走：jsDelivr 发版后几个小时内还可能给旧文件。
-        # 先检查能不能解析，下坏了或者被网页替换了都不会覆盖
-        if ($newVer -and ([version]$newVer -gt [version]$EST_VERSION) -and (script_ok "$tmp\easy-st.ps1")) {
-            Copy-Item -LiteralPath "$tmp\easy-st.ps1" -Destination $SELF -Force
+        # 先检查能不能解析、有没有下完，下坏了或者被网页替换了都不会覆盖
+        # 新文件就放在旁边，换上只是改名，断电也不会留下半个工具箱
+        if ((newer $newVer $EST_VERSION) -and (script_ok $new) -and (replace_file $new $SELF)) {
             ok "工具箱已更新到 ${newVer}。关掉工具箱再打开，才能看到新功能。" "Toolbox updated to $newVer. Close the toolbox and open it again to see what is new."
         }
     }
-    remove_dir $tmp
+    if (Test-Path -LiteralPath $SELF) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue }
 }
 
 function cmd_update {
     if (-not (is_installed)) { die '酒馆还没装好，请重新运行安装命令。' 'SillyTavern is not installed yet.' }
-    if (st_running_port) { die '酒馆正在运行。请先关掉酒馆的黑色窗口，再来更新。' 'SillyTavern is running. Close it first.' }
+    if (st_is_running) { die '酒馆正在运行。请先关掉酒馆的黑色窗口，再来更新。' 'SillyTavern is running. Close it first.' }
     detect_system
     lock
     choose_sources
+    # 粘贴安装命令进来的，跑的是刚下载的新脚本，装好的那份可能还是旧的
+    install_self
     self_update
-    step '更新前先自动备份' 'Backing up before updating'
-    $f = do_backup 'auto'
-    if ($f) { ok $f } else { warn '备份失败，继续更新（聊天记录不会被更新动到）' 'Backup failed; continuing' }
     install_node
-    install_st
+    install_st -Backup
     write_config
     seed_tokenizers
     bundle_cardsmith
@@ -1336,17 +1665,24 @@ function cmd_update {
 
 function cmd_rollback {
     if (-not (Test-Path -LiteralPath "$APP_DIR.prev")) { die '没有可以退回的旧版本。' 'No previous version to roll back to.' }
-    if (st_running_port) { die '请先关掉酒馆再退回。' 'Close SillyTavern first.' }
+    if (st_is_running) { die '请先关掉酒馆再退回。' 'Close SillyTavern first.' }
     $cur = st_version
     $prev = st_version "$APP_DIR.prev"
     if (-not (ask "从 $cur 退回到 ${prev}？" "Roll back from $cur to ${prev}?" 'y')) { return }
+    lock
+    # 更新以后新装的扩展也带过去
+    if (-not (keep_addons $APP_DIR "$APP_DIR.prev")) {
+        die '你装的扩展复制不过去，硬盘可能满了。版本没有变。' 'Could not carry your extensions over; the disk may be full. The version was not changed.'
+    }
     remove_dir "$APP_DIR.rollback"
-    if (-not (move_dir $APP_DIR "$APP_DIR.rollback")) { die '酒馆文件被占用，退不回去。' 'SillyTavern files are in use.' }
+    if (-not (move_dir $APP_DIR "$APP_DIR.rollback")) { die '酒馆文件被占用，退不回去，版本没有变。' 'SillyTavern files are in use; the version was not changed.' }
     if (-not (move_dir "$APP_DIR.prev" $APP_DIR)) {
         [void](move_dir "$APP_DIR.rollback" $APP_DIR)
-        die '退回失败。' 'Rollback failed.'
+        die '退回失败，版本没有变。' 'Could not roll back; the version was not changed.'
     }
     [void](move_dir "$APP_DIR.rollback" "$APP_DIR.prev")
+    state_set 'ADDONS' (st_version)
+    unlock
     ok "已退回到 $prev" "Rolled back to $prev"
 }
 
@@ -1400,14 +1736,15 @@ function cmd_doctor {
     if ((Test-Path -LiteralPath $CONFIG) -and (Test-Path -LiteralPath "$APP_DIR\default\config.yaml")) {
         $def = @{}
         foreach ($line in [IO.File]::ReadAllLines("$APP_DIR\default\config.yaml")) { $def[$line] = 1 }
-        $diff = @([IO.File]::ReadAllLines($CONFIG) | Where-Object { -not $def.ContainsKey($_) -and $_ -notmatch 'pass|token|secret|key' })
+        $diff = @([IO.File]::ReadAllLines($CONFIG) | Where-Object { -not $def.ContainsKey($_) -and $_ -notmatch 'pass|token|secret|key|username' })
         foreach ($line in ($diff | Select-Object -First 30)) { $out.Add("> $line") }
     }
     $out.Add('--- last log')
     $last = Get-ChildItem -LiteralPath $LOG_DIR -Filter 'st-*.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($last) {
-        foreach ($line in @(Get-Content -LiteralPath $last.FullName -Tail 80 -Encoding UTF8)) { $out.Add((tilde $line)) }
+        foreach ($line in @(scrub_log @(Get-Content -LiteralPath $last.FullName -Tail 80 -Encoding UTF8))) { $out.Add((tilde $line)) }
     }
+    $lines = [string[]]@($out | ForEach-Object { redact $_ })
     # 桌面可能写不进去（比如 Defender 的「受控制文件夹访问」），写不进去就换地方。
     # 带 BOM，老版本的记事本才认得出是 UTF-8
     $name = "$(t '酒馆诊断报告' 'SillyTavern-diagnostics')-$(stamp).txt"
@@ -1415,44 +1752,68 @@ function cmd_doctor {
     foreach ($dir in @($EST_DESKTOP, $EST_HOME, $env:USERPROFILE)) {
         if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { continue }
         try {
-            [IO.File]::WriteAllLines("$dir\$name", [string[]]$out, $UTF8BOM)
+            [IO.File]::WriteAllLines("$dir\$name", $lines, $UTF8BOM)
             $report = "$dir\$name"
             break
         } catch {}
     }
     if (-not $report) { die '找不到能写报告的文件夹。' 'No writable folder for the report.' }
     ok "报告在：$report" "Report saved: $report"
-    info '报告里没有你的 API 密钥和聊天内容，可以放心发给别人。' 'The report contains no API keys or chats.'
-    Start-Process notepad.exe -ArgumentList "`"$report`""
+    info '密钥、代理密码和聊天内容都已经去掉了，可以发给帮你的人。发之前也可以自己看一眼。' 'API keys, proxy passwords and chats have been taken out, so you can share it. Feel free to read it first.'
+    if ($env:EST_NO_BROWSER -ne '1') { Start-Process notepad.exe -ArgumentList "`"$report`"" }
 }
 
 # ------------------------------------------------------------- 卸载 ---
 
+# 能打开、里面真的有东西，才算一份好的备份
+function backup_ok([string]$file) {
+    if ($file -like '*.tar.gz') {
+        & $NODE -e 'let n=0,bad=0;require(process.argv[1]).t({file:process.argv[2],sync:true,onentry:()=>{n++},onwarn:()=>{bad=1}});process.exit(n&&!bad?0:1)' "$NODE_DIR\node_modules\npm\node_modules\tar" $file 2>&1 | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    }
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $z = [IO.Compression.ZipFile]::OpenRead($file)
+        try { $z.Entries.Count -gt 0 } finally { $z.Dispose() }
+    } catch { $false }
+}
+
 function cmd_uninstall {
-    if (-not (Test-Path -LiteralPath $MARKER)) {
+    if (-not (Test-Path -LiteralPath $MARKER) -or -not (safe_home)) {
         die "$EST_HOME 不是 Easy SillyTavern 的安装目录，不敢删。" "$EST_HOME does not look like an Easy SillyTavern install; refusing to delete it."
     }
-    if (st_running_port) { die '请先关掉酒馆再卸载。' 'Close SillyTavern first.' }
+    if (st_is_running) { die '请先关掉酒馆再卸载。' 'Close SillyTavern first.' }
     step '卸载酒馆' 'Uninstall'
     if ((Test-Path -LiteralPath "$DATA_DIR\default-user") -and
         (ask '先把聊天记录和角色卡备份到桌面吗？（强烈建议）' 'Save your chats and characters to the Desktop first? (recommended)' 'y')) {
         $keep = do_backup 'final'
-        if (-not $keep) { die '备份失败，没有卸载。' 'Backup failed; nothing was removed.' }
-        if ($EST_DESKTOP -and (Test-Path -LiteralPath $EST_DESKTOP)) {
-            $dest = "$EST_DESKTOP\$(t '酒馆数据备份' 'SillyTavern-backup')-$(stamp).zip"
-            try { Move-Item -LiteralPath $keep -Destination $dest -ErrorAction Stop; $keep = $dest } catch {}
+        if (-not $keep -or $BACKUP_SKIPPED -gt 0 -or -not (backup_ok $keep)) { die '备份不完整，没有卸载。关掉占用着数据文件夹的程序再试。' 'The backup is incomplete, so nothing was removed. Close the programs that use the data folder and try again.' }
+        $ext = if ($keep -like '*.tar.gz') { 'tar.gz' } else { 'zip' }
+        # 备份绝不能留在马上要删的文件夹里。桌面放不了就放用户文件夹
+        foreach ($dir in @($EST_DESKTOP, $env:USERPROFILE)) {
+            if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { continue }
+            $dest = "$dir\$(t '酒馆数据备份' 'SillyTavern-backup')-$(stamp).$ext"
+            try { Move-Item -LiteralPath $keep -Destination $dest -ErrorAction Stop; $keep = $dest; break } catch {}
         }
         if ($keep.StartsWith("$EST_HOME\", [StringComparison]::OrdinalIgnoreCase)) {
-            die "备份没法放到桌面（${keep}），为了安全没有卸载。" "Could not move the backup to the Desktop; nothing was removed."
+            die "备份没地方放（还在 ${keep}），为了安全没有卸载。" "There is nowhere to put the backup (it is still at $keep); nothing was removed."
         }
         ok "备份在：$keep" "Backup: $keep"
     }
+    $olds = @(Get-ChildItem -LiteralPath $BACKUP_DIR -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(zip|tar\.gz)$' }).Count
+    if ($olds -gt 0) {
+        warn "以前做的 $olds 份备份也在这个文件夹里，会一起删掉。想留着就先回答 n，去 $BACKUP_DIR 拷出来。" "This folder also holds $olds earlier backups, which will be deleted too. To keep them, answer n and copy them from $BACKUP_DIR first."
+    }
     if (-not (ask "确定删除 $EST_HOME 吗？" "Delete ${EST_HOME}?" 'n')) { info '已取消' 'Cancelled'; return }
+    lock
+    unlock
     $s = state_get 'SHORTCUTS'
     foreach ($lnk in $s.Split('|')) {
         if ($lnk) { Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue }
     }
     Set-Location -LiteralPath $env:USERPROFILE
+    # Set-Location 只改 PowerShell 自己的，进程的当前文件夹还占着安装文件夹（快捷方式就是从那里启动的）
+    [Environment]::CurrentDirectory = $env:USERPROFILE
     # 先趁 node 还在，用它删 app 这些路径很深的文件夹，最后再删 node 自己
     foreach ($child in @(Get-ChildItem -LiteralPath $EST_HOME -Force -ErrorAction SilentlyContinue)) {
         if ($child.Name -eq 'runtime') { continue }
@@ -1460,6 +1821,8 @@ function cmd_uninstall {
     }
     remove_dir $EST_HOME
     if (Test-Path -LiteralPath $EST_HOME) {
+        # 标记放回去：不然以后重装时，会以为这是别人的文件夹，不肯装
+        try { [IO.File]::WriteAllText($MARKER, '') } catch {}
         warn "有些文件没删掉，可以重启电脑后手动删除：$EST_HOME" "Some files could not be removed: $EST_HOME"
     } else {
         ok '已卸载。' 'Uninstalled.'
@@ -1542,8 +1905,10 @@ function cmd_cardsmith {
         return
     }
     detect_system
+    lock
     choose_sources
     if (-not (get_cardsmith | Select-Object -Last 1)) { die $script:CS_FAIL[0] $script:CS_FAIL[1] }
+    unlock
     info '酒馆开着的话，刷新一下网页。然后点输入框旁边的魔法棒，选「Cardsmith: Story Bible」。' 'If SillyTavern is open, refresh the page. Then click the magic wand next to the message box and choose "Cardsmith: Story Bible".'
 }
 
@@ -1606,6 +1971,22 @@ function cmd_menu {
 
 # ------------------------------------------------------------- 安装 ---
 
+# 安装文件夹以后会被整个删掉（卸载），所以绝不能是盘符、用户文件夹、系统文件夹，或者它们的上一层
+function safe_home {
+    if ($EST_HOME -notmatch '^([A-Za-z]:|\\\\[^\\]+\\[^\\]+)\\.') { return $false }
+    foreach ($p in @($env:USERPROFILE, $env:LOCALAPPDATA, $env:APPDATA, $env:SystemRoot, $env:ProgramFiles, $EST_DESKTOP)) {
+        if ($p -and "$($p.TrimEnd('\'))\".StartsWith("$EST_HOME\", [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    $true
+}
+
+# 这个文件夹里已经有别的东西，而且不是我们装的（以前装到一半的会留下 state.env）
+function foreign_home {
+    if (-not (Test-Path -LiteralPath $EST_HOME) -or @(Get-ChildItem -LiteralPath $EST_HOME -Force -ErrorAction SilentlyContinue).Count -eq 0) { return $false }
+    foreach ($f in @($MARKER, $STATE, "$EST_HOME\.lock")) { if (Test-Path -LiteralPath $f) { return $false } }
+    $true
+}
+
 function cmd_install {
     set_title '安装酒馆 SillyTavern' 'Installing SillyTavern'
     Write-Host ''
@@ -1624,15 +2005,22 @@ function cmd_install {
     if ($ARCH -eq 'x86') {
         warn '32 位系统只能用 Node.js 22，以后可能装不了新版酒馆，建议换 64 位系统。' '32-bit Windows: falling back to Node.js 22.'
     }
-    if ($FREE_MB -lt 1500) {
-        die "硬盘空间不够，至少需要 1.5 GB，现在只剩 ${FREE_MB} MB。" "Not enough disk space: need 1.5 GB, have $FREE_MB MB."
+    if (-not (safe_home) -or (foreign_home)) {
+        err "不能装在 ${EST_HOME}：卸载时会删掉整个文件夹。请把 EST_HOME 设成一个新的、单独的文件夹，要写完整路径。" "Cannot install into ${EST_HOME}: uninstalling deletes the whole folder. Set EST_HOME to a new folder of its own, as a full path."
+        pause
+        exit 1
     }
     if (is_installed) {
         # Windows 上运行中的程序文件删不掉，不先关掉的话换版本会失败
-        if (st_running_port) { die '酒馆正在运行。请先关掉酒馆的黑色窗口，再来安装。' 'SillyTavern is running. Close it first.' }
+        if (st_is_running) { die '酒馆正在运行。请先关掉酒馆的黑色窗口，再来安装。' 'SillyTavern is running. Close it first.' }
         ok "之前已经装过（$(st_version)），这次会检查更新并修复" "Already installed ($(st_version)); updating and repairing"
     }
+    # 先拿锁，顺便清掉上次装到一半留下的，再看空间够不够
     lock
+    detect_free
+    if ($FREE_MB -lt 1500) {
+        die "硬盘空间不够，至少需要 1.5 GB，现在只剩 ${FREE_MB} MB。" "Not enough disk space: need 1.5 GB, have $FREE_MB MB."
+    }
     ok '可以安装' 'Ready to install'
 
     choose_sources
@@ -1648,9 +2036,11 @@ function cmd_install {
     remove_dir $TMP_ROOT
     unlock
 
+    $done = t '  安装完成！以后双击桌面上的「酒馆 SillyTavern」就能用。' '  Done! Double-click "SillyTavern" on your Desktop to start it.'
+    if ($SHORTCUT_FAILED) { $done = t '  安装完成！以后点开始菜单，搜索「酒馆 SillyTavern」就能用。' '  Done! Search for SillyTavern in the Start menu to start it.' }
     Write-Host ''
     Write-Host '  ================================================' -ForegroundColor Green
-    Write-Host "  $(t '  安装完成！以后双击桌面上的「酒馆 SillyTavern」就能用。' '  Done! Double-click "SillyTavern" on your Desktop to start it.')" -ForegroundColor Green
+    Write-Host "  $done" -ForegroundColor Green
     Write-Host '  ================================================' -ForegroundColor Green
     if ($env:EST_NO_START -eq '1') { return }
     if (ask '现在就启动酒馆吗？' 'Start SillyTavern now?' 'y') {
@@ -1668,6 +2058,7 @@ function usage {
 trap {
     err "出了意外的错误：$($_.Exception.Message)" "Unexpected error: $($_.Exception.Message)"
     Write-Host "  $($_.InvocationInfo.PositionMessage)" -ForegroundColor DarkGray
+    if ($LOCK_HANDLE) { try { clean_leftovers } catch {}; unlock }
     help_lines
     pause
     exit 1
@@ -1676,7 +2067,7 @@ trap {
 $cmd = $Command
 if (-not $cmd) {
     # 装到一半被打断的，再运行一次要接着装，不能直接进工具箱（桌面图标还没放呢）
-    if ((setup_done) -and (Test-Path -LiteralPath $SELF)) { $cmd = 'menu' } else { $cmd = 'install' }
+    if ((setup_done) -and (Test-Path -LiteralPath $SELF)) { $cmd = 'menu'; install_self } else { $cmd = 'install' }
 }
 switch ($cmd) {
     'install' { cmd_install }
@@ -1694,3 +2085,5 @@ switch ($cmd) {
     'version' { Write-Output $EST_VERSION }
     default { usage; exit 2 }
 }
+# 最后一行别动：自更新靠它判断文件有没有下完
+# end of easy-st.ps1
