@@ -7,6 +7,13 @@ on:
     - cron: '0 6 * * 1' # every Monday: catches SillyTavern changes that break the extension
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   unit:
     runs-on: ubuntu-latest

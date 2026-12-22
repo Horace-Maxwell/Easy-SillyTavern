@@ -12,6 +12,9 @@ on:
     tags: ['cardsmith-v*']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: cardsmith-mirror
   cancel-in-progress: false
@@ -28,7 +31,8 @@ jobs:
         run: |
           if [ -z "$KEY" ]; then echo "::error::The CARDSMITH_MIRROR_KEY secret is not set."; exit 1; fi
           mkdir -p ~/.ssh && printf '%s\n' "$KEY" > ~/.ssh/mirror && chmod 600 ~/.ssh/mirror
-          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          # GitHub's published key (https://api.github.com/meta), so nobody in between can pose as GitHub
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> ~/.ssh/known_hosts
           export GIT_SSH_COMMAND="ssh -i ~/.ssh/mirror -o IdentitiesOnly=yes"
           remote=git@github.com:Horace-Maxwell/SillyTavern-Cardsmith.git
           sha=$(git subtree split --prefix=cardsmith HEAD)
@@ -39,6 +43,8 @@ jobs:
               # The tag must point at what main already has there, so the release matches the published code.
               git push "$remote" "$sha:refs/heads/main"
               git push "$remote" "$sha:refs/tags/$tag" ;;
-            *)
+            refs/heads/main)
               git push "$remote" "$sha:refs/heads/main" ;;
+            *)
+              echo "::error::Run this on main: another branch would be published to every user."; exit 1 ;;
           esac

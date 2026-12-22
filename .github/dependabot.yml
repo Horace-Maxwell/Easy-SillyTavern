@@ -1,0 +1,16 @@
+# One pull request a month per kind, so updates arrive without filling the list
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    # Outside the root, only the folder itself is searched, so the workflows folder is named in full
+    directories: ['/', '/cardsmith/.github/workflows']
+    schedule: { interval: monthly }
+    groups: { actions: { patterns: ['*'] } }
+  - package-ecosystem: npm
+    directory: /cardsmith
+    schedule: { interval: monthly }
+    groups: { npm: { patterns: ['*'] } }
+  - package-ecosystem: cargo
+    directory: /cardsmith/src-tauri
+    schedule: { interval: monthly }
+    groups: { cargo: { patterns: ['*'] } }

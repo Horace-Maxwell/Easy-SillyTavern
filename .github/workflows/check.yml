@@ -12,6 +12,8 @@ on:
   # 安装器哪天被上游弄坏了，要比用户先知道
   schedule:
     - cron: '0 0 * * 1'
+permissions:
+  contents: read
 concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
@@ -42,7 +44,9 @@ jobs:
       - name: No variable directly followed by non-ASCII (bash 3.2 reads the bytes as part of the name)
         env:
           LC_ALL: C.UTF-8
-        run: "! grep -nP '(?<![\\\\{])\\$[A-Za-z_][A-Za-z0-9_]*[^\\x00-\\x7F]' mac/easy-st.sh tests/smoke.sh windows/easy-st.ps1 tests/smoke.ps1"
+        run: "! grep -nP '(?<![\\\\{])\\$[A-Za-z_][A-Za-z0-9_]*[^\\x00-\\x7F]' mac/easy-st.sh tests/*.sh windows/easy-st.ps1 tests/*.ps1"
+      - name: The Mac script still fits in one argument (the install command passes it to bash -c; Linux stops at 128 KB)
+        run: test "$(wc -c < mac/easy-st.sh)" -lt 120000
 
   mac:
     runs-on: macos-latest
@@ -50,9 +54,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Syntax (macOS bash 3.2)
-        run: /bin/bash -n mac/easy-st.sh && /bin/bash -n tests/smoke.sh
+        run: for f in mac/easy-st.sh tests/*.sh; do /bin/bash -n "$f" || exit 1; done
       - name: ShellCheck
-        run: brew install shellcheck && shellcheck -s bash -S warning -e SC2155 mac/easy-st.sh
+        run: brew install shellcheck && shellcheck -s bash -S warning -e SC2155 mac/easy-st.sh tests/*.sh
+      - name: Unit tests
+        run: /bin/bash tests/unit.sh
       - name: The install command from the README
         run: |
           grep -E '^bash -c ' README.md | sed -e "s#@main/#@$REF/#" -e "s#/main/#/$REF/#" > "$RUNNER_TEMP/readme.sh"
@@ -66,6 +72,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
+      - name: Unit tests
+        run: bash tests/unit.sh
       - name: The install command from the README
         run: |
           grep -E '^bash -c ' README.md | sed -e "s#@main/#@$REF/#" -e "s#/main/#/$REF/#" > "$RUNNER_TEMP/readme.sh"
@@ -80,7 +88,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: End to end (Termux container, not a real phone)
-        run: docker run --rm --security-opt seccomp=unconfined -v "$PWD:/repo:ro" termux/termux-docker:x86_64 bash -lc 'bash /repo/tests/smoke.sh'
+        run: docker run --rm --security-opt seccomp=unconfined -v "$PWD:/repo:ro" termux/termux-docker:x86_64 bash -lc 'bash /repo/tests/unit.sh && bash /repo/tests/smoke.sh'
 
   windows:
     runs-on: windows-latest
@@ -90,7 +98,7 @@ jobs:
       - name: Encoding and syntax (Windows PowerShell 5.1)
         shell: powershell
         run: |
-          foreach ($f in @("$PWD\windows\easy-st.ps1", "$PWD\tests\smoke.ps1")) {
+          foreach ($f in @("$PWD\windows\easy-st.ps1", "$PWD\tests\smoke.ps1", "$PWD\tests\unit.ps1")) {
             $b = [IO.File]::ReadAllBytes($f)
             if ($b[0] -ne 0xEF -or $b[1] -ne 0xBB -or $b[2] -ne 0xBF) { throw "$f must be UTF-8 with BOM" }
             $tokens = $null; $errors = $null
@@ -104,6 +112,11 @@ jobs:
         run: |
           if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) { Install-Module PSScriptAnalyzer -Force -Scope CurrentUser }
           Invoke-ScriptAnalyzer -Path windows/easy-st.ps1 -Severity Error -EnableExit
+      - name: Unit tests
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\unit.ps1
+          exit $LASTEXITCODE
       - name: Prepare the README command
         shell: bash
         run: grep -E '^powershell -NoProfile' README.md | sed -e "s#@main/#@$REF/#" -e "s#/main/#/$REF/#" -e 's/\r$//' > "$RUNNER_TEMP/readme.bat"
