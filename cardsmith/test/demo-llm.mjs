@@ -1,4 +1,4 @@
-// Fake OpenAI-compatible model with hand-written replies, for README screenshots and the demo GIF.
+// Fake OpenAI-compatible model with hand-written replies, for the recording in docs/demo.gif.
 // One example character, Maren Holt, written so the checks and the playtest have something real to show:
 // the opening acts for the player (the auto-fix rewrites it), her catchphrase repeats (repetition),
 // the Locker 14 entry has a keyword nobody says (lorebook), and one reply is cut off (a settings problem).
@@ -103,7 +103,7 @@ const INSPIRE = [
     { label: 'Two inspectors, one booth', text: 'A veteran inspector and the rookie who replaced her partner share a booth and a secret about what happened to him.' },
 ];
 
-// For what she wants and fears, the question the README's picture shows.
+// For what she wants and fears, the question the recording opens.
 const WANTS = [
     { label: 'She wants him to have run', text: 'Wants proof that Teodor left by choice, because then he is alive. Fears that he asked her for help first, and she filed it.' },
     { label: 'She wants to be caught', text: 'Wants someone to find the forged stamp so she can stop hiding it. Fears that nobody has ever checked, because nobody reads her ledger.' },

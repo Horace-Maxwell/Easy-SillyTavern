@@ -1,8 +1,9 @@
-// README screenshots and the demo recording, from a real SillyTavern and the demo model (test/demo-llm.mjs).
+// The recording in docs/demo.gif, from a real SillyTavern and the demo model (test/demo-llm.mjs).
+// The pictures in the README come from test/pictures.mjs.
 //
 //   ST_DIR=/path/to/SillyTavern node test/shots.mjs
 //
-// Writes docs/1-story-bible.png ... docs/5-world.png and demo.webm; docs/demo.gif is made from it with
+// Writes demo.webm; docs/demo.gif is made from it with
 //   ffmpeg -ss 14 -i demo.webm -vf "setpts=PTS/2,fps=5,scale=820:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=80[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" docs/demo.gif
 // SillyTavern's data goes into a fresh temp folder.
 import { spawn } from 'node:child_process';
@@ -16,11 +17,9 @@ if (!ST_DIR) { console.error('Set ST_DIR to an installed SillyTavern.'); process
 const ST_PORT = Number(process.env.ST_PORT || 8160); const MOCK_PORT = Number(process.env.MOCK_PORT || 8161); const SLOW = Number(process.env.SLOW || 1);
 const here = path.dirname(new URL(import.meta.url).pathname);
 const repo = path.resolve(here, '..');
-const out = path.join(repo, 'docs');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cardsmith-shots-'));
 const dataRoot = path.join(work, 'data');
 const procs = [];
-fs.mkdirSync(out, { recursive: true });
 
 function start(cmd, args, opts, ready) {
     const p = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -59,7 +58,7 @@ try {
     await connect(page);
     const R = (s) => page.locator(`.cs-root ${s}`);
     const idle = () => page.waitForFunction(() => !document.querySelector('.cs-root .cs-loading') && !document.getElementById('cardsmith_lock'), null, { timeout: 240000 * SLOW });
-    const shot = async (name, sel) => { await page.waitForTimeout(400); await page.screenshot({ path: path.join(out, name) }); console.log('saved', name, sel ?? ''); };
+    const pause = () => page.waitForTimeout(900); // long enough to read
 
     await page.evaluate(() => window.toastr?.clear()); await page.waitForTimeout(600);
     await page.click('#extensionsMenuButton'); await page.waitForTimeout(300);
@@ -79,7 +78,7 @@ try {
     const q = R('.cs-q[data-key="character.want_fear"]');
     await q.hover(); await q.locator('[data-act="inspire"]').click();
     await page.waitForSelector('.cs-root .cs-items li');
-    await shot('1-story-bible.png');
+    await pause();
 
     // Card: brief, write (the opening is fixed automatically), check.
     await go(1);
@@ -88,7 +87,7 @@ try {
     if (await R('[data-cact="limits-ok"]').count()) await R('[data-cact="limits-ok"]').click();
     await R('[data-cact="write"]').click(); await page.waitForTimeout(500); await idle();
     await page.waitForTimeout(1200);
-    await shot('2-card-and-checks.png');
+    await pause();
 
     // Save, then the health check.
     await go(3);
@@ -100,11 +99,11 @@ try {
     await page.waitForTimeout(2500);
     await idle();
     await page.waitForTimeout(1000);
-    await shot('3-health-check.png');
+    await pause();
 
     // The evidence: a finding's own link takes the transcript beside it to that turn.
     const link = R('.cs-report [data-cact="tx"]').first(); await link.scrollIntoViewIfNeeded(); await link.click(); await page.waitForTimeout(900);
-    await shot('4-transcript.png');
+    await pause();
 
     // Apply a fix, then see what it changed.
     await R('[data-cact="apply"]').first().click(); await idle();
@@ -118,7 +117,7 @@ try {
     await page.waitForSelector('.cs-root [data-act="begin"]', { timeout: 120000 * SLOW }); await page.waitForTimeout(500);
     await R('[data-act="begin"]').click(); await page.waitForSelector('.cs-root .cs-lore', { timeout: 120000 * SLOW }); await idle();
     await page.waitForTimeout(800);
-    await shot('5-world.png');
+    await pause();
     await page.waitForTimeout(1200);
 
     const video = page.video();
