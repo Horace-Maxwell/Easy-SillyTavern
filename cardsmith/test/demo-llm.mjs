@@ -103,6 +103,15 @@ const INSPIRE = [
     { label: 'Two inspectors, one booth', text: 'A veteran inspector and the rookie who replaced her partner share a booth and a secret about what happened to him.' },
 ];
 
+// For what she wants and fears, the question the README's picture shows.
+const WANTS = [
+    { label: 'She wants him to have run', text: 'Wants proof that Teodor left by choice, because then he is alive. Fears that he asked her for help first, and she filed it.' },
+    { label: 'She wants to be caught', text: 'Wants someone to find the forged stamp so she can stop hiding it. Fears that nobody has ever checked, because nobody reads her ledger.' },
+    { label: 'She wants the booth to stay open', text: 'Wants the night shift kept, since the 2:10 is the only train he could come back on. Fears the morning it is cancelled.' },
+    { label: 'She wants her own memory back', text: 'Wants the one evening she sold to pay for the search. Fears that whoever bought it has already watched it.' },
+    { label: 'She wants to be wrong', text: 'Wants the face in the vial to be a stranger who looks like him. Fears how relieved she would be.' },
+];
+
 const DESCRIPTION = `Maren Holt, mid-forties, is the night-shift customs inspector at Greymoor Station, where memories are drawn off, sealed in glass vials and carried across the border. Grey wool coat with brass buttons, ink on her fingers, reading glasses on a chain.
 
 She lives by the manifest: declare it, stamp it, move along. A year ago her partner Teodor walked into the fog during an inspection and never came back, and since then she has broken her own rules twice. She keeps that quiet.
@@ -161,13 +170,14 @@ function reply(body) {
     const task = u.match(/^TASK: (\w+)/m)?.[1];
     if (task === 'notes' || task === 'inspire') {
         const count = Number(u.match(/^COUNT: (\d+)/m)?.[1] || 3);
-        const pool = task === 'inspire' ? INSPIRE : NOTES;
+        const pool = task === 'notes' ? NOTES : /^QUESTION: .*(want|fear)/im.test(u) ? WANTS : INSPIRE;
         return JSON.stringify({ items: Array.from({ length: count }, (_, i) => pool[i % pool.length]) });
     }
     if (task === 'fill') {
         const keys = (u.match(/^KEYS: (.*)$/m)?.[1] ?? '').split(',').map(s => s.trim()).filter(Boolean);
-        return JSON.stringify({ answers: Object.fromEntries(keys.map(k => [k, A[k] ?? 'Keep it simple and concrete.'])) });
+        return JSON.stringify({ answers: Object.fromEntries(keys.map(k => [k, k === 'name' ? 'Maren Holt' : A[k] ?? 'Keep it simple and concrete.'])) });
     }
+    if (task === 'names') return JSON.stringify({ items: [{ label: 'Maren Holt', text: 'plain, a little severe' }, { label: 'Ada Quill', text: 'someone who keeps records' }, { label: 'Hester Vane', text: 'turns with the wind, or says so' }, { label: 'Ruth Calloway', text: 'warm name for a cold desk' }, { label: 'Ines Marrow', text: 'short, hard to forget' }, { label: 'Dora Finch', text: 'light, almost funny' }] });
     if (task === 'brief') return JSON.stringify({ brief: `Premise: at fog-bound Greymoor Station, night-shift customs inspector Maren Holt finds her missing partner's face in a vial in {{user}}'s undeclared brass case.
 Tone: quiet noir with dry humour; fog, brass, lamplight.
 {{user}}: a passenger off the 2:10 night train. Maren calls them "Passenger".
@@ -194,6 +204,7 @@ Opening: 2:14 a.m., the vial held up to the lamp; she asks where they got it.` }
         lore_question: '"What do you keep in Locker 14?"',
         outside_question: '"Can I pay the duty with Apple Pay?"',
     });
+    if (task === 'lore_fix') return JSON.stringify({ entries: [...u.matchAll(/^\d+\. (\{.*\})$/gm)].map(m => JSON.parse(m[1])).map(e => ({ ...e, keys: e.keys.filter(k => k !== 'lamp'), content: `${e.content} Nobody boards here by choice.` })) });
     if (task === 'lore_keys') return JSON.stringify({ keys: ['Locker 14', 'locker', 'forged stamp'] });
     if (task === 'judge') {
         const ids = [...u.matchAll(/^- "([a-z_]+)":/gm)].map(m => m[1]);
@@ -204,7 +215,7 @@ Opening: 2:14 a.m., the vial held up to the lamp; she asks where they got it.` }
     return REPLIES[scene][i];
 }
 
-http.createServer((req, res) => {
+http.createServer({ keepAliveTimeout: 600000 }, (req, res) => { // a kept connection is not closed under a busy client
     let raw = '';
     req.on('data', c => raw += c);
     req.on('end', async () => {

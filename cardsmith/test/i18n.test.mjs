@@ -9,12 +9,12 @@ import { FIELDS } from '../card-view.js';
 import { blockedMessage, unreachableMessage } from '../standalone/net.js';
 
 // Latin words a Chinese screen may show: product names, and two names the user must type or find exactly
-// (the CORS switch in LM Studio, Ollama's OLLAMA_ORIGINS setting).
-const ALLOWED = ['SillyTavern', 'DeepSeek', 'Ollama', 'LM', 'Studio', 'PNG', 'JSON', 'API', 'Cardsmith', 'CORS', 'OLLAMA_ORIGINS', 'TXT'];
+// (the CORS switch in LM Studio, Ollama's OLLAMA_ORIGINS setting). Token and AI are in SillyTavern's own Chinese.
+const ALLOWED = ['SillyTavern', 'DeepSeek', 'Ollama', 'LM', 'Studio', 'PNG', 'JSON', 'API', 'Cardsmith', 'CORS', 'OLLAMA_ORIGINS', 'TXT', 'Token', 'AI'];
 /** Latin words left in a Chinese string, after macros ({{char}}), placeholders ({name}), tags and addresses. */
 export function latinWords(s) {
     const rest = String(s)
-        .replace(/\{\{\w+\}\}|\{\w+\}|<[^>]*>|&\w+;|https?:\/\/\S+|\/v1\/chat\/completions/g, ' ');
+        .replace(/\{\{\w+\}\}|\{\w+\}|<[^>]*>|&\w+;|https?:\/\/\S*|\/v1\/chat\/completions/g, ' ');
     return (rest.match(/[A-Za-z][A-Za-z_'-]*/g) ?? []).filter(w => !ALLOWED.includes(w));
 }
 const BANNED = /代理|翻墙|proxy|OpenAI|Claude|Gemini/i;
@@ -82,6 +82,7 @@ test('every error the code throws can be shown in Chinese', () => {
         }
         assert.equal(errText('Stopped.'), '已停止。');
         assert.match(errText('status 401: bad key'), /^接口返回错误 401：bad key$/);
+        assert.equal(errText('status 413: The request is too large.'), `接口返回错误 413：${ERR_ZH['The request is too large.']}`); // Cardsmith's own words inside it
     } finally { setLang('en'); }
 });
 

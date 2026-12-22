@@ -69,9 +69,10 @@ export async function activateWorld(book) {
  * Lorebook first, then the character bound to it.
  * @returns {Promise<{name: string, avatar: string, book: string}>}
  */
-export async function saveCard({ name, fields, creatorNotes, lore, cardsmith }) {
-    if (alone()) return alone().saveCard({ name, fields, creatorNotes, lore, cardsmith });
+export async function saveCard({ name, fields, creatorNotes, lore, cardsmith, art }) {
+    if (alone()) return alone().saveCard({ name, fields, creatorNotes, lore, cardsmith, art });
     const c = ctx();
+    const { cardImage } = await import('./export.js'); const picture = await cardImage(name, art); // first: when it cannot be drawn, nothing has been saved yet
     const book = uniqueBookName(`${name} (Cardsmith)`);
     await c.saveWorldInfo(book, lore(await entryTemplate()), true);
     await c.updateWorldInfoList();
@@ -90,6 +91,7 @@ export async function saveCard({ name, fields, creatorNotes, lore, cardsmith }) 
     fd.append('depth_prompt_depth', '4');
     fd.append('depth_prompt_role', 'system');
     fd.append('json_data', JSON.stringify({ data: { extensions: { cardsmith } } }));
+    fd.append('avatar', new Blob([picture], { type: 'image/png' }), 'avatar.png');
     const headers = c.getRequestHeaders(); delete headers['Content-Type'];
     const res = await fetch('/api/characters/create', { method: 'POST', headers, body: fd });
     if (!res.ok) throw new Error(`SillyTavern refused to create the character (status ${res.status}).`);
@@ -198,6 +200,22 @@ async function replySettled(before, signal) {
     }
 }
 
+/** Where the character is in SillyTavern's list. The list is empty for a moment whenever it is read again: wait for it instead of taking the character for deleted. */
+async function listed(avatar, wait = 8000) {
+    for (const end = Date.now() + wait; ;) {
+        const i = ctx().characters.findIndex(ch => ch.avatar === avatar);
+        if (i >= 0 || Date.now() > end) return i;
+        await sleep(200);
+    }
+}
+
+/** The names of the chats a character has on disk. */
+async function chatsOf(avatar) {
+    const res = await fetch('/api/characters/chats', { method: 'POST', headers: ctx().getRequestHeaders(), body: JSON.stringify({ avatar_url: avatar }) });
+    if (!res.ok) throw new Error(`SillyTavern did not list the chats (status ${res.status}).`);
+    return Object.values(await res.json() || {}).filter(x => x?.file_name).map(x => String(x.file_name).replace(/\.jsonl$/, ''));
+}
+
 /** Put everything back from the recovery log. Safe to call twice. */
 export async function restoreFromLog() {
     if (alone()) return false;
@@ -205,9 +223,8 @@ export async function restoreFromLog() {
     if (!log) return false;
     if (!mods && (await playtestMissing()).length) return false;
     const c = ctx(); const { sc, per } = mods;
-    const idxOf = (avatar) => c.characters.findIndex(ch => ch.avatar === avatar);
     // persona
-    try {
+    if (!log.chatsLeft) try {
         const pu = c.powerUserSettings;
         await per.setUserAvatar(log.persona.avatar, { toastPersonaNameChange: false });
         sc.setUserName(log.persona.name, { toastPersonaNameChange: false });
@@ -218,40 +235,45 @@ export async function restoreFromLog() {
     } catch (e) { console.warn('[Cardsmith] persona restore', e); }
     // global lorebooks
     // A book deleted since is skipped; the rest come back.
-    try { await setGlobalWorlds((log.muted ?? []).filter(n => mods.wi.world_names?.includes(n)), true); } catch (e) { console.warn('[Cardsmith] lorebook restore', e); }
+    if (!log.chatsLeft) try { await setGlobalWorlds((log.muted ?? []).filter(n => mods.wi.world_names?.includes(n)), true); } catch (e) { console.warn('[Cardsmith] lorebook restore', e); }
     // back to the original character and chat, then delete the throwaway chats
-    try {
-        if (log.origAvatar && idxOf(log.origAvatar) >= 0) {
-            await c.selectCharacterById(idxOf(log.origAvatar)); await sleep(600);
-            if (log.origChat && c.characters[idxOf(log.origAvatar)].chat !== log.origChat) { await c.openCharacterChat(log.origChat); await sleep(600); }
+    if (!log.chatsLeft) try {
+        const at = log.origAvatar ? await listed(log.origAvatar) : -1;
+        if (at >= 0) {
+            await c.selectCharacterById(at); await sleep(600);
+            if (log.origChat && c.characters[await listed(log.origAvatar)].chat !== log.origChat) { await c.openCharacterChat(log.origChat); await sleep(600); }
         }
     } catch (e) { console.warn('[Cardsmith] chat restore', e); }
-    const ci = idxOf(log.charAvatar);
-    // If nothing was open before, the screen is still on a throwaway chat: move to one of the card's own chats first.
-    if (ci >= 0 && ctx().characterId == ci && (log.tempChats ?? []).includes(c.characters[ci].chat)) {
+    let left = log.tempChats ?? [];
+    for (let round = 0; left.length && round < 3; round++) {
+        if (round) await sleep(1000);
         try {
-            const list = await (await fetch('/api/characters/chats', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ avatar_url: log.charAvatar }) })).json();
-            const keep = Object.values(list || {}).map(x => String(x.file_name).replace(/\.jsonl$/, '')).find(n => !log.tempChats.includes(n));
-            if (keep) { await c.openCharacterChat(keep); await sleep(600); }
-        } catch (e) { console.warn('[Cardsmith] leave temp chat', e); }
+            const ci = await listed(log.charAvatar); if (ci < 0) { left = []; break; } // the character was deleted, and its chats with it
+            const own = () => ctx().characterId == ci && c.characters[ci]?.chat;
+            // If nothing was open before, the screen is still on a throwaway chat: move to one of the card's own chats first.
+            if (left.includes(own())) {
+                const keep = (await chatsOf(log.charAvatar)).find(n => !log.tempChats.includes(n));
+                if (keep) { await c.openCharacterChat(keep); await sleep(600); }
+            }
+            for (const chat of left) if (own() !== chat) await sc.deleteCharacterChatByName(ci, chat); // never the chat on screen
+            const there = await chatsOf(log.charAvatar); left = left.filter(n => there.includes(n));
+        } catch (e) { console.warn('[Cardsmith] delete temp chats', e); }
     }
-    for (const chat of log.tempChats ?? []) {
-        if (ci < 0) break;
-        if (ctx().characterId == ci && c.characters[ci].chat === chat) continue; // never delete the chat on screen
-        try { await sc.deleteCharacterChatByName(ci, chat); } catch (e) { console.warn('[Cardsmith] delete temp chat', chat, e); }
-    }
-    delete settingsOf().recovery;
+    // Some could not be deleted: only those are remembered, and the next start tries again, up to three times.
+    if (left.length && (log.chatsLeft ?? 0) < 3) settingsOf().recovery = { charAvatar: log.charAvatar, tempChats: left, chatsLeft: (log.chatsLeft ?? 0) + 1 };
+    else delete settingsOf().recovery;
     await sc.saveSettings();
     return true;
 }
 
 /**
  * Run the scripts against a saved character in throwaway chats.
- * @param {{avatar:string, scripts:Array, signal:AbortSignal, onProgress:(t:string)=>void}} o
+ * onTurn(scene, turns so far, the line being answered): so the scenes can be watched as they are played.
+ * @param {{avatar:string, scripts:Array, signal:AbortSignal, onProgress:(t:string)=>void, onTurn:Function}} o
  * @returns {Promise<Array>} transcripts: [{...script, turns:[{user, reply, fired}]}]
  */
-export async function runPlaytest({ avatar, scripts, signal, personaName = 'Traveler', onProgress, onStop, card }) {
-    if (alone()) return alone().runPlaytest({ scripts, signal, personaName, onProgress, card });
+export async function runPlaytest({ avatar, scripts, signal, personaName = 'Traveler', onProgress, onTurn, onStop, card }) {
+    if (alone()) return alone().runPlaytest({ scripts, signal, personaName, onProgress, onTurn, card });
     const missing = await playtestMissing();
     if (missing.length) throw new Error(`This SillyTavern version is missing what the playtest needs (${missing.join(', ')}).`);
     const c = ctx(); const { sc, per, wi } = mods;
@@ -293,12 +315,13 @@ export async function runPlaytest({ avatar, scripts, signal, personaName = 'Trav
             for (const [si, s] of scripts.entries()) {
                 if (signal.aborted) break;
                 await sc.doNewChat(); await sleep(700);
-                log.tempChats.push(c.characters[ci].chat); await sc.saveSettings();
+                log.tempChats.push(c.characters[await listed(avatar)].chat); await sc.saveSettings();
                 const turns = [];
                 for (const [ti, text] of s.turns.entries()) {
                     if (signal.aborted) break;
                     const msg = t('pt.progress', { i: si + 1, n: scripts.length, title: tOr(`pt.s.${s.title}`, s.title), ti: ti + 1, tn: s.turns.length });
                     onProgress(msg); lock.querySelector('span').textContent = msg;
+                    onTurn?.(si, turns, text);
                     fired = [];
                     const before = ctx().chat.length;
                     await sc.sendMessageAsUser(text, '');
@@ -311,6 +334,7 @@ export async function runPlaytest({ avatar, scripts, signal, personaName = 'Trav
                     }
                     const last = ctx().chat.at(-1);
                     turns.push({ user: text, reply: last && !last.is_user ? String(last.mes ?? '') : '', fired: [...new Set(fired)] });
+                    onTurn?.(si, turns, '');
                 }
                 out.push({ ...s, turns });
             }
@@ -332,6 +356,20 @@ export async function updateSavedCard(avatar, fields) {
     if (fields.note != null) data.data.extensions = { depth_prompt: { prompt: fields.note, depth: 4, role: 'system' } };
     const res = await fetch('/api/characters/merge-attributes', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ avatar, ...data }) });
     if (!res.ok) throw new Error(`SillyTavern refused the update (status ${res.status}).`);
+    await c.getCharacters();
+}
+
+/** Another picture for a saved character. */
+export async function updateSavedPicture(avatar, name, art) {
+    if (alone() || !avatar) return;
+    const c = ctx(); const { cardImage } = await import('./export.js');
+    const fd = new FormData(); fd.append('avatar_url', avatar);
+    fd.append('avatar', new Blob([await cardImage(name, art)], { type: 'image/png' }), 'avatar.png');
+    const headers = c.getRequestHeaders(); delete headers['Content-Type'];
+    const res = await fetch('/api/characters/edit-avatar', { method: 'POST', headers, body: fd });
+    if (!res.ok) throw new Error(`SillyTavern refused the update (status ${res.status}).`);
+    // The browser keeps the old small picture under the same address: ask for it afresh.
+    await Promise.allSettled([`/thumbnail?type=avatar&file=${encodeURIComponent(avatar)}`, `/characters/${encodeURIComponent(avatar)}`].map(u => fetch(u, { cache: 'reload' })));
     await c.getCharacters();
 }
 

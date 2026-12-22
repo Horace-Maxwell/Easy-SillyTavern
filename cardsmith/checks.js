@@ -113,7 +113,7 @@ export function checkCard({ fields, lore = [], answers = {}, tokens = null, late
     // Made from a book: the model may know how it goes on.
     if (late.length) {
         for (const [k, v] of Object.entries(f)) { const n = lateIn(v, late); if (n) add(k, 'error', 'chk.late', { name: n }); }
-        for (const e of lore) { const n = lateIn(`${e.comment} ${e.keys?.join(' ')} ${e.content}`, late); if (n) add('lore', 'error', 'chk.late', { name: n }); }
+        for (const e of lore) { const n = lateIn(`${e.comment} ${e.keys?.join(' ')} ${e.content}`, late); if (n) add('lore', 'error', 'chk.late', { name: n, entry: e.comment }); }
     }
 
     if (tokens != null && tokens > 2000) add('tokens', 'warn', 'chk.tokens', { n: tokens });

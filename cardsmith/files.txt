@@ -22,3 +22,5 @@ try-view.js
 review.js
 i18n.js
 ui.js
+face.js
+ask.js

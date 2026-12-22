@@ -14,7 +14,7 @@ export const TYPES = {
     custom: { label: 'Daily life', cn: '日常', help: 'Customs, money, invented words.' },
     history: { label: 'Past', cn: '往事', help: 'Past events people still talk about.' },
     secret: { label: 'Secret', cn: '秘密', help: 'Held back for the first few messages so it cannot come out at once.' },
-    hook: { label: 'Hooks', cn: '钩子', help: 'Troubles the player can pull on.' },
+    hook: { label: 'Plot threads', cn: '剧情线索', help: 'Troubles the player can follow up.' },
 };
 export const TYPE_ORDER = Object.keys(TYPES);
 

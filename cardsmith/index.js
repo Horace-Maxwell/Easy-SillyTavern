@@ -1,15 +1,18 @@
 // Cardsmith: write a SillyTavern character card from a 10-chapter Story Bible, then playtest it,
 // or build a world from a 10-chapter World Bible and save it as a lorebook.
-// This file: the frame (what to make, the outline) and the bible (chapters, "Inspire me", filling blanks).
+// This file: the frame (what to make, the steps, the card beside the page) and the bible (chapters, ideas, filling blanks).
 // card-view.js: writing, checking, saving and the health check of a card. world-view.js: the same for a world.
 import { chaptersOf, questionsOf } from './chapters.js';
 import { lateIn } from './checks.js';
-import { suggestPrompt, fillPrompt, askJson, readItems, readAnswers } from './model.js';
-import { CardStep } from './card-view.js';
+import { suggestPrompt, namesPrompt, fillPrompt, readItems, readAnswers, cleanName } from './model.js';
+import { ask } from './ask.js';
+import { CardStep, FIELDS } from './card-view.js';
 import { WorldStep } from './world-view.js';
 import { BookStep } from './book-view.js';
-import { esc, spin, loading, pageHtml, draw, reveal, fit } from './ui.js';
-import { t, setLang, onLang, errText, chName, chSub, chOut, qLabel, qHint } from './i18n.js';
+import { Face, initial, readPicture } from './face.js';
+import { updateSavedPicture } from './compat.js';
+import { esc, spin, loading, pageHtml, draw, reveal, fit, explain, aboutConnection } from './ui.js';
+import { t, setLang, onLang, chName, chSub, chOut, qLabel, qHint } from './i18n.js';
 
 const CARD = 10; // the step after the 10 chapters
 
@@ -34,11 +37,15 @@ function settings() {
     return all[ID];
 }
 const save = () => ctx().saveSettingsDebounced();
-const WIDE = 860;  // from here on the outline sits beside the page
-const RAIL = 1080; // and from here on the ideas and checks do too
+const WIDE = 960;  // from here on the card sits beside the page
 const filled = (d, q) => Boolean(d.answers[q.key]?.trim());
+const started = (d) => Object.values(d.answers ?? {}).some(v => v?.trim()) || Boolean(d.art); // something of the user's would be lost
 const KINDS = ['card', 'world', 'book'];
 const SLOT = { card: 'draft', world: 'world', book: 'book' };
+// What needs a model: pressed without one, the way to connect it opens first, and then the button does its work.
+const ASKS = new Set(['inspire', 'notes', 'names', 'fill', 'fill-all', 'begin']);
+const STEP_ASKS = new Set(['brief', 'write', 'rewrite', 'update-card', 'fix', 'health', 'apply', 'run', 'skip', 'cast-run', 'cover-retry']);
+const EXAMPLES = { card: ['start.ex.card1', 'start.ex.card2', 'start.ex.card3'], world: ['start.ex.world1', 'start.ex.world2', 'start.ex.world3'] };
 
 // ---------- the panel ----------
 
@@ -46,7 +53,7 @@ class StoryBible {
     constructor() {
         this.s = settings();
         this.d = this.s[SLOT[this.kind]];
-        this.margin = { key: null, mode: null, items: [], loading: false, error: '' };
+        this.ideas = { key: null, mode: null, items: [], loading: false, error: '' }; // asked for one question, shown under it
         this.busy = null; // AbortController of the running request
         this.undo = {};   // key -> previous text, after "Use this"
         this.root = document.createElement('div');
@@ -55,62 +62,61 @@ class StoryBible {
             <div class="cs-top">
                 <div class="cs-kind" role="radiogroup">${KINDS.map(k => `<button role="radio" data-act="kind" data-k="${k}"></button>`).join('')}</div>
                 <span class="cs-grow"></span>
-                <label class="cs-toggle cs-lang" lang="zh"><input type="checkbox" data-act="cn" ${this.s.showCn ? 'checked' : ''}> 中文</label>
+                <label class="cs-lang" lang="zh"><input type="checkbox" class="cs-sr" data-act="cn" ${this.s.showCn ? 'checked' : ''}><span>中文</span><span lang="en">EN</span></label>
             </div>
-            <div class="cs-side">
-                <label class="cs-name"><span class="cs-name-label"></span>
-                    <input class="text_pole" data-act="name" autocomplete="off" value="${esc(this.d.name)}">
-                </label>
-                <nav class="cs-progress"></nav>
-                <details class="cs-more" open><summary></summary><div class="cs-more-in">
-                    <button class="menu_button" data-act="fill-all"></button>
-                    <button class="cs-link cs-quiet" data-act="copy"></button>
-                    <button class="cs-link cs-quiet" data-act="new"></button>
-                </div></details>
-            </div>
+            <nav class="cs-progress"></nav>
             <div class="cs-work">
                 <div class="cs-status" role="status"></div>
-                <div class="cs-body">
-                    <div class="cs-chapter"></div>
-                    <aside class="cs-margin" aria-live="polite"></aside>
+                <div class="cs-undo" role="status"></div>
+                <div class="cs-chapter"></div>
+            </div>
+            <aside class="cs-card">
+                <div class="cs-face">
+                    <div class="cs-portrait" aria-hidden="true"></div>
+                    <label class="cs-name"><span class="cs-name-label"></span><textarea class="text_pole" rows="1" data-act="name" autocomplete="off" spellcheck="false"></textarea></label>
+                    <label class="cs-picture"><input type="file" accept="image/*" class="cs-sr" data-act="picture"><span class="menu_button"></span></label>
+                    <button class="cs-link cs-peek" data-act="peek" aria-expanded="false"></button>
                 </div>
-            </div>`;
-        // One margin element for the life of the panel. Without room beside the page it is moved under the
-        // active question, inside the chapter, so it must survive the chapter being drawn again. The same goes for
-        // "Fill every blank", which sits under the first question until there is something to build on.
-        this.marginEl = this.root.querySelector('.cs-margin');
-        this.fillEl = this.root.querySelector('[data-act="fill-all"]');
+                <div class="cs-beside" data-pane="beside"></div>
+                <div class="cs-more"><button class="cs-link cs-quiet" data-act="copy"></button><button class="cs-link cs-quiet" data-act="new"></button></div>
+            </aside>`;
+        this.face = new Face(this);
         this.steps = { card: new CardStep(this), world: new WorldStep(this), book: new BookStep(this) };
         this.root.addEventListener('click', e => this.onClick(e));
         this.root.addEventListener('input', e => this.onInput(e));
-        this.root.addEventListener('compositionend', e => this.onInput(e));
+        this.root.addEventListener('compositionstart', () => { this.composing = true; });
+        this.root.addEventListener('compositionend', e => { this.composing = false; this.onInput(e); if (this.redraw) { this.redraw = false; this.renderChapter(); } });
         this.root.addEventListener('change', e => this.onChange(e));
-        // The three kinds are one choice: arrow keys move through them, and Tab goes past.
-        this.root.querySelector('.cs-kind').addEventListener('keydown', e => {
-            const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!by) return;
+        // A choice of one: arrow keys move through it, and Tab goes past.
+        this.root.addEventListener('keydown', e => {
+            if (e.key === 'Enter' && e.target.dataset.act === 'name' && !e.isComposing) { e.preventDefault(); e.target.blur(); return; } // a name is one line
+            const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; const group = by && e.target.closest('button[role="radio"]')?.parentElement; if (!group) return;
             e.preventDefault(); e.stopPropagation();
-            this.setKind(KINDS[(KINDS.indexOf(this.kind) + by + KINDS.length) % KINDS.length]); this.root.querySelector('.cs-kind [aria-checked="true"]').focus();
+            const all = [...group.children]; const cls = group.classList[0]; const at = all.indexOf(e.target); all[(at + by + all.length) % all.length].click();
+            this.$(`.${cls} [aria-checked="true"]`)?.focus();
         });
-        this.root.addEventListener('focusin', e => {
-            const key = e.target.closest('[data-key]')?.dataset.key;
-            if (key && key !== this.d.active) this.setActive(key);
-        });
-        // A book can be dropped on its page.
+        this.root.addEventListener('focusin', e => { const key = e.target.closest('.cs-q')?.dataset.key; if (key && key !== this.d.active) this.setActive(key); });
+        // A book can be dropped on its page, and a picture on the card.
+        const mine = (e) => { e.preventDefault(); e.stopPropagation(); }; // SillyTavern imports what is dropped on it
         const book = (e) => this.kind === 'book' && e.dataTransfer?.types?.includes('Files');
-        this.root.addEventListener('dragover', e => { if (book(e)) { e.preventDefault(); this.root.querySelector('.cs-drop')?.classList.add('cs-over'); } });
-        this.root.addEventListener('dragleave', e => { if (!e.relatedTarget?.closest?.('.cs-drop')) this.root.querySelector('.cs-drop')?.classList.remove('cs-over'); });
-        this.root.addEventListener('drop', e => { if (book(e)) { e.preventDefault(); if (!this.steps.book.state) this.steps.book.pick(e.dataTransfer.files[0]); } });
-        new ResizeObserver(() => requestAnimationFrame(() => this.layout())).observe(this.root);
+        const onCard = (e) => this.kind === 'card' && e.dataTransfer?.types?.includes('Files') && e.target.closest('.cs-card');
+        this.root.addEventListener('dragover', e => { if (book(e)) { mine(e); this.$('.cs-drop')?.classList.add('cs-over'); } else if (onCard(e)) { mine(e); this.$('.cs-face').classList.add('cs-over'); } });
+        this.root.addEventListener('dragleave', e => { if (!e.relatedTarget?.closest?.('.cs-drop')) this.$('.cs-drop')?.classList.remove('cs-over'); if (!e.relatedTarget?.closest?.('.cs-card')) this.$('.cs-face').classList.remove('cs-over'); });
+        this.root.addEventListener('drop', e => {
+            if (book(e)) { mine(e); if (!this.steps.book.state) this.steps.book.pick(e.dataTransfer.files[0]); }
+            else if (onCard(e)) { mine(e); this.$('.cs-face').classList.remove('cs-over'); this.setPicture(e.dataTransfer.files[0]); }
+        });
+        new ResizeObserver(() => requestAnimationFrame(() => { this.layout(); const w = this.root.clientWidth; if (w !== this.fitted) { this.fitted = w; fit(this.root); } })).observe(this.root);
         // 中文 switches every word on screen at once: redraw everything in the new language.
         this.offLang = onLang(() => {
-            this.root.querySelector('[data-act="cn"]').checked = this.s.showCn;
-            this.status(''); this.renderKind(); this.renderChapter();
+            this.$('[data-act="cn"]').checked = this.s.showCn;
+            this.status(''); this.renderKind(); this.renderChapter(); this.filled();
         });
         this.layout();
         this.renderKind();
         this.renderChapter();
-        requestAnimationFrame(() => this.showRow());
     }
+    $(sel) { return this.root.querySelector(sel); }
 
     get kind() { return KINDS.includes(this.s.kind) ? this.s.kind : 'card'; }
     get chapters() { return chaptersOf(this.kind); }
@@ -119,34 +125,104 @@ class StoryBible {
     get cardStep() { return this.steps[this.kind]; }
 
     renderKind() {
-        const $ = (s) => this.root.querySelector(s);
+        const $ = (s) => this.$(s);
         const label = (el, text, title) => { el.textContent = text; if (title) el.title = title; };
         $('.cs-kind').setAttribute('aria-label', t('kind.aria'));
         this.root.querySelectorAll('[data-act="kind"]').forEach(b => { b.setAttribute('aria-checked', b.dataset.k === this.kind); b.tabIndex = b.dataset.k === this.kind ? 0 : -1; label(b, t(`kind.${b.dataset.k}`), t(`kind.${b.dataset.k}.title`)); });
-        $('.cs-name-label').textContent = this.w.name;
-        $('[data-act="name"]').value = this.d.name ?? '';
-        $('[data-act="name"]').placeholder = t('name.ph');
-        label($('.cs-more summary'), '⋯', t('side.more')); $('.cs-more summary').setAttribute('aria-label', t('side.more'));
-        label(this.fillEl, t('fillAll'), t('fillAll.title'));
-        label($('[data-act="copy"]'), t('copy'), t('copy.title'));
+        $('.cs-name textarea').placeholder = t(this.kind === 'book' ? 'name.none' : 'name.ph');
+        this.renderName();
         label($('[data-act="new"]'), this.w.newBtn, t('new.title', { bible: this.w.bible }));
-        $('.cs-toggle').title = t('cn.title');
+        $('.cs-lang').title = t('cn.title');
         this.root.classList.toggle('cs-bookmode', this.kind === 'book');
-        this.root.classList.toggle('cs-bookworld', this.bookWorld);
+        this.renderPicture();
+    }
+
+    // ----- the name -----
+    /** In the panel beside the page and, where the page asks for it, there too. */
+    renderName() {
+        const name = this.d.name ?? '';
+        const own = this.d.ai?.name && name; this.$('.cs-name-label').innerHTML = `${esc(this.w.name)}${own ? ` <span class="cs-tag" title="${t('q.aiTag.title')}">${t('q.aiTag')}</span>` : ''}`;
+        for (const box of this.root.querySelectorAll('[data-act="name"]')) if (box.value !== name) box.value = name;
+        const box = this.$('.cs-name textarea'); fit(box); this.$('.cs-face').classList.toggle('cs-long', [...name].reduce((n, c) => n + (c > '\u2e80' ? 2 : 1), 0) > 18);
+        this.renderPicture();
+    }
+    setName(name, byModel = false) {
+        this.d.name = name; if (byModel) (this.d.ai ??= {}).name = true; else delete this.d.ai?.name;
+        save(); this.renderName();
+    }
+
+    /** Asked on the page where the name is about to be used, when there is none: SillyTavern shows it on every message. */
+    nameHtml() {
+        if (!this.d.name?.trim()) this.naming = this.d; // and stays while it is typed
+        if (this.naming !== this.d) return '';
+        return `<section class="cs-naming"><div class="cs-q-head"><label for="cs-name-now">${t(`name.ask.${this.kind}`)}</label><button class="cs-link" data-act="names">${t('name.suggest')}</button></div>
+            <input class="text_pole" id="cs-name-now" data-act="name" autocomplete="off" spellcheck="false" value="${esc(this.d.name ?? '')}">
+            <div class="cs-name-ideas" aria-live="polite">${this.namesHtml()}</div></section>`;
+    }
+    namesHtml() {
+        const m = this.names; if (m?.d !== this.d) return '';
+        if (m.loading) return loading(t('name.asking'), 'data-act="stop"');
+        if (m.error) return `<p class="cs-error">${esc(m.error)}</p>`;
+        return m.items.map((x, i) => `<button class="cs-name-chip" data-act="name-use" data-i="${i}"><b>${esc(x.label)}</b> <span class="cs-dim">${esc(x.text)}</span></button>`).join('');
+    }
+    paintNames() { const el = this.$('.cs-name-ideas'); if (el) el.innerHTML = this.namesHtml(); }
+    async suggestNames() {
+        this.busy?.abort(); this.busy = new AbortController(); const signal = this.busy.signal; const mine = this.names = { d: this.d, loading: true, items: [], error: '' }; this.paintNames();
+        try {
+            const got = await ask(ctx(), namesPrompt({ answers: this.d.answers, kind: this.kind, book: this.d.book }), raw => readItems(raw, 6), signal);
+            mine.items = got.map(x => ({ label: cleanName(x.label), text: x.text })).filter(x => x.label);
+        } catch (e) { mine.error = signal.aborted ? t('stopped') : explain(e); } finally { mine.loading = false; if (this.busy?.signal === signal) this.busy = null; }
+        if (this.names === mine) this.paintNames();
+    }
+    /** Nothing leaves here without a name. @returns true when it had to be asked for, on that page of the step */
+    askName(page) {
+        if (this.d.name?.trim()) return false;
+        const s = this.cardStep; s.page = page; s.notice = esc(t(`name.first.${this.kind}`)); s.render(); this.$('#cs-name-now')?.focus({ preventScroll: true }); reveal(this.$('.cs-naming'));
+        return true;
+    }
+
+    // ----- the card beside the page -----
+    /** beside: what the open page puts there instead (a playtest, checks); '' for the card itself. */
+    renderCard(beside = '', compact = false) {
+        this.beside = beside; this.small = compact; const el = this.$('.cs-beside'); const own = this.wide && beside;
+        this.root.classList.toggle('cs-compact', !this.wide || compact || Boolean(beside));
+        draw(el, own ? beside : this.face.html(), `${this.kind}-${own ? this.cardStep.page : 'face'}`);
+        if (!own) this.face.drawn();
+        const peek = this.$('.cs-peek'); const open = this.root.classList.contains('cs-peeked');
+        peek.textContent = t(open ? 'face.close' : `face.peek.${this.kind}`); peek.setAttribute('aria-expanded', open);
+        this.$('.cs-more').hidden = !started(this.d) && !this.written;
+        const copy = this.$('[data-act="copy"]'); copy.textContent = t(this.written ? `copy.${this.kind}` : 'copy');
+    }
+    renderPicture() {
+        const art = this.kind === 'card' ? this.d.art : ''; const el = this.$('.cs-portrait');
+        el.innerHTML = art ? `<img src="${esc(art)}" alt="">` : `<span>${esc(initial(this.d.name))}</span>`;
+        this.root.classList.toggle('cs-pictured', Boolean(art));
+        this.$('.cs-picture').hidden = this.kind !== 'card'; this.$('.cs-picture .menu_button').textContent = t(art ? 'face.picture.other' : 'face.picture');
+    }
+    async setPicture(file) {
+        if (!file) return;
+        const d = this.d; const old = d.art;
+        try { d.art = await readPicture(file); } catch (e) { console.warn('[Cardsmith] picture', e); this.status(t('face.picture.bad'), true); return; }
+        // The picture is by far the largest thing kept in the browser: when it does not fit, everything else still must.
+        if (ctx().standalone?.fits?.() === false) { if (old) d.art = old; else delete d.art; save(); this.status(t('face.picture.full'), true); return; }
+        save(); this.renderPicture(); this.renderChapter();
+        if (d.card?.saved?.avatar) try { await updateSavedPicture(d.card.saved.avatar, d.name, d.art); this.status(t('face.picture.saved')); } catch (e) { console.warn('[Cardsmith] picture', e); this.status(t('cs.avatar'), true); }
     }
 
     /** A lorebook read out of a book: there are no questions to answer. */
     get bookWorld() { return this.kind === 'world' && this.d.world?.source === 'book'; }
+    /** Is there a card or lorebook already, and not only answers? */
+    get written() { return this.kind === 'card' ? Boolean(this.d.card?.fields?.description) : this.kind === 'world' && Boolean(this.d.world?.lore?.length); }
     /** On the steps after the questions, or in a kind that has no questions. */
     get last() { return this.kind === 'book' || this.bookWorld || this.d.chapter === CARD; }
 
     /** Switch between making a character card and making a world. Each keeps its own draft. */
     setKind(kind) {
         if (kind === this.kind) return;
-        if (this.filling || this.busy || this.cardStep.working) { this.status(t('wait'), true); return; }
+        if (this.filling || this.busy || this.cardStep.working) { this.status(t('wait'), true); clearTimeout(this._wait); this._wait = setTimeout(() => this.filled(), 2500); return; }
         const other = this.d; const used = (d) => Object.values(d?.answers ?? {}).some(v => v?.trim()) || Boolean(d?.name?.trim());
         this.s.kind = kind; this.d = this.s[SLOT[kind]];
-        this.margin = { key: null, mode: null, items: [], loading: false, error: '' }; this.undo = {};
+        this.ideas = { key: null, items: [] }; this.undo = {}; this.naming = null; this.root.classList.remove('cs-peeked');
         save(); this.renderKind(); this.renderChapter(); this.moved();
         // Switching to an empty page looks as if the other draft is gone; say where it is.
         this.status(kind !== 'book' && other.answers && !used(this.d) && used(other) ? esc(t(kind === 'world' ? 'kind.keptCard' : 'kind.keptWorld')) : '');
@@ -164,7 +240,7 @@ class StoryBible {
             old.pending = { lore: structuredClone(lore), id, rev, title, same, since: old.bookRev ?? 0, waiting: [...waiting] };
             w.chapter = CARD; open(); return;
         }
-        if (old?.lore?.length && !window.confirm(t('book.replaceWorld', { name: w.name || t('unnamed.world') }))) return;
+        if ((old?.lore?.length || started(w)) && !window.confirm(t(old?.lore?.length ? 'book.replaceWorld' : 'book.replaceAnswers', { name: w.name || t('unnamed.world') }))) return;
         this.s.world = { ...structuredClone(DEFAULTS.world), name, chapter: CARD, world: { lore: structuredClone(lore), saved: null, edited: false, source: 'book', book: title, bookId: id, bookRev: rev } };
         open();
     }
@@ -172,7 +248,7 @@ class StoryBible {
     /** Would a card from the book take the place of one the user has begun? Asked before anything is spent on it. */
     mayReplaceCard() {
         const d = this.s.draft;
-        return !Object.values(d.answers).some(v => v?.trim()) || window.confirm(t('cast.replace', { name: d.name || t('unnamed.card') }));
+        return !started(d) || window.confirm(t('cast.replace', { name: d.name || t('unnamed.card') }));
     }
 
     /** "From a book" has read a person out: their Story Bible becomes the card draft. */
@@ -183,19 +259,16 @@ class StoryBible {
 
     layout() {
         const w = this.root.clientWidth; if (!w && this.wide !== undefined) return;
-        const wide = w >= WIDE; const railed = w >= RAIL;
-        if (wide === this.wide && railed === this.railed) return;
-        const first = this.wide === undefined;
-        this.wide = wide; this.railed = railed;
+        const wide = w >= WIDE; if (wide === this.wide) return;
+        const first = this.wide === undefined; this.wide = wide;
         this.root.classList.toggle('cs-wide', wide);
         this.root.classList.toggle('cs-narrow', !wide);
-        this.root.classList.toggle('cs-railed', railed);
-        this.root.querySelector('.cs-more').open = wide; // a menu on narrow screens, always open beside the page
-        if (first) return;
-        if (this.last) this.cardStep.render(); else { this.renderProgress(); this.placeMargin(); }
+        if (!first) this.renderChapter();
+        // The first page is ready to type in; on a phone that would put the keyboard over it.
+        if (w && !this.met) { this.met = true; if (wide && !this.$(':is(input, textarea, select):focus')) this.$('.cs-start textarea')?.focus({ preventScroll: true }); }
     }
 
-    // ----- the outline: every chapter, then every step after them -----
+    // ----- the steps: every chapter, then every page after them -----
     stats() {
         return this.chapters.map(c => {
             const core = c.questions.filter(q => !q.advanced);
@@ -212,107 +285,154 @@ class StoryBible {
     }
     open(stop) {
         if (!stop || stop.state === 'off') return;
-        if (stop.n) { if (this.kind !== 'book') this.d.chapter = CARD; this.cardStep.page = stop.n; this.cardStep.notice = ''; } else this.d.chapter = stop.i;
+        if (!this.filling) this.status(''); // what was said about the page before
+        this.build = null; this.naming = null;
+        if (stop.n) { if (this.kind !== 'book') this.d.chapter = CARD; this.cardStep.page = stop.n; if (this.cardStep.unseen) this.cardStep.unseen = false; else this.cardStep.notice = ''; } else this.d.chapter = stop.i;
         save(); this.renderChapter(); this.moved();
+        if (this.cardStep.working && !this.cardStep.here) this.elsewhere(this.cardStep);
     }
     step(by) { const all = this.stops(); this.open(all[all.findIndex(x => x.on) + by]); }
 
     /** Another page is open: start at its top, with the keyboard in it. */
     moved() {
-        const h = this.root.querySelector('.cs-chapter h3');
-        if (!this.wide) this.root.querySelector('.cs-progress').scrollIntoView({ block: 'start' });
-        this.showRow();
-        if (!this.root.querySelector('.cs-side').contains(document.activeElement)) h?.focus({ preventScroll: true });
+        if (!this.wide) this.$('.cs-progress').scrollIntoView({ block: 'start' });
+        if (!this.$('.cs-progress').contains(document.activeElement)) this.$('.cs-chapter h3')?.focus({ preventScroll: true });
     }
 
-    /** Keep the open page's row in sight where the outline is longer than the window. */
-    showRow() {
-        const nav = this.root.querySelector('.cs-progress'); const on = nav.querySelector('.cs-on'); if (!this.wide || !on) return;
-        const a = nav.getBoundingClientRect(); const b = on.getBoundingClientRect();
-        if (b.bottom > a.bottom) nav.scrollTop += b.bottom - a.bottom + 8; else if (b.top < a.top) nav.scrollTop += b.top - a.top - 8;
+    /** A step is at work, or has just finished, while another page is open: one line says so, with the way there. */
+    elsewhere(step) {
+        const go = `<button class="cs-link" data-cact="goto" data-n="${step.workingStep}">${t('away.go')}</button>`;
+        if (step.working) this.status(`${spin} ${esc(step.working)} <span class="cs-elapsed cs-dim">${step.seconds()}</span> ${go} <button class="cs-link" data-cact="stop">${t('stop')}</button>`);
+        else if (step.ended) { const ok = step.ended === 'done'; step.ended = ''; step.unseen = !ok; this.status(`${ok ? t('away.done') : step.notice} ${go}`, !ok); }
     }
+    /** A Chinese input method is choosing a word: nothing may be drawn over it. What was held back is drawn when it is done. */
+    held() { if (this.composing) this.redraw = true; return Boolean(this.composing); }
+    renderUndo(step) { const el = this.$('.cs-undo'); const html = step?.undoHtml() ?? ''; if (this._undo !== html) { this._undo = html; el.innerHTML = html; } }
 
     renderProgress() {
-        const el = this.root.querySelector('.cs-progress'); const all = this.stops(); const w = this.w;
-        const asked = all.filter(x => x.i !== undefined); const pages = all.filter(x => x.n);
+        const el = this.$('.cs-progress'); const all = this.stops();
+        const asked = all.filter(x => x.i !== undefined);
         const total = asked.reduce((a, x) => a + x.core, 0); const done = asked.reduce((a, x) => a + x.done, 0);
-        // Once there is something to build on, "Fill every blank" is worth a look; after that it steps back.
-        const started = pages.some(p => p.state === 'done' || p.state === 'warn');
-        this.fillEl.classList.toggle('cs-call', done >= 1 && done < total && !started);
-        this.fillEl.hidden = Boolean(asked.length) && this.chapters.every(c => c.questions.every(q => filled(this.d, q)));
-        const online = ctx().onlineStatus !== 'no_connection';
-        this.root.querySelector('.cs-start [data-act="fill-all"]')?.classList.toggle('cs-primary', online);
-        const meter = asked.length ? `<div class="cs-meter"><span>${t('prog.count', { done, total })}</span><span class="cs-bar" aria-hidden="true"><i style="width:${Math.round(100 * done / total)}%"></i></span></div>` : '';
-        const mark = (x) => (x.i !== undefined && x.i === this.fillAt ? spin
-            : x.state === 'done' ? `<span class="cs-ok" aria-hidden="true">✓</span><span class="cs-sr">${t('sr.done')}</span>`
-            : x.state === 'warn' ? `<span class="cs-warnmark">${x.badge || '!'}</span><span class="cs-sr">${t('sr.look')}</span>`
-            : x.done ? `${x.done}/${x.core}` : '');
+        const blank = asked.length > 0 && this.chapters.some(c => c.questions.some(q => !filled(this.d, q)));
+        this.root.querySelectorAll('.cs-foot [data-act="fill-all"]').forEach(b => { b.hidden = !blank; });
+        const count = t('prog.count', { done, total });
+        el.setAttribute('aria-label', t('nav.aria'));
+        const at = this.cardStep.working ? this.cardStep.workingStep : 0;
+        const part = (x) => (x.share !== undefined ? Math.round(100 * x.share) : x.state === 'done' || x.state === 'warn' ? 100 : x.core ? Math.round(100 * x.done / x.core) : 0);
+        const cls = (x, i) => [x.on ? 'cs-on' : '', x.state === 'done' ? 'cs-done' : '', (x.i !== undefined && x.i === this.fillAt) || (x.n && x.n === at) ? 'cs-writing' : '', asked.length && i === asked.length ? 'cs-then' : ''].join(' ');
+        const said = (x) => (x.state === 'done' ? t('sr.done') : x.state === 'warn' ? t('sr.look') : x.core ? t('prog.count', { done: x.done, total: x.core }) : '');
+        const bars = `<ol class="cs-steps" ${this.wide ? '' : 'aria-hidden="true"'}>${all.map((x, i) => {
+            const bar = `<i class="cs-seg"><i style="width:${part(x)}%"></i></i>`;
+            if (!this.wide) return `<li class="${cls(x, i)}">${bar}</li>`;
+            return `<li class="${cls(x, i)}"><button class="cs-step" ${x.i !== undefined ? `data-act="chapter" data-i="${x.i}"` : `data-cact="goto" data-n="${x.n}"`} ${x.on ? 'aria-current="step"' : ''} ${x.state === 'off' ? 'disabled' : ''} ${x.why ? `title="${esc(x.why)}"` : ''}>${bar}<span class="cs-step-n" aria-hidden="true">${i + 1}</span><span class="cs-step-name">${esc(x.name)}</span>${x.badge ? `<span class="cs-badge">${x.badge}</span>` : ''}${said(x) ? `<span class="cs-sr">${said(x)}</span>` : ''}</button></li>`;
+        }).join('')}</ol>`;
         if (this.wide) {
             const f = document.activeElement; const back = el.contains(f) ? (f.dataset.n ? `[data-n="${f.dataset.n}"]` : `[data-i="${f.dataset.i}"]`) : '';
-            const row = (x, cls, attrs, n = '') => `<li><button class="cs-tab ${cls} ${x.on ? 'cs-on' : ''}" ${attrs} ${x.on ? 'aria-current="step"' : ''} ${x.state === 'off' ? 'disabled' : ''}>${n}<span class="cs-tab-name">${esc(x.name)}</span><span class="cs-tab-end">${mark(x)}</span></button></li>`;
-            const showPages = this.last || started; // before the first brief, one row stands for all of them
-            el.innerHTML = `${meter}<ol class="cs-tabs">
-                ${asked.map(x => row(x, x.done ? '' : 'cs-empty', `data-act="chapter" data-i="${x.i}" title="${esc(t('tab.title', x))}"`, `<span class="cs-tab-n">${x.i + 1}</span>`)).join('')}
-                ${asked.length ? `<li class="cs-tab-last"><button class="cs-tab cs-card-tab" data-act="chapter" data-i="${CARD}" title="${esc(w.make)}"><span class="cs-tab-name">${w.write}</span></button></li>` : ''}
-                ${showPages ? pages.map(x => row(x, asked.length ? 'cs-sub' : '', `data-cact="goto" data-n="${x.n}"`)).join('') : ''}</ol>`;
-            if (back) el.querySelector(`.cs-tab${back}`)?.focus({ preventScroll: true });
+            el.innerHTML = bars + (asked.length ? `<span class="cs-sr cs-meter">${count}</span>` : '');
+            if (back) el.querySelector(`.cs-step${back}`)?.focus({ preventScroll: true });
         } else {
-            const at = all.findIndex(x => x.on); const x = all[at] ?? all[0];
-            const open = (to) => all[to] && all[to].state !== 'off';
+            const at = all.findIndex(x => x.on); const open = (to) => all[to] && all[to].state !== 'off';
+            const f = document.activeElement?.closest?.('.cs-progress') && document.activeElement;
+            const back = !f ? '' : f.id ? `#${f.id}` : `[data-act="${f.dataset.act}"]`;
             el.innerHTML = `<div class="cs-where">
                     <button class="menu_button cs-icon" data-act="prev" ${open(at - 1) ? '' : 'disabled'} aria-label="${t('nav.prev')}">&lsaquo;</button>
-                    <select class="text_pole" id="cs-goto" data-act="goto" aria-label="${t('nav.go')}">${all.map((s, i) => `<option value="${i}" ${s.on ? 'selected' : ''} ${s.state === 'off' ? 'disabled' : ''}>${s.i !== undefined ? `${s.i + 1}. ` : ''}${esc(s.name)}${s.state === 'done' ? ' ✓' : s.done ? ` ${s.done}/${s.core}` : ''}</option>`).join('')}</select>
+                    <select class="text_pole" id="cs-goto" data-act="goto" aria-label="${t('nav.go')}">${all.map((s, i) => `<option value="${i}" ${s.on ? 'selected' : ''} ${s.state === 'off' ? 'disabled' : ''}>${i + 1}. ${esc(s.name)}${s.state === 'done' ? ' ✓' : s.done ? ` ${s.done}/${s.core}` : ''}</option>`).join('')}</select>
                     <button class="menu_button cs-icon" data-act="next" ${open(at + 1) ? '' : 'disabled'} aria-label="${t('nav.next')}">&rsaquo;</button>
-                </div>${x.i !== undefined ? meter : ''}`;
+                </div>${bars}${asked.length ? `<span class="cs-sr cs-meter">${count}</span>` : ''}`;
+            if (back) el.querySelector(back)?.focus({ preventScroll: true });
         }
     }
 
     // ----- chapter -----
+    /** The list of the ten chapters being answered, or just answered, from the first page. */
+    get building() { return this.build?.d === this.d && !this.last; }
+
     renderChapter() {
-        const d = this.d; const box = this.root.querySelector('.cs-chapter');
-        this.root.classList.toggle('cs-cardmode', this.last);
-        this.marginEl.remove(); this.root.querySelector('.cs-more-in').prepend(this.fillEl); this.fillEl.classList.remove('cs-primary');
+        if (this.held()) return;
+        const d = this.d; const box = this.$('.cs-chapter');
+        const CHAPTERS = this.chapters; const w = this.w; const first = this.last ? '' : CHAPTERS[0].questions[0].key; const building = this.building;
+        // Nothing but the first sentence yet: one question and one button, not a form.
+        const start = !this.last && !building && d.chapter === 0 && this.myself !== d && !this.written && !Object.entries(d.answers).some(([k, v]) => v?.trim() && k !== first);
+        this.root.classList.toggle('cs-starting', start || (building && !this.build.end));
         if (this.last) { this.cardStep.render(box); return; }
-        const CHAPTERS = this.chapters; const w = this.w;
+        this.renderUndo(null);
+        if (building) { draw(box, pageHtml(this.buildPage(), this.wide), `building-${this.build.end ?? ''}`); this.renderCard(); this.renderProgress(); return; }
         const c = CHAPTERS[d.chapter];
         if (!c.questions.some(q => q.key === d.active)) d.active = c.questions[0].key;
         const core = c.questions.filter(q => !q.advanced); const adv = c.questions.filter(q => q.advanced);
         const advOpen = adv.some(q => filled(d, q) || q.key === d.active);
         const list = (qs) => qs.map(q => this.questionHtml(q)).join('');
-        // Nothing written yet: one question and one button, not a form.
-        const start = d.chapter === 0 && !Object.values(d.answers).some(v => v?.trim());
-        const next = `<button class="menu_button ${start ? '' : 'cs-primary'}" data-act="next">${esc(t('ch.nextTo', { name: d.chapter === 9 ? w.write : chName(CHAPTERS[d.chapter + 1]) }))}</button>`;
+        const next = t('ch.nextTo', { name: d.chapter === 9 ? this.cardStep.pages()[0].name : chName(CHAPTERS[d.chapter + 1]) });
         draw(box, pageHtml(start ? {
-            title: t('start.title'), intro: t(`start.${this.kind}`),
-            body: `${ctx().onlineStatus === 'no_connection' ? `<p class="cs-callout cs-nomodel">${t('start.noModel')} ${t(ctx().standalone ? 'start.noModel.alone' : 'start.noModel.st')}</p>` : ''}
-                <div class="cs-start">${this.questionHtml(core[0])}<div class="cs-start-act"><span class="cs-dim">${t('start.fill')}</span></div></div>
-                <details class="cs-adv"><summary>${t('start.self')}</summary>${list([...core.slice(1), ...adv])}</details>`,
-            right: next,
+            size: 'cs-col-start', title: t(`start.head.${this.kind}`), intro: t(`start.${this.kind}`), body: this.startHtml(core[0]),
         } : {
-            title: `${d.chapter + 1}. ${esc(chName(c))}`,
+            title: esc(chName(c)),
             intro: `${esc(chSub(c))}${t('ch.subEnd')} <span class="cs-dim">${esc(t('ch.goes', { thing: w.thing, out: chOut(c) }))}</span>`,
-            body: `${list(core)}${adv.length ? `<details class="cs-adv" ${advOpen ? 'open' : ''}><summary>${t('ch.more', { n: adv.length })} <span class="cs-dim">${t('ch.more.help')}</span></summary>${list(adv)}</details>` : ''}`,
-            left: `<button class="menu_button" data-act="fill" title="${t('ch.fill.title')}" ${this.filling ? 'disabled' : ''}>${t('ch.fill')}</button>`,
-            right: `${d.chapter ? `<button class="menu_button cs-quiet" data-act="prev">${t('ch.back')}</button>` : ''}${next}`,
-        }, this.railed), `${this.kind}-${d.chapter}-${start}`);
-        if (start) box.querySelector('.cs-start-act').prepend(this.fillEl);
-        this.markActive();
+            body: `<p class="cs-ai-note cs-dim" hidden>${t('ch.allAi')}</p>${list(core)}${adv.length ? `<details class="cs-adv" ${advOpen ? 'open' : ''}><summary>${t('ch.more', { n: adv.length })} <span class="cs-dim">${t('ch.more.help')}</span></summary>${list(adv)}</details>` : ''}`,
+            left: `${d.chapter ? `<button class="menu_button cs-quiet" data-act="prev">${t('ch.back')}</button>` : ''}${c.questions.every(q => filled(d, q)) ? '' : `<button class="menu_button" data-act="fill" title="${t('ch.fill.title')}" ${this.filling ? 'disabled' : ''}>${t('ch.fill')}</button>`}<button class="menu_button cs-quiet" data-act="fill-all" title="${t('fillAll.title')}" ${this.filling ? 'disabled' : ''}>${t('fillAll')}</button>`,
+            right: `<button class="menu_button cs-primary" data-act="next">${esc(next)}</button>`,
+        }, this.wide), `${this.kind}-${d.chapter}-${start}`);
+        this.markActive(); this.markAi();
+        this.renderCard();
         this.renderProgress();
-        if (this.margin.key !== d.active) this.margin = { key: d.active, mode: null, items: [], loading: false, error: '' };
-        this.renderMargin();
-        this.placeMargin();
     }
 
+    /** When the model wrote every answer here, one line says so; a mark on each is for telling them from the user's own. */
+    markAi() {
+        const note = this.$('.cs-ai-note'); if (!note) return;
+        const has = this.chapters[this.d.chapter].questions.filter(q => filled(this.d, q)); const all = has.length > 0 && has.every(q => this.d.ai[q.key]);
+        note.hidden = !all; this.$('.cs-chapter').classList.toggle('cs-all-ai', all);
+    }
+
+    /** The first page: one sentence, sentences to borrow, and one button that makes the whole thing out of it. */
+    startHtml(q) {
+        const offline = ctx().onlineStatus === 'no_connection' && !ctx().standalone;
+        return `${offline ? `<p class="cs-callout cs-nomodel">${t('start.noModel')} ${t('start.noModel.st')}</p>` : ''}
+            <section class="cs-q cs-start" data-key="${q.key}">
+                <label class="cs-sr" for="cs-${q.key}">${esc(qLabel(q))}</label>
+                <textarea id="cs-${q.key}" class="text_pole" data-act="answer" placeholder="${esc(t(`start.ph.${this.kind}`))}">${esc(this.d.answers[q.key] ?? '')}</textarea>
+                <div class="cs-start-act"><button class="menu_button cs-primary cs-big" data-act="fill-all" ${this.filling ? 'disabled' : ''}>${t(`start.go.${this.kind}`)}</button>
+                    <button class="menu_button" data-act="inspire" title="${t('m.inspire.empty')}">${t('m.inspire')}</button><button class="cs-link cs-quiet" data-act="next">${t('start.self')}</button></div>
+                ${this.undo[q.key] !== undefined ? `<p class="cs-swapped">${t('start.replaced')} <button class="cs-link" data-act="undo">${t('start.mine')}</button></p>` : `<p class="cs-dim">${t('start.fill')}</p>`}
+                <div class="cs-ideas" aria-live="polite">${this.ideasHtml(q.key)}</div>
+            </section>
+            <section class="cs-examples"><h4>${t('start.examples')}</h4>${EXAMPLES[this.kind].map(k => `<button data-act="example" data-k="${k}">${t(k)}</button>`).join('')}${this.kind === 'card' ? `<button class="cs-from-book" data-act="kind" data-k="book">${t('start.book')}</button>` : ''}</section>`;
+    }
+
+    /** All ten chapters while the model answers them, each as it comes in with the first thing it says; then the way on. */
+    buildPage() {
+        const { at, end, error, link } = this.build; const first = this.chapters[0].questions[0].key; const d = this.d;
+        const rows = this.chapters.map((c, i) => {
+            const got = i < at || end === 'done' ? c.questions.map(q => (q.key === first ? '' : d.answers[q.key]?.trim())).find(Boolean) : ''; const now = i === at && !end;
+            const text = `<b>${esc(chName(c))}</b><span>${got ? esc(got.replace(/\s*\n\s*/g, ' ').slice(0, 220)) : now ? spin : ''}</span>`;
+            return `<li class="${got ? 'cs-done' : now ? 'cs-now' : ''} ${i === at - 1 && !end ? 'cs-fresh' : ''}">${end ? `<button data-act="chapter" data-i="${i}">${text}</button>` : text}</li>`;
+        }).join('');
+        return {
+            id: 'cs-p-build', title: end === 'done' ? t('build.done') : end ? t('build.stopped', { i: at + 1 }) : t(`build.head.${this.kind}`), intro: t(end === 'done' ? `build.done.${this.kind}` : end ? 'build.kept' : 'build.wait'),
+            body: `${error ? `<p class="cs-notice" role="alert"><span class="cs-error">${esc(error)}</span></p>` : ''}<ol class="cs-build ${end ? 'cs-pressable' : ''}">${rows}</ol>`,
+            left: end ? `<button class="menu_button cs-quiet" data-act="chapter" data-i="0">${t('build.look')}</button>` : '',
+            right: !end ? '' : end === 'done' ? `<button class="menu_button cs-primary" data-act="begin">${t(`${this.kind}.write`)}</button>`
+                : `${link && ctx().standalone ? `<button class="menu_button" data-act="connect">${t('sa.check')}</button>` : ''}<button class="menu_button cs-primary" data-act="fill-all">${t('book.continue')}</button>`,
+        };
+    }
+    /** From the list straight to the work after it. */
+    begin() { this.open(this.stops().find(x => x.n === 1)); this.cardStep.begin(); }
+
     questionHtml(q) {
-        const v = this.d.answers[q.key] ?? '';
+        const v = this.d.answers[q.key] ?? ''; const has = Boolean(v.trim()); const off = this.ideas.loading ? 'disabled' : '';
         return `<section class="cs-q" data-key="${q.key}">
             <div class="cs-q-head"><label for="cs-${q.key}">${esc(qLabel(q))}</label>
-                ${this.undo[q.key] !== undefined ? `<button class="cs-link" data-act="undo">${t('undo')}</button>` : ''}
-                ${this.d.ai[q.key] ? `<span class="cs-tag" title="${t('q.aiTag.title')}">${t('q.aiTag')}</span>` : ''}
+                ${this.d.ai[q.key] ? `<span class="cs-tag cs-ai" title="${t('q.aiTag.title')}">${t('q.aiTag')}</span>` : ''}
                 ${this.d.src?.[q.key]?.length && !this.d.ai[q.key] && !this.d.own?.[q.key] ? `<span class="cs-tag cs-from">${t('src.tag')}</span>` : ''}
+                <span class="cs-tools">
+                    ${this.undo[q.key] !== undefined ? `<button class="cs-link" data-act="undo">${t('undo')}</button>` : ''}
+                    <button class="cs-link" data-act="inspire" ${off} title="${t(has ? 'm.inspire.has' : 'm.inspire.empty')}">${t('m.inspire')}</button>
+                    <button class="cs-link" data-act="notes" ${off} title="${t('m.notes.title')}">${t('m.notes')}</button>
+                </span>
             </div>
-            <p class="cs-hint" id="cs-h-${q.key}">${esc(qHint(q))}</p>
-            <textarea id="cs-${q.key}" class="text_pole" aria-describedby="cs-h-${q.key}" data-act="answer">${esc(v)}</textarea>
+            <span class="cs-sr" id="cs-h-${q.key}">${esc(qHint(q))}</span>
+            <textarea id="cs-${q.key}" class="text_pole cs-plain" aria-describedby="cs-h-${q.key}" data-act="answer" placeholder="${esc(qHint(q))}">${esc(v)}</textarea>
+            <div class="cs-ideas" aria-live="polite">${this.ideasHtml(q.key)}</div>
             ${this.sourceHtml(q.key)}
         </section>`;
     }
@@ -324,13 +444,12 @@ class StoryBible {
     }
 
     refreshQuestion(key) {
-        const old = this.root.querySelector(`.cs-q[data-key="${CSS.escape(key)}"]`);
-        if (!old) return;
+        const old = this.$(`.cs-q[data-key="${CSS.escape(key)}"]`); if (!old) return;
+        if (old.classList.contains('cs-start')) { this.renderChapter(); return; }
         const tmp = document.createElement('div');
         tmp.innerHTML = this.questionHtml(this.questionOf(key)); const n = tmp.firstElementChild;
         old.replaceWith(n); fit(n);
-        this.markActive();
-        this.placeMargin();
+        this.markActive(); this.markAi();
     }
 
     markActive() {
@@ -339,88 +458,63 @@ class StoryBible {
 
     questionOf(key) { return questionsOf(this.kind).find(q => q.key === key); }
 
-    setActive(key) {
-        this.d.active = key; save();
-        this.markActive();
-        if (this.margin.key !== key && !this.margin.loading) this.margin = { key, mode: null, items: [], loading: false, error: '' };
-        this.renderMargin();
-        this.placeMargin();
-    }
+    setActive(key) { this.d.active = key; save(); this.markActive(); }
 
-    // ----- margin: notes and "Inspire me" -----
-    placeMargin() {
-        const m = this.marginEl; if (this.last) return;
-        if (this.railed) {
-            const body = this.root.querySelector('.cs-body');
-            if (m.parentElement !== body) body.appendChild(m);
-        } else {
-            const q = this.root.querySelector('.cs-q.cs-active');
-            if (q && q.nextElementSibling !== m) q.after(m);
-        }
-    }
-
-    renderMargin() {
-        const m = this.margin; const key = this.d.active; const q = this.questionOf(key);
-        const showing = m.key === key;
+    // ----- ideas, under the question they are for -----
+    ideasHtml(key) {
+        const m = this.ideas; if (m.key !== key || !(m.loading || m.error || m.items.length)) return '';
         const hasText = Boolean(this.d.answers[key]?.trim());
-        const el = this.marginEl;
-        el.innerHTML = `
-            <h4>${t('m.head')} <span class="cs-dim">${esc(t('m.for', { label: qLabel(q) }))}</span></h4>
-            <div class="cs-m-btns">
-                <span class="cs-inspire">
-                    <button class="menu_button" data-act="inspire" ${m.loading ? 'disabled' : ''}
-                        title="${t(hasText ? 'm.inspire.has' : 'm.inspire.empty')}">${t('m.inspire')}</button>
-                    <select class="text_pole" data-act="count" aria-label="${t('m.count')}">${COUNTS.map(n => `<option value="${n}" ${n === this.s.inspireCount ? 'selected' : ''}>${t('m.ideas', { n })}</option>`).join('')}</select>
-                </span>
-                <button class="menu_button cs-quiet" data-act="notes" ${m.loading ? 'disabled' : ''} title="${t('m.notes.title')}">${t('m.notes')}</button>
-            </div>
-            ${showing && (m.loading || m.items.length) ? '' : `<p class="cs-dim">${t(hasText ? 'm.help.has' : 'm.help.empty')}</p>`}
-            ${showing && m.loading ? loading(m.mode === 'inspire' ? t('m.askIdeas', { n: this.s.inspireCount }) : t('m.askNotes'), 'data-act="stop"') : ''}
-            ${showing && m.error ? `<div class="cs-error">${esc(m.error === 'Stopped.' ? t('stopped') : friendly(m.error))} <button class="cs-link" data-act="${m.mode || 'notes'}">${t('retry')}</button></div>` : ''}
-            ${showing && m.items.length ? `<ol class="cs-items">${m.items.map((it, i) => `
-                <li class="cs-item">
-                    <b>${esc(it.label)}</b>
-                    <p>${esc(it.text)}</p>
-                    <div class="cs-item-btns">
-                        <button class="cs-link" data-act="use" data-i="${i}" title="${t('m.use.title')}">${t('m.use')}</button>
-                        ${hasText ? `<button class="cs-link" data-act="add" data-i="${i}" title="${t('m.add.title')}">${t('m.add')}</button>` : ''}
-                    </div>
-                </li>`).join('')}</ol>` : ''}`;
+        if (m.loading) return loading(m.mode === 'inspire' ? t('m.askIdeas', { n: this.s.inspireCount }) : t('m.askNotes'), 'data-act="stop"');
+        if (m.error) return `<p class="cs-error">${esc(m.error === 'Stopped.' ? t('stopped') : explain(m.error))} <button class="cs-link" data-act="${m.mode || 'notes'}">${t('retry')}</button></p>`;
+        return `<ol class="cs-items">${m.items.map((it, i) => `<li><div><b>${esc(it.label)}</b><p>${esc(it.text)}</p></div>
+                <span><button class="menu_button" data-act="use" data-i="${i}" title="${t('m.use.title')}">${t('m.use')}</button>${hasText ? `<button class="cs-link cs-quiet" data-act="add" data-i="${i}" title="${t('m.add.title')}">${t('m.add')}</button>` : ''}</span></li>`).join('')}</ol>
+            <div class="cs-row">${m.mode === 'inspire' ? `<button class="cs-link" data-act="inspire">${t('m.again')}</button><select class="text_pole" id="cs-count" data-act="count" aria-label="${t('m.count')}">${COUNTS.map(n => `<option value="${n}" ${n === this.s.inspireCount ? 'selected' : ''}>${t('m.ideas', { n })}</option>`).join('')}</select>` : ''}
+                <button class="cs-link cs-quiet" data-act="ideas-close">${t('m.close')}</button></div>`;
+    }
+    /** Draw the ideas again, and every button that asks for more. */
+    renderIdeas() {
+        for (const q of this.root.querySelectorAll('.cs-q')) {
+            q.querySelector('.cs-ideas').innerHTML = this.ideasHtml(q.dataset.key);
+            q.querySelectorAll('[data-act="inspire"],[data-act="notes"]').forEach(b => { b.disabled = Boolean(this.ideas.loading); });
+        }
+        // The button that was pressed is off or gone: the keyboard goes on from what came in its place.
+        if (this.ideas.key && document.activeElement === document.body) this.$('.cs-ideas button')?.focus({ preventScroll: true });
     }
 
-    async suggest(mode) {
-        const key = this.d.active;
+    async suggest(mode, key = this.d.active) {
         const count = mode === 'inspire' ? this.s.inspireCount : 3;
         this.busy?.abort();
         this.busy = new AbortController();
-        const signal = this.busy.signal;
-        this.margin = { key, mode, items: [], loading: true, error: '' };
-        this.renderMargin();
+        const signal = this.busy.signal; const mine = { key, mode, items: [], loading: true, error: '' };
+        this.ideas = mine; if (key !== this.d.active) this.setActive(key);
+        this.renderIdeas(); this.showIdeas(key);
         try {
             const p = suggestPrompt({ mode, key, count, answers: this.d.answers, name: this.d.name, book: this.d.book });
-            const got = await askJson(ctx(), p, raw => readItems(raw, count), signal);
-            const items = got.filter(it => !lateIn(`${it.label} ${it.text}`, this.d.book?.late)); // nobody the book brings in later
-            if (!items.length) throw new Error(t('cast.leaked', { n: got.length }));
-            if (this.margin.key === key) this.margin = { key, mode, items, loading: false, error: '' };
-        } catch (e) {
-            if (this.margin.key === key) this.margin = { key, mode, items: [], loading: false, error: signal.aborted ? 'Stopped.' : String(e?.message || e) };
-        } finally { if (this.busy?.signal === signal) this.busy = null; }
-        if (this.d.active === key) this.renderMargin();
+            const got = await ask(ctx(), p, raw => readItems(raw, count), signal);
+            mine.items = got.filter(it => !lateIn(`${it.label} ${it.text}`, this.d.book?.late)); // nobody the book brings in later
+            if (!mine.items.length) throw new Error(t('cast.leaked', { n: got.length }));
+        } catch (e) { mine.error = signal.aborted ? 'Stopped.' : String(e?.message || e); } finally { mine.loading = false; if (this.busy?.signal === signal) this.busy = null; }
+        if (this.ideas === mine) { this.renderIdeas(); this.showIdeas(key); }
+    }
+
+    /** The ideas with their question above them, unless a long answer would push them out of sight. */
+    showIdeas(key) {
+        const q = this.$(`.cs-q[data-key="${CSS.escape(key)}"]`); const ideas = q?.querySelector('.cs-ideas'); if (!ideas) return;
+        reveal(ideas.getBoundingClientRect().top - q.getBoundingClientRect().top < innerHeight / 3 ? q : ideas);
     }
 
     applyItem(i, how) {
-        const key = this.d.active; const it = this.margin.items[i];
-        if (!it || this.margin.key !== key) return;
+        const { key, items } = this.ideas; const it = items[i]; if (!it) return;
         const old = this.d.answers[key] ?? '';
-        this.undo = { [key]: { text: old, ai: this.d.ai[key], src: this.d.src?.[key], own: this.d.own?.[key] } };
+        this.undo = { [key]: { text: old, ai: this.d.ai[key], src: this.d.src?.[key], own: this.d.own?.[key], ideas: this.ideas } };
         this.d.answers[key] = how === 'add' && old.trim() ? `${old.trim()} ${it.text}` : it.text;
         delete this.d.ai[key];
-        if (how !== 'add') delete this.d.src?.[key]; // another answer: what the book says is not behind it
+        if (how !== 'add') { delete this.d.src?.[key]; this.ideas = { key: null, items: [] }; } // another answer: what the book says is not behind it
         this.changed(key);
         save();
         this.refreshQuestion(key);
-        this.renderProgress();
-        this.renderMargin();
+        this.renderProgress(); this.renderCard();
+        const box = this.$(`#cs-${CSS.escape(key)}`); box?.focus({ preventScroll: true }); reveal(box?.closest('.cs-q'));
     }
 
     /** This answer is no longer as it came from the book. */
@@ -428,41 +522,59 @@ class StoryBible {
 
     // ----- filling blanks -----
     async fillChapter(chapter, signal) {
-        const p = fillPrompt({ chapter, answers: this.d.answers, name: this.d.name, kind: this.kind, book: this.d.book });
+        const d = this.d;
+        const p = fillPrompt({ chapter, answers: d.answers, name: d.name, kind: this.kind, book: d.book, naming: !d.name?.trim() });
         if (!p.keys.length) return 0;
-        const got = await askJson(ctx(), p, raw => readAnswers(raw, p.keys), signal);
+        const got = await ask(ctx(), p, raw => readAnswers(raw, p.keys), signal);
         let n = 0;
+        const name = cleanName(got.name); delete got.name;
+        if (name && !d.name?.trim() && !lateIn(name, d.book?.late)) { d.name = name; d.ai.name = true; this.renderName(); }
         for (const [k, v] of Object.entries(got)) {
-            if (this.d.answers[k]?.trim()) continue; // the writer typed something meanwhile
-            if (lateIn(v, this.d.book?.late)) { this.tooSoon++; continue; } // it names somebody the book brings in later
-            this.d.answers[k] = v; this.d.ai[k] = true; delete this.d.src?.[k]; n++;
+            if (d.answers[k]?.trim()) continue; // the writer typed something meanwhile
+            if (lateIn(v, d.book?.late)) { this.tooSoon++; continue; } // it names somebody the book brings in later
+            d.answers[k] = v; d.ai[k] = true; delete d.src?.[k]; n++;
         }
         save();
         return n;
     }
 
+    /** Which chapter is being filled, with Stop. Also after another message took its place. */
+    filled() {
+        if (!this.filling) return; const i = this.fillAt ?? 0;
+        this.status(`${spin} ${esc(this.fillAll ? t('fill.all', { i: i + 1, name: chName(this.chapters[i]) }) : t('fill.one'))} <button class="cs-link" data-act="stop-fill">${t('stop')}</button>`);
+    }
+
     async runFill(all) {
         if (this.filling) return;
+        if (this.cardStep.working) { this.status(t('wait'), true); return; }
         this.fillCtl = new AbortController(); const signal = this.fillCtl.signal;
-        this.filling = true; this.tooSoon = 0; this.setButtons(true);
+        // From the first page the user watches the chapters come in, and the list of them stays when they are there.
+        this.build = all && (this.$('.cs-start') || this.building) ? { d: this.d, at: 0 } : null;
+        this.filling = true; this.tooSoon = 0; this.setButtons(true); this.root.classList.add('cs-filling');
         const CHAPTERS = this.chapters;
         const chapters = all ? CHAPTERS.map((_, i) => i) : [this.d.chapter];
-        let n = 0;
+        let n = 0; let error = null;
+        const paint = (i) => { if (this.building || i === this.d.chapter) this.renderChapter(); else { this.renderProgress(); if (!this.last) this.renderCard(); } };
         try {
             for (const i of chapters) {
                 if (signal.aborted) break;
-                this.fillAt = i; this.renderProgress(); // its row in the outline shows the spinner, and a check mark when it is done
-                this.status(`${spin} ${esc(all ? t('fill.all', { i: i + 1, name: chName(CHAPTERS[i]) }) : t('fill.one'))} <button class="cs-link" data-act="stop-fill">${t('stop')}</button>`);
+                this.fillAt = i; if (this.build) this.build.at = i; if (this.building) this.renderChapter(); else this.renderProgress(); // light runs along its step, and the step fills when it is done
+                this.fillAll = all; this.filled();
                 n += await this.fillChapter(i, signal);
-                if (i === this.d.chapter) this.renderChapter(); else this.renderProgress();
+                if (this.build && !signal.aborted) this.build.at = i + 1;
+                paint(i);
             }
-            this.status(esc([signal.aborted ? t('fill.stopped', { n }) : n ? t('fill.done', { n }) : this.tooSoon ? '' : t('fill.nothing'), this.tooSoon ? t('cast.leaked', { n: this.tooSoon }) : ''].filter(Boolean).join(' ')));
-        } catch (e) {
-            this.status(esc(signal.aborted ? t('fill.stopped', { n }) : t('fill.failed', { e: friendly(e) })), true);
-        } finally {
-            this.filling = false; this.fillAt = null; this.setButtons(false);
-            this.renderChapter();
+        } catch (e) { if (!signal.aborted) error = e; }
+        this.filling = false; this.fillAt = null; this.setButtons(false); this.root.classList.remove('cs-filling');
+        const soon = this.tooSoon ? t('cast.leaked', { n: this.tooSoon }) : ''; const b = this.build;
+        if (b) {
+            b.end = error ? 'failed' : signal.aborted ? 'stopped' : 'done'; b.at = Math.min(b.at, CHAPTERS.length - 1); b.error = error ? explain(error) : ''; b.link = error && aboutConnection(error);
+            this.status(esc(soon)); this.renderChapter(); this.moved(); return;
         }
+        const onward = all && !signal.aborted && !error && this.chapters.every(c => c.questions.some(q => filled(this.d, q))) ? ` <button class="cs-link" data-cact="goto" data-n="1">${t(`fill.next.${this.kind}`)}</button>` : '';
+        if (error) this.status(esc(t('fill.failed', { e: explain(error) })), true);
+        else this.status(esc([signal.aborted ? t('fill.stopped', { n }) : n ? t('fill.done', { n }) : this.tooSoon ? '' : t('fill.nothing'), soon].filter(Boolean).join(' ')) + onward);
+        this.renderChapter();
     }
 
     setButtons(disabled) {
@@ -471,7 +583,7 @@ class StoryBible {
 
     status(html, isError = false) {
         const el = this.root.querySelector('.cs-status');
-        el.innerHTML = html ? `<span>${html}</span>${/data-act="stop-fill"/.test(html) ? '' : `<button class="cs-link cs-quiet" data-act="hide-status" aria-label="${t('close')}">✕</button>`}` : '';
+        el.innerHTML = html ? `<span>${html}</span>${/data-act="stop-fill"|data-cact="stop"/.test(html) ? '' : `<button class="cs-link cs-quiet cs-x" data-act="hide-status" aria-label="${t('close')}">✕</button>`}` : '';
         el.classList.toggle('cs-error', isError);
     }
 
@@ -479,59 +591,84 @@ class StoryBible {
     newCard() {
         if (this.filling || this.busy || this.cardStep.working) { this.status(t('wait'), true); return; }
         if (this.kind === 'book') { this.steps.book.forget(); return; }
-        const d = this.d; const started = Object.values(d.answers).some(v => v?.trim()) || (this.kind === 'world' && Boolean(d.world?.lore?.length));
-        if (started && this.kind === 'world') {
+        const d = this.d; const begun = started(d) || (this.kind === 'world' && Boolean(d.world?.lore?.length));
+        if (begun && this.kind === 'world') {
             const saved = d.world?.saved;
             const msg = saved ? t('new.world.saved', { book: saved.book, where: { t: ctx().standalone ? 'new.where.file' : 'new.where.st' } }) : t('new.world.unsaved');
             if (!window.confirm(msg)) return;
-        } else if (started) {
+        } else if (begun) {
             const saved = d.card?.saved;
             const msg = saved ? t('new.card.saved', { name: saved.name, where: { t: ctx().standalone ? 'new.where.file' : 'new.where.st' } }) : t('new.card.unsaved');
             if (!window.confirm(msg)) return;
         }
         const slot = this.kind === 'world' ? 'world' : 'draft';
         this.s[slot] = structuredClone(DEFAULTS[slot]); this.d = this.s[slot]; this.undo = {};
-        this.margin = { key: null, mode: null, items: [], loading: false, error: '' };
-        this.root.querySelector('[data-act="name"]').value = '';
+        this.ideas = { key: null, items: [] }; this.face.look = null; this.build = this.naming = this.names = null;
         save(); this.status(''); this.renderKind(); this.renderChapter();
     }
 
     // ----- events -----
-    /** Jump to a chapter and question, e.g. from the Card step's "Change them". */
+    /** Jump to a chapter and question, e.g. from a fact on the card. */
     goTo(chapter, key) {
-        this.d.chapter = chapter; this.d.active = key; save();
+        this.d.chapter = chapter; this.d.active = key; this.build = null; this.root.classList.remove('cs-peeked'); save();
         this.renderChapter();
-        const box = this.root.querySelector(`.cs-q[data-key="${CSS.escape(key)}"] textarea`); box?.focus({ preventScroll: true }); reveal(box?.closest('.cs-q'), 'center');
+        const box = this.$(`.cs-q[data-key="${CSS.escape(key)}"] textarea`); box?.focus({ preventScroll: true }); reveal(box?.closest('.cs-q'), 'center');
+    }
+
+    /** Run something that needs a model; without one, connect it first (the standalone page) or say how to (SillyTavern). */
+    async withModel(fn) {
+        const c = ctx();
+        if (c.onlineStatus !== 'no_connection' || !c.standalone) return fn(); // SillyTavern can write without having tested its connection; if it cannot, the error says so
+        return await c.standalone.connect?.() ? fn() : undefined;
     }
 
     onClick(e) {
-        if (!this.wide && !e.target.closest('.cs-more summary')) this.root.querySelector('.cs-more').open = false;
         const cb = e.target.closest('[data-cact]');
         if (cb?.dataset.cact === 'goto') { this.open(this.stops().find(x => x.n === Number(cb.dataset.n))); return; }
-        if (cb) { if (!cb.disabled) this.cardStep.onClick(cb); return; }
+        if (cb) {
+            if (cb.disabled) return;
+            if (STEP_ASKS.has(cb.dataset.cact)) this.withModel(() => this.cardStep.onClick(cb)); else this.cardStep.onClick(cb);
+            return;
+        }
         const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
-        const act = b.dataset.act; const d = this.d;
-        if (act === 'chapter') { d.chapter = Number(b.dataset.i); if (d.chapter === CARD) this.cardStep.page = null; save(); this.renderChapter(); this.moved(); }
+        const act = b.dataset.act; const d = this.d; const key = b.closest('.cs-q')?.dataset.key;
+        if (ASKS.has(act)) { this.withModel(() => (act === 'fill' ? this.runFill(false) : act === 'fill-all' ? this.runFill(true) : act === 'names' ? this.suggestNames() : act === 'begin' ? this.begin() : this.suggest(act, key))); return; }
+        if (act === 'chapter') this.open(this.stops().find(x => x.i === Number(b.dataset.i)));
+        else if (act === 'connect') ctx().standalone?.connect?.();
+        else if (act === 'name-use') { const x = this.names?.items[Number(b.dataset.i)]; if (x) { this.setName(x.label); this.names = null; this.paintNames(); this.$('#cs-name-now')?.focus({ preventScroll: true }); } }
         else if (act === 'prev') this.step(-1);
-        else if (act === 'next') this.step(1);
+        else if (act === 'next') this.next();
         else if (act === 'hide-status') this.status('');
-        else if (act === 'notes' || act === 'inspire') this.suggest(act);
         else if (act === 'use' || act === 'add') this.applyItem(Number(b.dataset.i), act);
+        else if (act === 'ideas-close') { const at = this.ideas.key; this.ideas = { key: null, items: [] }; this.renderIdeas(); this.$(`.cs-q[data-key="${CSS.escape(at)}"] [data-act="inspire"]`)?.focus({ preventScroll: true }); }
         else if (act === 'stop') this.busy?.abort();
         else if (act === 'stop-fill') this.fillCtl?.abort();
         else if (act === 'undo') {
-            const key = b.closest('[data-key]').dataset.key;
             if (this.undo[key] !== undefined) {
-                const was = this.undo[key]; delete this.undo[key]; d.answers[key] = was.text;
+                const was = this.undo[key]; delete this.undo[key]; d.answers[key] = was.text; if (was.ideas) this.ideas = was.ideas;
                 for (const f of ['ai', 'src', 'own']) { if (was[f] !== undefined) (d[f] ??= {})[key] = was[f]; else delete d[f]?.[key]; }
-                save(); this.refreshQuestion(key); this.renderProgress();
+                save(); this.refreshQuestion(key); this.renderProgress(); this.renderCard();
             }
         }
-        else if (act === 'fill') this.runFill(false);
-        else if (act === 'fill-all') this.runFill(true);
+        else if (act === 'example') {
+            const q = this.chapters[0].questions[0].key; let box = this.$('.cs-start textarea');
+            const old = box.value; this.undo = old.trim() && old !== t(b.dataset.k) ? { [q]: { text: old, ai: d.ai[q] } } : {};
+            d.answers[q] = t(b.dataset.k); save(); this.renderChapter(); box = this.$('.cs-start textarea'); this.renderProgress(); this.renderCard(); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+        }
         else if (act === 'new') this.newCard();
         else if (act === 'kind') this.setKind(b.dataset.k);
-        else if (act === 'copy') navigator.clipboard.writeText(asText(d, this.kind)).then(() => this.status(esc(t('copied', { bible: this.w.bible }))), () => this.status(t('noClipboard'), true));
+        else if (act === 'copy') navigator.clipboard.writeText(this.written ? writtenText(d, this.kind) : asText(d, this.kind)).then(() => this.status(esc(t('copied', { what: { t: this.written ? `${this.kind}.thing` : 'copy.answers' } }))), () => this.status(t('noClipboard'), true));
+        // on the card
+        else if (act === 'edit') { const q = b.dataset.q; this.goTo(this.chapters.findIndex(c => c.questions.some(x => x.key === q)), q); }
+        else if (act === 'look') { this.face.look = b.dataset.v; this.renderCard(this.beside, this.small); }
+        else if (act === 'peek') { this.root.classList.toggle('cs-peeked'); this.renderCard(this.beside, this.small); }
+        else if (act === 'entry') { d.chapter = CARD; this.root.classList.remove('cs-peeked'); this.cardStep.page = 1; this.renderChapter(); this.steps.world.trial.go(Number(b.dataset.i)); }
+        else if (act === 'person') { this.root.classList.remove('cs-peeked'); this.steps.book.cast.choose(b.dataset.id); }
+    }
+    /** From the first page, "next" is the rest of that chapter; everywhere else it is the next page. */
+    next() {
+        if (!this.$('.cs-start')) { this.step(1); return; }
+        this.myself = this.d; this.goTo(0, this.chapters[0].questions[0].key);
     }
 
     onInput(e) {
@@ -550,26 +687,27 @@ class StoryBible {
         if (t.dataset.act === 'answer') {
             const key = t.closest('[data-key]').dataset.key;
             this.d.answers[key] = t.value;
-            delete this.d.ai[key]; this.changed(key); t.closest('.cs-q').querySelector('.cs-tag')?.remove();
+            delete this.d.ai[key]; this.changed(key); t.closest('.cs-q').querySelectorAll('.cs-tag').forEach(x => x.remove()); this.markAi();
             fit(t);
-            save(); this.renderProgress();
-        } else if (t.dataset.act === 'name') { this.d.name = t.value; save(); }
+            save(); this.renderProgress(); this.renderCard();
+        } else if (t.dataset.act === 'name') { if (/\n/.test(t.value)) t.value = t.value.replace(/\s*\n\s*/g, ' '); if (e.isComposing && e.type === 'input') { this.d.name = t.value; return; } this.setName(t.value); if (!this.beside) this.renderCard('', this.small); this.cardStep.named?.(); }
     }
 
     onChange(e) {
         const t = e.target;
         if (t.dataset.act === 'goto') this.open(this.stops()[Number(t.value)]);
         else if (t.dataset.act === 'count') { this.s.inspireCount = Number(t.value); save(); }
+        else if (t.dataset.act === 'picture') { this.setPicture(t.files?.[0]); t.value = ''; }
         else if (t.dataset.act === 'cn') { this.s.showCn = t.checked; save(); setLang(t.checked ? 'zh' : 'en'); }
     }
 }
 
 
-function friendly(e) {
-    const m = String(e?.message || e);
-    if (/not reply with JSON|no usable|filled none/.test(m)) return t('err.small', { m: errText(m) });
-    if (/status 4\d\d|401|403|API key/i.test(m)) return t(ctx().standalone ? 'err.refused.alone' : 'err.refused.st', { m: errText(m) });
-    return errText(m);
+/** The card or the lorebook as text, the way someone would paste it somewhere. */
+function writtenText(d, kind) {
+    const lore = (kind === 'card' ? d.card.lore : d.world.lore).map(e => `### ${e.comment}${e.keys?.length ? ` (${e.keys.join(', ')})` : ''}\n${e.content}`).join('\n\n');
+    if (kind === 'world') return `# ${d.name || t('untitled.world')}\n\n${lore}`;
+    return [`# ${d.name || t('untitled.card')}`, ...FIELDS.filter(([k]) => d.card.fields[k]?.trim()).map(([k]) => `## ${t(`field.${k}`)}\n${d.card.fields[k].trim()}`), ...(lore ? [`## ${t('field.lore')}\n${lore}`] : [])].join('\n\n');
 }
 
 export function asText(d, kind = 'card') {

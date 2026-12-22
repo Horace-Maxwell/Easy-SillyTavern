@@ -236,7 +236,7 @@ export const CHECKS = {
     assistant: { title: 'Stays in the story (no assistant voice, option menus or refusals)', cause: 'model', fix: 'This usually comes from the model or the preset, not the card. Try another preset, or a model that is less strict about roleplay.' },
     empty: { title: 'Every reply has text', cause: 'model', fix: 'A reply came back empty. Check the connection and the model in SillyTavern.' },
     cut_off: { title: 'Replies are not cut off', cause: 'settings', fix: 'Replies stop mid-sentence. Raise "Max Response Length (tokens)" in AI Response Configuration (the sliders icon).' },
-    too_long: { title: 'Reply length matches your Contract', cause: 'card', fields: ['first_mes'], fix: 'Replies run longer than your Contract asks. The model copies the first message\'s length, so shorten the first message.' },
+    too_long: { title: 'Reply length matches what you asked for', cause: 'card', fields: ['first_mes'], fix: 'Replies run longer than you asked for. The model copies the first message\'s length, so shorten the first message.' },
     voice: { title: 'Sounds like the character', cause: 'card', fields: ['mes_example'], advisory: true, fix: 'The voice drifted from the example dialogue. Make the examples more distinctive and keep the voice summary in the description.' },
     respects_action: { title: 'Accepts what you do', cause: 'model', fix: 'The character undid or ignored the player\'s action. This is mostly the model; a line in the character\'s note can help ("treats {{user}}\'s stated actions as done").' },
     no_softening: { title: 'Keeps their nature under pressure', cause: 'model', fix: 'The character gave in too easily. Many models soften characters whatever the card says; writing the trait as a method and a motive, and showing it once in the examples, helps a little.' },
@@ -252,8 +252,11 @@ function finding(id, ok, { quote = '', script = '', turn = null, extra = '', ex 
     return { id, ok, title: c.title, cause: c.cause, fields: c.fields ?? [], advisory: Boolean(c.advisory), fix: ok ? '' : c.fix, quote, script, turn, extra, ...(ex ? { ex: { k: ex[0], v: ex[1] } } : {}), by };
 }
 
-/** Merge code and judge findings: one line per check; a failure from either source wins. */
-export function buildReport(findings) {
+/**
+ * Merge code and judge findings: one line per check; a failure from either source wins.
+ * unjudged: titles of the scripts the judge gave no usable answer for, so the report can say what it leaves out.
+ */
+export function buildReport(findings, { unjudged = [] } = {}) {
     const byId = new Map();
     for (const f of findings) {
         const prev = byId.get(f.id);
@@ -269,5 +272,6 @@ export function buildReport(findings) {
         items: list,
         failed: list.filter(f => !f.ok && !f.advisory).length,
         cardProblems: list.filter(f => !f.ok && f.cause === 'card' && !f.advisory).length,
+        unjudged: [...unjudged],
     };
 }

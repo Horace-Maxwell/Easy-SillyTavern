@@ -55,9 +55,9 @@ Cardsmith also works without SillyTavern open, as a page on your own computer. I
 
 1. Download this repository (**Code → Download ZIP**, then unzip) or `git clone` it.
 2. Double-click **Start Cardsmith.command** on macOS or **Start Cardsmith.bat** on Windows, or run `npm start` in the folder. Your browser opens Cardsmith.
-3. Press **Connect a model** at the top. Pick DeepSeek, SiliconFlow, Kimi, DashScope, Zhipu, OpenRouter, OpenAI, Ollama, LM Studio or any OpenAI-compatible address, paste your key and press **Connect and test**.
+3. Press **Connect a model** at the top. Pick DeepSeek, SiliconFlow, Kimi, DashScope, Zhipu, OpenRouter, OpenAI, Ollama, LM Studio or any OpenAI-compatible address, paste your key and press **Connect**. **Get a key** opens the page where the service makes one.
 
-Everything works the same, except that step 4 **downloads a PNG character card** with the lorebook inside instead of saving it. Import it in SillyTavern's character list; the first time you open the character, say Yes when it offers to import the lorebook. The PNG also works in other apps that read character cards. The key stays in your browser and goes only to the address you entered.
+Everything works the same, except that the last step **downloads a PNG character card** with the lorebook inside instead of saving it, and the health check comes before it. Import it in SillyTavern's character list; the first time you open the character, say Yes when it offers to import the lorebook. The PNG also works in other apps that read character cards. The key stays in your browser and goes only to the address you entered.
 
 The first time, macOS may refuse to open **Start Cardsmith.command** because it is from an unidentified developer. Press **Done**, open **System Settings → Privacy & Security**, scroll down to the message about it and press **Open Anyway**, then confirm. (On macOS 14 and older, right-clicking the file and choosing **Open** also works.) Or run `npm start` in the folder from Terminal.
 
@@ -78,7 +78,7 @@ Then just say "make me a SillyTavern character with Cardsmith" (or a world). If 
 | | By hand | With Cardsmith |
 |---|---|---|
 | Where to start | A blank description box | Ten short chapters of questions; answer only what you care about |
-| Filling the gaps | You write every field | **Fill every blank** drafts the rest from your own answers |
+| Filling the gaps | You write every field | One press drafts the rest from your own answers |
 | Classic mistakes (the opening speaks for you, the description describes *you*, lorebook keys nobody types) | Found after an hour of chatting | Caught by rules in code before you save, most with a one-click fix |
 | Does it actually play well? | Chat with it and hope | Four automatic test scenes with **your** model and preset, then a report |
 | Repeated catchphrases, cut-off replies, lore that never fires | Hard to notice, harder to trace | Named, quoted, linked to the exact turn, and labelled *card* or *settings* |
@@ -88,15 +88,17 @@ Then just say "make me a SillyTavern character with Cardsmith" (or a world). If 
 
 ### 1. Story Bible: answer what you like, let the model fill the rest
 
-![The Story Bible with Inspire me suggestions](docs/1-story-bible.png)
+![A chapter of the Story Bible, with ideas under one of its questions and the character taking shape beside it](docs/1-story-bible.png)
 
-Ten chapters: Spark, Contract, World, Moment, Backstory, Character, Voice, Bonds, Hooks and Opening. The outline on the left shows how far you are, and the button at the bottom right is always the next step. Type one sentence and press **Fill every blank**, or press **Inspire me** on any question for 3 to 10 different takes on it. Anything the model wrote is tagged *AI draft* until you edit it. The **中文** box at the top switches the whole interface to Chinese (it starts ticked when the browser's language is Chinese).
+Ten chapters: Idea, How it plays, Setting, Scene, Backstory, Character, Voice, Relationships, Plot and Opening. Write one sentence, or start from an example, and press **Build the character**: you watch the ten chapters being answered, and the card beside the page fills in as they come. Then change what you like, right on the page. **Give me ideas** on any question offers 3 to 10 different takes on it, right under that question; **Suggestions** gives three short things to add to what you wrote. Whatever a suggestion replaces can be brought back with **Undo**. The strip across the top shows every step and how far each one is; the button at the bottom right is always the next step. You can give the character a picture at any time: press **Add a picture**, or drop one on the card. No name yet? The model proposes one with the first chapters, and offers more when you ask. Anything the model wrote is tagged *AI draft* until you edit it. The **中文** box at the top switches the whole interface to Chinese (it starts ticked when the browser's language is Chinese).
 
 ### 2. Brief, card and checks
 
-![The card page: the outline on the left, the written card, and a problem the checks flagged beside it](docs/2-card-and-checks.png)
+![The card page: every step along the top, the written card with what the checks flagged, and how it will look in the chat](docs/2-card-and-checks.png)
 
 Cardsmith first writes a one-page **brief** you can correct, then the **card**: description, personality, scenario, character's note, first message, example dialogue and a lorebook, in the language you wrote the Bible in. Rules in code then **check** it. In this example the first draft of the opening acted for the player, so it was rewritten automatically before you even saw it.
+
+The card is written in pieces, and you watch them come in. If a call fails halfway, the finished pieces are kept and **Continue** goes on from the one that is missing. Changed an answer afterwards? The card page says which, and brings the card up to date when you want. Every rewrite, fix and removed entry can be undone.
 
 ### 3. Save, then the health check
 
@@ -118,10 +120,10 @@ Every finding links to the turn it came from. The transcripts show what you said
 
 ![A world written as a lorebook: an overview and rules that are always on, then places, powers and people](docs/5-world.png)
 
-Switch the top of the panel from **Character card** to **World**. The World Bible has its own ten chapters: Spark, Contract, Rules, Places, Powers, People, Past, Daily life, Player and Opening. The same **Fill every blank** and **Inspire me** work here. The last step writes a **lorebook**:
+Switch the top of the panel from **Character card** to **World**. The World Bible has its own ten chapters: Idea, How it's told, Rules, Places, Powers, People, Past, Daily life, Player and Opening. Writing it from one sentence and **Give me ideas** work the same here. The last step writes a **lorebook**:
 
 - An overview and the world's rules are **always on**. The rules sit close to the latest messages, so their costs still hold in long chats.
-- Places, powers, people, customs, past events and hooks are sent only when they come up in the chat. People don't pull in other entries, and the secret is held back for the first few messages.
+- Places, powers, people, customs, past events and plot threads are sent only when they come up in the chat. People don't pull in other entries, and the secret is held back for the first few messages.
 - Checks in code flag ordinary keywords, Chinese keywords of one character, too many always-on entries, and entries that never name their subject (titles and keywords are not sent to the model).
 
 Inside SillyTavern, **Save to SillyTavern** adds it to your lorebooks and **Turn it on for every chat** makes it an active world, so any character can use it. **Download as .json** gives a standard World Info file that SillyTavern and RisuAI import.
@@ -135,11 +137,11 @@ Switch the top of the panel to **From a book** and choose a novel, setting book 
 - merges the same person under different names, but never two people who share a form of address (少爷, 长老) or an office (宗主), and never a person with a place;
 - writes one entry per person, place, faction, item and event, from facts across the whole book, plus an overview and the rules of the world, and opens it in the World step to review, check and save.
 
-**Make a character card of someone in the book.** Once the lorebook is done, open **Character card** in the outline and pick a person, the chapter after which your story opens, and who you play (someone new, or another person of the book). Cardsmith fills in the Story Bible from the notes on that person, and copies sample lines word for word from the text. Under each answer you see what the book says; answers the book does not back are marked "AI draft". Nothing told after the chosen chapter is sent, someone whose other identity is not out yet stays two people, and an answer that names somebody who only turns up later is dropped. If you want the character to keep a secret the book reveals later, tick that box: it goes into "Secret" only. Then write, check and playtest the card as usual; when the story opens where the reading ends, the card takes the book's own entries about its world along.
+**Make a character card of someone in the book.** Once the lorebook is done, open **Character card** in the steps along the top, or press a name on the panel beside the page, and pick a person, the chapter after which your story opens, and who you play (someone new, or another person of the book). Cardsmith fills in the Story Bible from the notes on that person, and copies sample lines word for word from the text. Under each answer you see what the book says; answers the book does not back are marked "AI draft". Nothing told after the chosen chapter is sent, someone whose other identity is not out yet stays two people, and an answer that names somebody who only turns up later is dropped. If you want the character to keep a secret the book reveals later, tick that box: it goes into "Secret" only. Then write, check and playtest the card as usual; when the story opens where the reading ends, the card takes the book's own entries about its world along.
 
-**Check it against the book.** In the World step, **Source** opens an entry beside the passages it was written from; click a sentence of the entry and the closest ones light up. The **Who is who** page lists the names that were joined into one person, and people who may be the same, each with what the book says. Merge or split them, and only the entries this touches are written again; your edits to the others stay.
+**Check it against the book.** In the World step, **Source** opens an entry beside the passages it was written from; click a sentence of the entry and the closest ones light up. The **Check names** page lists the names that were joined into one person, and people who may be the same, each with what the book says. Merge or split them, and only the entries this touches are written again; your edits to the others stay.
 
-**See what it covers, and what reading again changes.** Once the lorebook is done, the **Coverage** page shows a square per chapter for how much was noted there, chapters where nothing was, parts that could not be read, and what was found but has no entry, with a button to add one. When you open the lorebook after reading the book again, or after merging or splitting names, you get a list of the changes first, word by word: tick what you want, and undo it if you change your mind. Entries you edited are not ticked, and entries you added yourself are never touched.
+**See what it covers, and what reading again changes.** Once the lorebook is done, the **What was left out** page shows how much was noted in each chapter, chapters where nothing was, parts that could not be read, and what was found but has no entry, with a button to add one. When you open the lorebook after reading the book again, or after merging or splitting names, you get a list of the changes first, word by word: tick what you want, and undo it if you change your mind. Entries you edited are not ticked, and entries you added yourself are never touched.
 
 **Try a message.** In the World step, type something a player might say and see which entries SillyTavern would send with it, which keyword brought each one in, and roughly how many tokens that costs. Nothing goes to the model. It also tells you whether SillyTavern's recursive scan is on: without it, naming a place does not bring in the people found there.
 
@@ -157,7 +159,7 @@ Switch the top of the panel to **From a book** and choose a novel, setting book 
 
 **Can I edit the card afterwards?** Yes. Every field is a normal text box, and the card is an ordinary SillyTavern character. Your Story Bible answers are stored inside it (`extensions.cardsmith`), so they travel with the card if you share it.
 
-**Can I write a second card?** Press **New card** below the outline (on a phone, in the ⋯ menu). Cards you already saved stay in SillyTavern. The card and the world keep separate drafts, so switching between them loses nothing.
+**Can I write a second card?** Press **New card** under the card beside the page (on a phone, open **See the card so far** first). Cards you already saved stay in SillyTavern. The card and the world keep separate drafts, so switching between them loses nothing.
 
 **Can I share the card or use it elsewhere?** Press **Download as PNG** after saving. You get a standard character card (V2) with the lorebook inside.
 

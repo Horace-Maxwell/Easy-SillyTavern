@@ -59,7 +59,7 @@ export function openingPrompt({ answers, name, brief, core, book }) {
         'THE CARD SO FAR:', `Description: ${core?.description ?? ''}`, `Scenario: ${core?.scenario ?? ''}`,
         '',
         'Write the first message ("first_mes"). It sets the style of every later reply, so:',
-        '- Use exactly the narration in the bible\'s Contract chapter (person, tense, length, inner thoughts).',
+        '- Use exactly the narration in the bible\'s "How it plays" chapter (person, tense, length, inner thoughts).',
         '- Start in the middle of something already happening.',
         '- {{char}} acts and speaks; {{user}} may be present but never acts, speaks or feels in it.',
         '- The last sentence hands {{user}} something: an event, a question or a choice.',
@@ -75,7 +75,7 @@ export function examplesPrompt({ answers, name, brief, core, book }) {
         '',
         'THE CARD SO FAR:', `Description: ${core?.description ?? ''}`,
         '',
-        'Write the example dialogue ("mes_example"): 2 or 3 short exchanges. Each starts with a line "<START>", then one short neutral "{{user}}:" line and a "{{char}}:" reply in the Contract\'s narration format.',
+        'Write the example dialogue ("mes_example"): 2 or 3 short exchanges. Each starts with a line "<START>", then one short neutral "{{user}}:" line and a "{{char}}:" reply in the bible\'s narration format.',
         ...(book && answers['voice.sample_lines']?.trim() ? ['The sample lines are {{char}}\'s own words from the book. Work at least three of them into the replies word for word, where they fit, and write the rest in the same voice.'] : []),
         'Between them, show: the default register and what shifts it, at least one habit with its trigger, how {{char}} refuses, and (if the bible has one) the selfish or hostile side in action once.',
         'Keep {{user}} lines short; they exist only to give {{char}} something to answer.',
@@ -99,6 +99,31 @@ export function lorePrompt({ answers, name, brief, problems = [], book }) {
         'Reply exactly in this shape: {"entries":[{"comment":"...","keys":["..."],"content":"..."}]}',
     ].join('\n');
     return { system: sys(), user, maxTokens: 1600, temperature: 0.6 };
+}
+
+/** The entries of a lorebook that these problems are about (by title; one that has none, by its number). */
+export function flagged(lore, problems) {
+    const about = new Set(problems.flatMap(p => [p.vars?.entry ?? p.vars?.name, p.vars?.a]).filter(Boolean).map(x => (typeof x === 'object' ? Number(x.v?.n) - 1 : x)));
+    return lore.map((e, i) => i).filter(i => about.has(lore[i].comment || i));
+}
+
+/** Some entries of a lorebook again, one for one; the others are only shown so that keywords do not clash. */
+export function loreFixPrompt({ lore, at, answers, name, brief, problems, book }) {
+    const user = [
+        'TASK: lore_fix',
+        ctxBlock(bibleText(answers, name), brief, answersZh(answers), book),
+        '',
+        'ENTRIES TO CORRECT:',
+        ...at.map((i, n) => `${n + 1}. ${JSON.stringify({ comment: lore[i].comment, keys: lore[i].keys, content: lore[i].content })}`),
+        '',
+        'PROBLEMS:', ...problems.map(p => `- ${p}`),
+        '',
+        `Correct only what the problems name and leave everything else in these entries as it is. Give all ${at.length} back, in the same order.`,
+        'Keywords decide when an entry is sent: names, invented terms, or two-word phrases someone would type in the chat; no everyday words, no descriptions of the fact, and none that another entry has.',
+        ...(lore.length > at.length ? [`Keywords the other entries have: ${lore.filter((_, i) => !at.includes(i)).flatMap(e => e.keys ?? []).join(', ')}`] : []),
+        'Reply exactly in this shape: {"entries":[{"comment":"...","keys":["..."],"content":"..."}]}',
+    ].join('\n');
+    return { system: sys(), user, maxTokens: 300 + at.length * 260, temperature: 0.5 };
 }
 
 export function fixPrompt({ field, text, problems, answers, name, brief, book }) {

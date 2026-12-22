@@ -35,6 +35,16 @@ test('PNG card round-trips, including non-Latin text, and replaces an old card',
     assert.equal(cardFromPng(once).data.character_book.entries.length, 2);
 });
 
+test('a picture that already carries a card SillyTavern exported gets the new one', () => {
+    // SillyTavern writes the card twice, as chara and as ccv3, and reads ccv3 first.
+    const old = Buffer.from(pngWithCard(tinyPng(), { name: 'Old' })); const at = old.indexOf('chara\0'); const len = old.readUInt32BE(at - 8);
+    const v3 = Buffer.concat([old.subarray(0, at - 8), old.subarray(at - 8, at + len + 4), Buffer.alloc(4), Buffer.from('tEXtccv3\0'), old.subarray(at + 6, at + len), Buffer.alloc(4), old.subarray(at + len + 4)]);
+    v3.writeUInt32BE(len - 1, at + len + 4);
+    assert.equal(cardFromPng(v3).name, 'Old', 'read from ccv3 too');
+    const now = Buffer.from(pngWithCard(v3, { name: 'New' }));
+    assert.equal(cardFromPng(now).name, 'New'); assert.equal(now.indexOf('ccv3'), -1);
+});
+
 test('file names are safe on every system', () => {
     assert.equal(fileName('A/B: "C"?', 'png'), 'A B C.png');
     assert.equal(fileName('', 'png'), 'character.png');

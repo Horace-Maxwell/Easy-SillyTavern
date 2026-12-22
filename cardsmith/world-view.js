@@ -1,13 +1,14 @@
 // After the World Bible's questions: the lorebook with its checks and a trial beside it, then saving. Two pages.
-import { askJson } from './model.js';
+import { ask } from './ask.js';
 import { TYPES, TYPE_ORDER, worldCorePrompt, worldPeoplePrompt, readWorld, worldBook, checkWorld } from './world.js';
 import { saveWorld, activateWorld, entryTemplate } from './compat.js';
 import { downloadFile, fileName } from './export.js';
+import { questionsOf } from './chapters.js';
 import { nearest } from './book.js';
 import { DiffView } from './diff-view.js';
 import { TryView } from './try-view.js';
 import { Step, esc, spin, reveal, entryHtml, readKeywords } from './ui.js';
-import { t } from './i18n.js';
+import { t, list, qLabel } from './i18n.js';
 
 const ctx = () => SillyTavern.getContext();
 const alone = () => Boolean(ctx().standalone);
@@ -32,6 +33,10 @@ export class WorldStep extends Step {
         this.d.world ??= { lore: [], saved: null };
         return this.d.world;
     }
+    get store() { return this.w; }
+    undoOn(page) { return page === LORE; }
+    showsName(page) { return page === SAVE; }
+    swapped() { this.of = this.w.lore; this.ev = null; this.touched(); }
     get name() { return this.d.name?.trim() || t('unnamed.world'); }
     get has() { return this.w.lore.length > 0; }
 
@@ -39,13 +44,26 @@ export class WorldStep extends Step {
         const w = this.d.world; const has = Boolean(w?.lore?.length);
         if (has) this.warn ??= this.problems().length;
         return [
-            { n: LORE, name: t('step.lore'), state: !has ? 'todo' : this.warn ? 'warn' : 'done', badge: this.warn },
-            { n: SAVE, name: t(alone() ? 'step.download' : 'step.save'), state: !has ? 'off' : w.saved ? 'done' : 'todo' },
+            { n: LORE, name: t('step.lore'), state: !has ? 'todo' : this.warn ? 'warn' : 'done', badge: this.warn, share: !has && w?.part?.core ? 0.5 : undefined },
+            { n: SAVE, name: t(alone() ? 'step.download' : 'step.save'), state: !has ? 'off' : !w.saved ? 'todo' : this.outdated ? 'warn' : 'done' },
         ];
+    }
+    /** What the saved lorebook or the downloaded file was made of. */
+    get print() { return JSON.stringify([alone() ? this.d.name?.trim() ?? '' : '', this.w.lore.map(e => [e.type, e.comment, e.keys, e.content, e.constant])]).split('').reduce((h, c) => (h * 33 ^ c.charCodeAt(0)) >>> 0, 5381).toString(36); }
+    get outdated() { const s = this.d.world?.saved; return Boolean(s?.of) && s.of !== this.print; }
+    /** The answers changed since the lorebook was written from them. */
+    since() { const { from } = this.w; return from ? questionsOf('world').filter(q => (from[q.key] ?? '').trim() !== (this.d.answers[q.key] ?? '').trim()) : []; }
+    staleHtml() {
+        const qs = !this.has || this.working || this.w.source === 'book' ? [] : this.since(); if (!qs.length) return '';
+        const names = list(qs.slice(0, 4).map(qLabel)) + (qs.length > 4 ? t('cover.andMore', { n: qs.length - 4 }) : '');
+        return `<div class="cs-callout" id="cs-stale"><p>${esc(t(qs.length === 1 ? 'stale.answer.world' : 'stale.answers.world', { n: qs.length, names }))}</p>
+            <div class="cs-row">${this.btn('write', t('stale.go.world'))}<button class="cs-link cs-quiet" data-cact="stale-ok">${t('stale.keep')}</button></div></div>`;
     }
     home() { return LORE; }
     problems() { return checkWorld(this.w.lore, { tokens: this.constTokens }); }
     settle() { if (!this.has) this.page = LORE; }
+    /** From the list of answered chapters. */
+    begin() { if (!this.has) this.write(); }
     after() { this.watch(); if (this.has) this.countTokens(); }
 
     view() {
@@ -55,7 +73,7 @@ export class WorldStep extends Step {
     }
 
     saveBtn(primary = true) {
-        const w = this.w; const again = w.saved ? (alone() ? 'dlAgain' : 'ws.saveChanges') : alone() ? 'ws.dl' : 'saveToST';
+        const w = this.w; const again = w.saved ? (alone() ? (this.outdated ? 'final.dlNew' : 'dlAgain') : 'ws.saveChanges') : alone() ? 'ws.dl' : 'saveToST';
         return this.btn('save', t(again), { primary, off: Boolean(this.working) || !this.has });
     }
 
@@ -64,35 +82,50 @@ export class WorldStep extends Step {
         const fromBook = w.source === 'book'; // read out of a book: the World Bible is empty on purpose
         const empty = !fromBook && !Object.values(this.d.answers).some(v => v?.trim());
         const top = `${this.noticeHtml()}${this.confirming ? `<p class="cs-callout" role="alert">${t('ws.confirmRewrite')}</p>` : ''}${this.loadingHtml(LORE)}`;
-        if (!this.has) return {
-            id: 'cs-p-lore', title: t('world.write'), intro: t('ws.intro'),
-            body: `${top}${empty ? `<p class="cs-callout">${t('ws.empty')}</p>` : ''}`,
-            left: `<span class="cs-dim">${t('ws.calls')}</span>`,
-            right: this.btn('write', t('world.write'), { primary: true, off: busy || empty }),
+        const half = Boolean(w.part?.core); const parts = this.writing ? this.partsHtml() : '';
+        if (!this.has) return empty && !busy ? {
+            id: 'cs-p-lore', title: t('world.write'), intro: t('ws.intro'), body: `${top}<p class="cs-callout">${t('cs.empty')}</p>`,
+            right: `<button class="menu_button cs-primary" data-act="chapter" data-i="0">${t('cs.toFirst')}</button>`,
+        } : {
+            id: 'cs-p-lore', title: t(busy ? 'part.head.world' : half ? 'part.stopped.world' : 'world.write'), intro: t(busy ? 'build.wait' : half ? 'part.saved' : 'ws.intro'),
+            body: `${top}${busy ? '' : this.b.nameHtml()}${parts || (half ? this.partsHtml() : this.kindsHtml())}`,
+            left: busy ? '' : `<span class="cs-dim">${t('ws.calls')}</span>`,
+            right: busy ? '' : `${this.connectBtn()}${this.btn('write', t(half ? 'part.go' : 'world.write'), { primary: true })}`,
         };
         const count = t('ws.count', { n: w.lore.length, tok: this.constTokens ?? '…' });
         return {
-            id: 'cs-p-lore', wide: true, title: t('step.lore'), intro: fromBook ? `${t('ws.fromBook', { title: esc(w.book || this.name) })} <span class="cs-dim">${count}</span>` : count,
-            body: `${top}${fromBook ? this.diff.html(busy) : ''}${this.entriesHtml()}`,
-            rail: `${this.ev && this.b.railed ? this.sourcePanel() : ''}${this.checkHtml(problems, fromBook, busy)}${this.trial.html()}`,
-            left: fromBook ? this.btn('book', t('book.back'), { off: busy }) : this.btn('write', t('cs.again'), { off: busy }),
-            right: this.saveBtn(),
+            id: 'cs-p-lore', title: t('step.lore'), intro: fromBook ? `${t('ws.fromBook', { title: esc(w.book || this.name) })} <span class="cs-dim">${count}</span>` : count,
+            body: `${top}${parts}${fromBook ? this.diff.html(busy) : ''}${this.staleHtml()}${this.entriesHtml()}`,
+            aside: `${this.ev && this.b.wide ? this.sourcePanel() : ''}${this.trial.html()}${this.checkHtml(problems, fromBook, busy)}`,
+            left: fromBook ? this.btn('book', t('book.back'), { off: busy }) : this.btn('write', t('ws.again'), { off: busy }),
+            right: w.saved && !this.outdated ? `${this.saveBtn(false)}${this.next(SAVE)}` : this.saveBtn(),
         };
     }
 
+    /** What will be in it: the kinds of entries, and when each is sent. */
+    kindsHtml() { return `<ul class="cs-build">${TYPE_ORDER.filter(k => k !== 'item').map(k => `<li class="cs-done"><b>${t(`type.${k}`)}</b><span>${t(`type.${k}.help`)}</span></li>`).join('')}</ul>`; }
+
+    /** The two pieces the lorebook is written in, with the names of what is there. */
+    partsHtml() {
+        const { core } = this.w.part ?? {}; const now = Boolean(this.working);
+        return `<ol class="cs-build"><li class="${core ? 'cs-done' : now ? 'cs-now' : ''}"><b>${t('part.w.core')}</b><span>${core ? esc(list(core.map(e => e.comment))) : now ? spin : ''}</span></li>
+            <li class="${core && now ? 'cs-now' : ''}"><b>${t('part.w.people')}</b><span>${core && now ? spin : ''}</span></li></ol>`;
+    }
+
     saveView(problems) {
-        const w = this.w; const busy = Boolean(this.working); const saved = w.saved;
+        const w = this.w; const busy = Boolean(this.working); const saved = w.saved; const old = this.outdated; const name = this.name;
+        const head = !saved ? 'final.ready' : old ? (alone() ? 'final.changed' : 'final.changed.st') : alone() ? 'final.got' : 'final.done';
         const still = !saved && problems.some(p => p.level === 'error') ? `<p class="cs-dim">${t(alone() ? 'p.stillDl' : 'p.stillSave')}</p>` : '';
         const json = this.btn('json', t('ws.json'), { off: busy });
         return {
-            id: 'cs-p-save', title: t(alone() ? 'step.download' : 'step.save'), intro: saved ? '' : t(alone() ? 'ws.dlHelp' : 'ws.saveHelp'),
-            body: `${this.noticeHtml()}${this.loadingHtml(SAVE)}${still}
-                ${alone() ? `${saved ? `<p class="cs-good">${t('ws.downloaded', { file: esc(saved.file) })}</p>` : ''}
-                    <h4>${t('import.head')}</h4><ol class="cs-howto"><li>${t('ws.import1')}</li><li>${t('ws.import2')}</li><li>${t('ws.import3')}</li></ol>${saved ? `<p class="cs-dim">${t('import.again')}</p>` : ''}`
-                : saved ? `<p class="cs-good">${t('ws.saved', { book: esc(saved.book), on: saved.active ? t('ws.on') : '' })}</p>
-                    <p>${t(saved.active ? 'ws.activeHelp' : 'ws.inactiveHelp')} ${t('ws.saveAgain')}</p>` : ''}`,
+            id: 'cs-p-save', title: this.d.name?.trim() ? t(head, { name: esc(name) }) : t(alone() ? 'step.download' : 'step.save'), intro: saved ? '' : t(alone() ? 'ws.dlHelp' : 'ws.saveHelp'),
+            body: `${this.noticeHtml()}${this.loadingHtml(SAVE)}${this.b.nameHtml()}${still}
+                ${alone() ? `${saved ? (old ? `<p>${t('final.changedHelp', { file: esc(saved.file) })}</p>` : `<p class="cs-good">${t('ws.downloaded', { file: esc(saved.file) })}</p>`) : ''}
+                    <h4>${t('import.head')}</h4><ol class="cs-howto"><li>${t('ws.import1')}</li><li>${t('ws.import2')}</li><li>${t('ws.import3')}</li></ol>`
+                : saved ? `${old ? `<p>${t('final.changedHelp.st')}</p>` : `<p class="cs-good">${t('ws.saved', { book: esc(saved.book), on: saved.active ? t('ws.on') : '' })}</p>`}
+                    <p>${t(saved.active ? 'ws.activeHelp' : 'ws.inactiveHelp')}</p>` : ''}`,
             left: this.back(),
-            right: alone() ? this.saveBtn(!saved) : `${json}${this.saveBtn(!saved)}${saved && !saved.active ? this.btn('activate', t('ws.activate'), { primary: true, off: busy }) : ''}`,
+            right: alone() ? this.saveBtn(!saved || old) : `${json}${this.saveBtn(!saved || old)}${saved && !saved.active ? this.btn('activate', t('ws.activate'), { primary: !old, off: busy }) : ''}`,
         };
     }
 
@@ -135,7 +168,7 @@ export class WorldStep extends Step {
                     head: `<select class="text_pole cs-ghost cs-type" id="cs-l-${i}-type" data-lore="${i}" data-part="type" aria-label="${t('lore.type')}">${TYPE_ORDER.map(k => `<option value="${k}" ${k === e.type ? 'selected' : ''}>${esc(t(`type.${k}`))}</option>`).join('')}</select>
                         <label class="cs-toggle" title="${t('lore.always.title')}"><input type="checkbox" id="cs-l-${i}-constant" data-lore="${i}" data-part="constant" ${e.constant ? 'checked' : ''}> ${t('lore.always')}</label>
                         ${this.w.source === 'book' ? `<button class="cs-link" data-cact="ev" data-i="${i}" aria-expanded="${src}">${t(src ? 'ev.close' : 'ev.open')}</button>` : ''}`,
-                    below: src && !this.b.railed ? this.evidenceHtml() : '',
+                    below: src && !this.b.wide ? this.evidenceHtml() : '',
                 }); }).join('')}`;
         }).join('');
         return html || `<p class="cs-dim">${t('lore.none')}</p>`;
@@ -161,7 +194,7 @@ export class WorldStep extends Step {
 
     evidenceHtml() {
         const { found, list, wide, all } = this.ev;
-        const box = (html) => `<div class="cs-ev" ${this.b.railed ? '' : 'data-pane="ev"'} role="region" tabindex="0" aria-label="${t('ev.open')}">${html}</div>`;
+        const box = (html) => `<div class="cs-ev" ${this.b.wide ? '' : 'data-pane="ev"'} role="region" tabindex="0" aria-label="${t('ev.open')}">${html}</div>`;
         if (found === undefined) return box(spin);
         if (!found) return box(`<p class="cs-dim">${t('ev.gone')}</p>`);
         const { shown, rest, here, own } = found; const li = (f, n, label) => this.reader.factHtml(f, { n, wide: wide.has(n), label });
@@ -175,7 +208,7 @@ export class WorldStep extends Step {
 
     /** Put the cursor in a sentence of the entry: the notes closest to it light up beside it. */
     watch() {
-        const box = this.el.querySelector('.cs-ev'); const ta = this.ev && this.el.querySelector(`#cs-l-${this.w.lore.indexOf(this.ev.e)}-content`); if (!box || !ta) return;
+        const box = this.$('.cs-ev'); const ta = this.ev && this.el.querySelector(`#cs-l-${this.w.lore.indexOf(this.ev.e)}-content`); if (!box || !ta) return;
         const look = () => {
             if (!this.ev?.list) return;
             const near = new Set(nearest(ta.value, ta.selectionStart, this.ev.list)); let first = null;
@@ -193,18 +226,23 @@ export class WorldStep extends Step {
         this.render();
     }
 
+    /** As with a card, it grows in w.part and takes the place of the lorebook only when it is whole. problems: what to avoid this time. */
     write(problems = []) {
+        if (this.working) return undefined; if (this.b.filling) { this.b.status(t('wait'), true); return undefined; }
+        const w = this.w; const of = JSON.stringify([this.d.name?.trim() ?? '', this.d.answers]);
+        if (w.part?.of !== of || problems.length) w.part = { of, answers: { ...this.d.answers }, name: this.d.name, problems };
+        this.writing = true;
         return this.run(t('run.writing'), async (signal, step) => {
-            const base = { answers: this.d.answers, name: this.d.name, problems };
-            step(t('run.worldCore'));
-            const core = await askJson(ctx(), worldCorePrompt(base), readWorld, signal);
+            const p = w.part; const base = { answers: p.answers, name: p.name, problems: p.problems }; const stop = () => { if (signal.aborted) throw new Error('Stopped.'); };
+            if (!p.core) { step(t('run.worldCore')); const got = await ask(ctx(), worldCorePrompt(base), readWorld, signal); stop(); p.core = got; this.save(); }
+            const { core } = p;
             step(t('run.worldPeople'));
-            const rest = await askJson(ctx(), worldPeoplePrompt({ ...base, core }), readWorld, signal);
+            const rest = await ask(ctx(), worldPeoplePrompt({ ...base, core }), readWorld, signal); stop();
             // The second call writes triggered entries only; an overview or rule from it would add another always-on entry.
             const more = rest.filter(e => e.type !== 'overview').map(e => (e.type === 'rule' ? { ...e, type: 'custom', constant: false } : e)).filter(e => e.keys.length);
-            this.w.lore = [...core, ...more];
-            this.w.saved = null; this.w.edited = false;
-        }, LORE);
+            if (this.has) this.keep('undo.rewrite.world', ['lore', 'from', 'edited']);
+            w.lore = [...core, ...more]; w.from = p.answers; w.edited = false; delete w.part;
+        }, LORE).finally(() => { this.writing = false; });
     }
 
     async book() { return worldBook(this.w.lore, await entryTemplate(), { name: this.w.saved?.book || this.name }); }
@@ -212,11 +250,12 @@ export class WorldStep extends Step {
     saveIt() {
         // Saving now would save the lorebook without the changes listed above, which the user may not have seen.
         if (this.w.pending) { this.page = LORE; this.notice = `<span class="cs-error">${t('diff.first')}</span>`; this.render(); reveal(this.el.querySelector('.cs-notice'), 'start'); return; }
+        if (this.b.askName(SAVE)) return;
         return this.run(t('run.saving'), async (_signal, step) => {
             step(t(alone() ? 'run.file' : 'run.createLore'));
             const keepName = !alone() && this.w.saved?.book; // saving again updates the same lorebook
             const res = keepName ? await this.update(keepName) : await saveWorld({ name: this.name, data: await this.book() });
-            this.w.saved = { ...this.w.saved, ...res };
+            this.w.saved = { ...this.w.saved, ...res, of: this.print };
         }, SAVE);
     }
 
@@ -234,9 +273,10 @@ export class WorldStep extends Step {
 
     onClick(btn) {
         const act = btn.dataset.cact; const w = this.w;
+        if (this.common(act)) return;
         // Writing again replaces every entry; after hand edits, ask for a second click first.
         if ((act === 'write' || act === 'fix') && w.lore.length && w.edited && this.confirming !== act) { this.confirming = act; this.render(); return; }
-        if (act !== 'stop') this.confirming = '';
+        this.confirming = '';
         if (act.startsWith('diff-')) this.diff.onClick(btn);
         else if (act === 'try-go') this.trial.go(Number(btn.dataset.i));
         else if (act === 'write') this.write();
@@ -244,7 +284,7 @@ export class WorldStep extends Step {
         else if (act === 'save') this.saveIt();
         else if (act === 'json') this.downloadJson();
         else if (act === 'activate') this.run(t('run.turningOn'), async () => { await activateWorld(w.saved.book); w.saved.active = true; }, SAVE);
-        else if (act === 'stop') this.ctl?.abort();
+        else if (act === 'stale-ok') { w.from = { ...this.d.answers }; this.save(); this.render(); }
         else if (act === 'book') this.b.setKind('book');
         else if (act === 'notes') { this.allNotes = !this.allNotes; this.render(); }
         else if (act === 'fold') {
@@ -260,15 +300,15 @@ export class WorldStep extends Step {
         else if (act === 'ev') {
             const e = w.lore[Number(btn.dataset.i)]; this.openEvidence(e);
             const b = this.el.querySelector(`[data-cact="ev"][data-i="${btn.dataset.i}"]`); b?.focus({ preventScroll: true }); reveal(b?.closest('.cs-lore'));
-            if (this.b.railed) this.el.querySelector('.cs-rail').scrollTop = 0;
+            if (this.b.wide) this.$('.cs-beside').scrollTop = 0;
         }
         else if (act === 'ev-close') { const i = btn.dataset.i; this.ev = null; this.render(); this.el.querySelector(`[data-cact="ev"][data-i="${i}"]`)?.focus({ preventScroll: true }); }
         else if (act === 'ev-rest') { this.ev.all = !this.ev.all; this.render(); }
         else if (act === 'ev-wide') {
             const n = Number(btn.dataset.n); if (!this.ev.wide.delete(n)) this.ev.wide.add(n);
-            this.render(); this.el.querySelector(`[data-cact="ev-wide"][data-n="${n}"]`)?.focus({ preventScroll: true });
+            this.render(); this.$(`[data-cact="ev-wide"][data-n="${n}"]`)?.focus({ preventScroll: true });
         }
-        else if (act === 'lore-del') { w.lore.splice(Number(btn.dataset.i), 1); this.touched(); this.save(); this.render(); }
+        else if (act === 'lore-del') { this.takeOut(Number(btn.dataset.i)); this.touched(); this.save(); this.render(); }
     }
 
     onInput(t) {
@@ -277,7 +317,7 @@ export class WorldStep extends Step {
         if (t.dataset.lore === 'try' || t.dataset.lore === 'try-rec') { this.trial.onInput(t); return; }
         if (t.dataset.lore === 'diff') { this.diff.onInput(t); return; }
         const e = this.w.lore[Number(t.dataset.lore)]; if (!e) return;
-        this.touched();
+        this.touched(); this.past.fwd = [];
         // Edited by hand: reading the book again does not overwrite it unless the user ticks that change.
         e.mine = true;
         if (t.dataset.part === 'keys') e.keys = readKeywords(t.value);

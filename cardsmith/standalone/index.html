@@ -10,12 +10,14 @@
 <body>
 <header class="sa-top" id="sa-top">
     <h1 class="sa-brand" id="sa-brand">Cardsmith</h1>
-    <button class="menu_button" id="sa-conn-btn" aria-expanded="false" aria-controls="sa-conn"><span class="sa-dot" aria-hidden="true"></span> <span id="sa-conn-label">Model</span></button>
+    <button class="menu_button" id="sa-conn-btn" aria-haspopup="dialog" aria-controls="sa-conn"><span class="sa-dot" aria-hidden="true"></span> <span id="sa-conn-label">Model</span></button>
 </header>
-<section id="sa-conn" class="sa-conn" hidden aria-label="Model connection" data-i18n-aria="sa.conn.aria"><div class="sa-in">
+<dialog id="sa-conn" class="sa-conn" aria-labelledby="sa-title"><div class="sa-in">
     <div class="sa-lead">
-        <h2 id="sa-title" data-i18n="sa.first">Connect a model to start</h2>
-        <p data-i18n="sa.help">Any OpenAI-compatible API works. Your key is kept in this browser only and is sent only to the address below.</p>
+        <h2 id="sa-title" data-i18n="sa.first">Connect a model</h2>
+        <button class="menu_button cs-quiet" id="sa-close" type="button" data-i18n="sa.close">Close</button>
+        <p id="sa-why" data-i18n="sa.then" hidden>Cardsmith writes with a model of your choice. Connect it once, and what you just pressed carries on.</p>
+        <p data-i18n="sa.help">Choose a service and paste its key. The key is sent only to that service.</p>
     </div>
     <div class="sa-grid">
         <label><span data-i18n="sa.service">Service</span>
@@ -32,26 +34,28 @@
                 <option value="custom" data-i18n="sa.custom">Other (enter the address)</option>
             </select>
         </label>
-        <label><span data-i18n="sa.url">API address</span>
-            <input class="text_pole" id="sa-url" placeholder="https://…/v1" autocomplete="off" spellcheck="false">
-        </label>
-        <label><span data-i18n="sa.key">API key</span>
-            <input class="text_pole" id="sa-key" type="password" placeholder="Not needed for Ollama or LM Studio" data-i18n-ph="sa.key.ph" autocomplete="off" spellcheck="false">
-        </label>
-        <label><span data-i18n="sa.model">Model</span>
-            <span class="sa-row"><input class="text_pole" id="sa-model" list="sa-models" autocomplete="off" spellcheck="false"><datalist id="sa-models"></datalist>
-            <button class="menu_button" id="sa-list" type="button" data-i18n="sa.list">List models</button></span>
-        </label>
-    </div>
-    <div class="sa-remember" id="sa-remember-row" hidden>
-        <label class="sa-row"><input type="checkbox" id="sa-remember"> <span data-i18n="sa.remember">Remember the key in this browser</span></label>
-        <span class="sa-dim" data-i18n="sa.remember.note">Unticked, the key is forgotten when you close this tab.</span>
+        <div id="sa-key-box"><div class="sa-key-head"><label for="sa-key" data-i18n="sa.key">Key</label><a class="cs-link" id="sa-get" target="_blank" rel="noopener noreferrer">Get a key</a></div>
+            <input class="text_pole" id="sa-key" type="password" placeholder="Paste the key" data-i18n-ph="sa.key.ph" autocomplete="off" spellcheck="false">
+            <div class="sa-remember" id="sa-remember-row" hidden>
+                <label class="sa-row"><input type="checkbox" id="sa-remember"> <span data-i18n="sa.remember">Remember the key in this browser</span></label>
+                <span class="sa-dim" data-i18n="sa.remember.note">Unticked, the key is forgotten when you close this tab.</span>
+            </div>
+        </div>
+        <details id="sa-adv"><summary data-i18n="sa.adv">Address and model</summary>
+            <div class="sa-more"><label><span data-i18n="sa.url">API address</span>
+                <input class="text_pole" id="sa-url" placeholder="https://…/v1" autocomplete="off" spellcheck="false">
+            </label>
+            <label><span data-i18n="sa.model">Model</span>
+                <span class="sa-row"><input class="text_pole" id="sa-model" list="sa-models" autocomplete="off" spellcheck="false"><datalist id="sa-models"></datalist>
+                <button class="menu_button" id="sa-list" type="button" data-i18n="sa.list">List models</button></span>
+            </label></div>
+        </details>
     </div>
     <div class="sa-row">
-        <button class="menu_button cs-primary" id="sa-test" type="button" data-i18n="sa.test">Connect and test</button>
+        <button class="menu_button cs-primary" id="sa-test" type="button" data-i18n="sa.test">Connect</button>
         <span id="sa-msg" role="status" class="sa-dim"></span>
     </div>
-</div></section>
+</div></dialog>
 <main id="sa-app"></main>
 <script type="module" src="page.js"></script>
 <script type="module" src="update.js"></script>

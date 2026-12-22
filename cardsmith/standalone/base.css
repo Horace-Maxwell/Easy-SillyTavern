@@ -1,16 +1,18 @@
 /* Cardsmith on its own: SillyTavern's default dark theme, just the parts the panel uses. */
 :root {
     --SmartThemeBodyColor: rgb(220, 220, 210);
+    --SmartThemeEmColor: rgb(160, 160, 154);
     --SmartThemeQuoteColor: rgb(225, 138, 36);
     --SmartThemeBlurTintColor: rgb(23, 23, 23);
-    --sa-page: rgb(36, 36, 37);
+    --sa-page: rgb(24, 24, 24);
     color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--sa-page); color: var(--SmartThemeBodyColor); font: 15px/1.5 "Noto Sans", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
 button, input, select, textarea { font: inherit; color: inherit; }
 .cs-root.cs-narrow { min-height: 100dvh; }
-.cs-root { --cs-page: var(--sa-page); --cs-panel: rgb(29, 29, 30); }
+.cs-root { --cs-page: var(--sa-page); }
+.cs-wide .cs-card { background: rgb(35, 34, 33); }
 
 /* The spinner, without an icon font. */
 .fa-spinner { display: inline-block; width: 0.9em; height: 0.9em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -0.1em; }
@@ -18,49 +20,46 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @keyframes sa-spin { to { transform: rotate(360deg); } }
 
 /* The bar at the top. Its parts move into the panel's own bar when that is there (page.js). */
-.sa-top { min-height: 48px; padding: 6px 18px; display: flex; justify-content: space-between; }
-.sa-brand { margin: 0; font-size: 1em; font-weight: 700; color: var(--SmartThemeQuoteColor); }
-.cs-top { background: var(--SmartThemeBlurTintColor); }
-.cs-top .sa-brand { margin-right: 10px; }
+.sa-top { min-height: 52px; padding: 6px 28px; display: flex; justify-content: space-between; }
+.sa-brand { margin: 0; font-size: 1.07em; font-weight: 700; letter-spacing: -0.01em; }
+.cs-top .sa-brand { margin-right: 8px; }
 .sa-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--SmartThemeQuoteColor); }
 .sa-ok .sa-dot { background: rgb(110, 180, 110); }
-.cs-root #sa-conn-btn { min-width: 0; max-width: 280px; min-height: 34px; }
+.cs-root #sa-conn-btn { min-width: 0; max-width: 280px; min-height: 36px; }
 #sa-conn-label { overflow: hidden; text-overflow: ellipsis; }
 .sa-update-link { font-size: 0.93em; }
 
-/* Connecting a model: above the page until one has worked, a drop-down after that. */
-.sa-conn[hidden], .sa-remember[hidden] { display: none; }
-.sa-conn { background: var(--SmartThemeBlurTintColor); }
-.sa-in { display: grid; gap: 14px; padding: 18px; }
-.sa-lead h2 { margin: 0 0 2px; font-size: 1.07em; font-weight: 600; }
-.sa-lead p { margin: 0; max-width: 90ch; font-size: 0.93em; }
-.sa-lead p, .sa-dim, .sa-grid label > span:first-child { color: var(--cs-dim); }
-.sa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; }
-.sa-grid label { display: grid; gap: 4px; align-content: start; font-size: 0.93em; }
-.sa-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+/* Connecting a model: a dialog, opened when something needs one. */
+.sa-remember[hidden] { display: none; }
+.cs-root > .sa-conn, .sa-conn { width: min(500px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; color: var(--SmartThemeBodyColor); background: var(--SmartThemeBlurTintColor); border: 1px solid var(--cs-edge); border-radius: 7px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6); }
+.sa-conn::backdrop { background: rgba(0, 0, 0, 0.6); }
+.sa-in { display: grid; gap: 18px; padding: 24px 26px 26px; }
+.sa-lead { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: start; }
+.sa-lead h2 { margin: 0; font-size: 1.47em; font-weight: 700; letter-spacing: -0.01em; }
+.sa-lead p { grid-column: 1 / -1; }
+.cs-root #sa-close { margin: -4px -12px 0 0; }
+.sa-lead p + p, .sa-dim, .sa-grid label > span:first-child { color: var(--cs-dim); }
+.sa-grid, .sa-more { display: grid; gap: 16px; }
+.sa-grid > label, .sa-more > label { display: grid; gap: 5px; }
+.sa-grid label > span:first-child, .sa-key-head label { font-size: 0.93em; color: var(--cs-dim); }
+.sa-key-head { display: flex; justify-content: space-between; align-items: center; }
+.cs-root #sa-adv > summary { min-height: 32px; color: var(--cs-dim); }
+.sa-more { padding-top: 8px; }
+.cs-root .sa-grid .text_pole { min-height: 40px; }
+.sa-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .sa-grid .sa-row { flex-wrap: nowrap; gap: 8px; }
-.sa-remember { display: grid; gap: 2px; font-size: 0.93em; }
-.sa-conn.sa-first { border-bottom: 1px solid var(--cs-line); }
-.sa-first:not([hidden]) ~ .cs-work .cs-nomodel { display: none; } /* the panel above says it */
-.sa-conn:not(.sa-first) {
-    position: absolute; top: 54px; right: 12px; z-index: 20; width: min(720px, calc(100% - 24px));
-    border: 1px solid var(--cs-edge); border-radius: 5px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
-}
+.cs-root .sa-grid .sa-row .menu_button { min-height: 40px; }
+.sa-remember { display: grid; gap: 2px; padding-top: 10px; font-size: 0.93em; }
+#sa-msg { flex: 1 1 200px; }
 
 /* With room, a window that never scrolls: the panes inside it do. */
-@media (min-width: 860px) and (min-height: 520px) {
+@media (min-width: 960px) {
     html, body { height: 100%; overflow: hidden; }
     #sa-app { height: 100%; }
-    .cs-root.cs-wide { grid-template-rows: auto auto minmax(0, 1fr); }
-    .cs-wide .sa-conn { grid-column: 1 / -1; grid-row: 2; }
-    .cs-wide :is(.cs-side, .cs-work) { grid-row: 3; }
-    .cs-wide .sa-first .sa-in { padding: 18px 32px 20px; }
 }
-@media (min-width: 1100px) { .sa-first .sa-grid { grid-template-columns: 1fr 1.3fr 1.3fr 1.4fr; } }
-@media (max-width: 859px) {
+@media (max-width: 959px) {
     .cs-top .sa-brand { margin-right: 0; }
-    .cs-root .cs-top .cs-kind { order: 5; flex: 1 0 100%; border-top: 1px solid var(--cs-line); }
-    .cs-top { padding-top: 7px !important; }
-    .cs-top .cs-grow { flex: 1; }
-    .sa-in { padding: 16px 14px; }
+    .cs-root .cs-top .cs-kind { order: 5; flex: 1 0 100%; }
+    .cs-top .cs-kind button { flex: 1; min-height: 38px; padding-inline: 6px; }
+    .sa-in { padding: 20px 18px; }
 }

@@ -16,6 +16,8 @@ const ST_DIR = process.env.ST_DIR;
 if (!ST_DIR) { console.error('Set ST_DIR to an installed SillyTavern.'); process.exit(2); }
 const ST_PORT = Number(process.env.ST_PORT || 8140);
 const MOCK_PORT = Number(process.env.MOCK_PORT || 8141);
+const SLOW = Number(process.env.SLOW || 1); // on a busy computer: every wait this many times as long
+const NAME = '.cs-root .cs-name textarea'; // on the card beside the page
 const here = path.dirname(new URL(import.meta.url).pathname);
 const repo = path.resolve(here, '..');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cardsmith-e2e-'));
@@ -28,7 +30,7 @@ function start(cmd, args, opts, ready) {
     const p = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
     procs.push(p);
     return new Promise((res, rej) => {
-        const t = setTimeout(() => rej(new Error(`${cmd} did not start`)), 90000);
+        const t = setTimeout(() => rej(new Error(`${cmd} did not start`)), Number(process.env.START_MS || 90000 * SLOW));
         const look = (d) => { if (String(d).includes(ready)) { clearTimeout(t); res(p); } };
         p.stdout.on('data', look); p.stderr.on('data', look);
         p.on('exit', (code) => rej(new Error(`${cmd} exited with ${code}`)));
@@ -49,17 +51,19 @@ try {
 
     browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
-    const errors = [];
+    const errors = []; page.setDefaultTimeout(30000 * SLOW);
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error' && /cardsmith/i.test(m.text())) errors.push(m.text()); });
+    // A fresh SillyTavern starts on the Horde and, when that cannot be reached, says "not connected" up to half a minute later: let it fail at once.
+    await page.route('**/api/horde/**', r => r.fulfill({ status: 500, contentType: 'application/json', body: '[]' }));
     await page.goto(`http://127.0.0.1:${ST_PORT}/`);
-    await page.waitForFunction(() => window.SillyTavern?.getContext?.()?.characters !== undefined && document.querySelector('#cardsmith_open'), null, { timeout: 60000 });
+    await page.waitForFunction(() => window.SillyTavern?.getContext?.()?.characters !== undefined && document.querySelector('#cardsmith_open'), null, { timeout: 60000 * SLOW });
     ok('the extension loads in a fresh SillyTavern', true);
 
     // First run: SillyTavern may ask for a persona name once the app is ready; it blocks settings saves until answered.
-    await page.waitForFunction(() => !document.getElementById('preloader'), null, { timeout: 60000 });
+    await page.waitForFunction(() => !document.getElementById('preloader'), null, { timeout: 60000 * SLOW });
     const welcome = page.locator('dialog.popup[open] .popup-button-ok');
-    await welcome.first().waitFor({ timeout: 5000 }).catch(() => {});
+    await welcome.first().waitFor({ timeout: 5000 * SLOW }).catch(() => {});
     if (await welcome.count()) { await welcome.first().click(); await page.waitForTimeout(500); }
 
     // Connect to the fake model the way a user would in API Connections.
@@ -71,30 +75,30 @@ try {
         $('#stream_toggle').prop('checked', true).trigger('input');
     }, { port: MOCK_PORT });
     await page.evaluate(() => $('#api_button_openai').trigger('click')); // the API panel is closed, so click it from code
-    await page.waitForFunction(() => window.SillyTavern.getContext().onlineStatus && window.SillyTavern.getContext().onlineStatus !== 'no_connection', null, { timeout: 30000 });
+    await page.waitForFunction(() => window.SillyTavern.getContext().onlineStatus && window.SillyTavern.getContext().onlineStatus !== 'no_connection', null, { timeout: 30000 * SLOW });
     ok('connected to the model', true);
 
     // Story Bible: a name and one idea, then "Fill every blank".
     await page.click('#extensionsMenuButton'); // the magic wand next to the message box
     await page.click('#cardsmith_open');
-    await page.fill('.cs-root [data-act="name"]', 'Elias Vane');
+    await page.fill(NAME, 'Elias Vane');
     await page.fill('.cs-root textarea[data-act="answer"]', 'A lighthouse keeper on a fog island lights a lamp for the drowned. The player brings a letter from his dead brother.');
     await page.click('.cs-root [data-act="fill-all"]');
-    await page.waitForFunction(() => !document.querySelector('.cs-root [data-act="fill-all"]')?.disabled && /Filled \d+ answers/.test(document.querySelector('.cs-root')?.innerText || ''), null, { timeout: 120000 });
+    await page.waitForSelector('.cs-root [data-act="begin"]', { timeout: 45000 * SLOW });
     const filled = await page.evaluate(() => Object.values(SillyTavern.getContext().extensionSettings.cardsmith.draft.answers).filter(Boolean).length);
     ok('"Fill every blank" fills the Bible', filled >= 30, `${filled} answers`);
 
     // Card step: brief, write, save.
     // Narrow layout (a phone): step through the chapters with ›, then back to a wide window.
     await page.setViewportSize({ width: 420, height: 800 });
-    await page.waitForSelector('.cs-root [data-act="next"][aria-label="Next"]', { timeout: 10000 });
+    await page.waitForSelector('.cs-root [data-act="next"][aria-label="Next"]', { timeout: 10000 * SLOW });
     let steps = 0;
     while (await page.locator('.cs-root [data-act="next"][aria-label="Next"]:not([disabled])').count() && steps++ < 12) await page.locator('.cs-root [data-act="next"][aria-label="Next"]').click();
     ok('the narrow layout steps through to the card page', /Brief/.test(await page.locator('.cs-root .cs-chapter').innerText()));
     await page.setViewportSize({ width: 1280, height: 900 });
     const step = (sel) => page.locator(`.cs-root ${sel}`);
-    const go = (n) => step(`.cs-side [data-cact="goto"][data-n="${n}"]`).click(); // a page in the outline
-    const idle = () => page.waitForFunction(() => !document.querySelector('.cs-root .cs-loading'), null, { timeout: 120000 });
+    const go = (n) => step(`.cs-progress [data-cact="goto"][data-n="${n}"]`).click(); // a step after the questions
+    const idle = () => page.waitForFunction(() => !document.querySelector('.cs-root .cs-loading'), null, { timeout: 45000 * SLOW });
     await step('[data-cact="brief"]').click(); await idle();
     if (await step('[data-cact="limits-ok"]').count()) await step('[data-cact="limits-ok"]').click();
     await step('[data-cact="write"]').click(); await idle();
@@ -112,10 +116,20 @@ try {
 
     // Health check, then everything must be as it was.
     const before = await page.evaluate(() => ({ persona: SillyTavern.getContext().name1, chatId: SillyTavern.getContext().getCurrentChatId?.() ?? null }));
+    // SillyTavern's list of characters is empty while it is read again. When that falls into the clean-up, nothing may be left behind.
+    await page.evaluate(() => {
+        const o = new MutationObserver(() => {
+            if (!/Putting everything back/.test(document.querySelector('#cardsmith_lock span')?.textContent)) return;
+            o.disconnect(); const all = SillyTavern.getContext().characters; const were = all.splice(0); window.__emptied = were.length; setTimeout(() => { if (!all.length) all.push(...were); }, 1500);
+        });
+        o.observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
     await go(4); await step('[data-cact="health"]').click();
-    await page.waitForFunction(() => !document.getElementById('cardsmith_lock') && document.querySelector('.cs-root .cs-report'), null, { timeout: 240000 });
+    const live = await page.waitForFunction(() => { const n = document.querySelectorAll('.cs-root .cs-scenes .cs-done').length; const m = document.querySelectorAll('.cs-root .cs-beside .cs-msg.cs-mine').length; return n && m && document.querySelector('.cs-root .cs-scenes .cs-now') ? { n, m } : null; }, null, { timeout: 120000 * SLOW }).then(h => h.jsonValue(), () => null);
+    ok('the scenes can be watched while they are played', Boolean(live));
+    await page.waitForFunction(() => !document.getElementById('cardsmith_lock') && document.querySelector('.cs-root .cs-report'), null, { timeout: 240000 * SLOW });
     const report = await page.locator('.cs-root #cs-p-health').innerText();
-    ok('the health check runs and reports the quiet-player failure', /Moves the story on/.test(report), report.slice(0, 300));
+    ok('the health check runs and reports the quiet-player failure', /Waits for you instead of acting/.test(report), report.slice(0, 300));
     const after = await page.evaluate(async ({ avatar }) => {
         const c = SillyTavern.getContext();
         const chats = await (await fetch('/api/characters/chats', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ avatar_url: avatar }) })).json();
@@ -123,7 +137,7 @@ try {
     }, { avatar: saved?.avatar });
     ok('the persona is put back', after.persona === before.persona, `${after.persona} vs ${before.persona}`);
     ok('the recovery log is cleared', !after.recovery);
-    ok('no playtest chats are left behind', after.chats <= 1, `${after.chats} chats`);
+    ok('no playtest chats are left behind, though the list of characters was being read again', after.chats <= 1 && await page.evaluate(() => window.__emptied > 0), `${after.chats} chats`);
     ok('no extra characters are left behind', after.characters === charCount);
 
     // The fake judge says the character is passive: "Apply a fix" must rewrite the saved card's description.
@@ -137,11 +151,11 @@ try {
 
     // Closing the page in the middle of a playtest: the next load must put everything back.
     await step('[data-cact="health"]').click();
-    await page.waitForSelector('#cardsmith_lock', { timeout: 30000 });
-    await page.waitForFunction(() => /turn 2 of/.test(document.getElementById('cardsmith_lock')?.innerText || ''), null, { timeout: 60000 });
+    await page.waitForSelector('#cardsmith_lock', { timeout: 30000 * SLOW });
+    await page.waitForFunction(() => /turn 2 of/.test(document.getElementById('cardsmith_lock')?.innerText || ''), null, { timeout: 60000 * SLOW });
     await page.reload();
-    await page.waitForFunction(() => window.SillyTavern?.getContext?.()?.characters !== undefined && !document.getElementById('preloader'), null, { timeout: 60000 });
-    await page.waitForFunction(() => !SillyTavern.getContext().extensionSettings.cardsmith?.recovery, null, { timeout: 60000 }).catch(() => {});
+    await page.waitForFunction(() => window.SillyTavern?.getContext?.()?.characters !== undefined && !document.getElementById('preloader'), null, { timeout: 60000 * SLOW });
+    await page.waitForFunction(() => !SillyTavern.getContext().extensionSettings.cardsmith?.recovery, null, { timeout: 60000 * SLOW }).catch(() => {});
     const back = await page.evaluate(async ({ avatar }) => {
         const c = SillyTavern.getContext();
         const chats = await (await fetch('/api/characters/chats', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ avatar_url: avatar }) })).json();
@@ -159,12 +173,12 @@ try {
     // A world: World Bible -> lorebook -> saved as a SillyTavern lorebook, then turned on for every chat.
     await page.locator('.cs-root [data-act="kind"][data-k="world"]').click();
     // A name with a comma, a space and Chinese: /world would split it; the picker must not.
-    await page.fill('.cs-root [data-act="name"]', 'Greymoor, 灰沼 Station');
+    await page.fill(NAME, 'Greymoor, 灰沼 Station');
     await page.fill('.cs-root textarea[data-act="answer"] >> nth=0', 'A fog-bound railway border town where memories are smuggled in glass vials.');
     await page.click('.cs-root [data-act="fill-all"]');
-    await page.waitForFunction(() => !document.querySelector('.cs-root [data-act="fill-all"]')?.disabled && /Filled \d+ answers/.test(document.querySelector('.cs-root')?.innerText || ''), null, { timeout: 120000 });
-    await page.locator('.cs-root [data-act="chapter"][data-i="10"]').first().click(); // the tab, or "Skip to…" when narrow
-    await step('[data-cact="write"]').click(); await idle();
+    await page.waitForSelector('.cs-root [data-act="begin"]', { timeout: 45000 * SLOW });
+    await step('[data-act="begin"]').click(); // "Write the lorebook", from the list of answered chapters
+    await page.waitForSelector('.cs-root .cs-lore', { timeout: 45000 * SLOW }); await idle();
     ok('writes the world lorebook', await page.locator('.cs-root .cs-lore').count() >= 10);
     await step('[data-cact="save"]').click(); await idle();
     const wsaved = await page.evaluate(() => SillyTavern.getContext().extensionSettings.cardsmith.world.world.saved);
@@ -193,14 +207,15 @@ try {
         await page.locator('.cs-root [data-act="kind"][data-k="book"]').click();
         await page.setInputFiles('.cs-root input[data-cfield="file"]', file);
         await step('[data-cact="run"]').click();
-        await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 120000 });
+        await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 45000 * SLOW });
         page.once('dialog', d => d.accept());
         await step('[data-cact="open"]').click();
         await page.waitForSelector('.cs-root .cs-lore');
         ok('a book becomes a lorebook through SillyTavern\'s connection', await page.locator('.cs-root .cs-lore').count() >= 3);
         // The keyword trial reads SillyTavern's own scan settings: a new SillyTavern ships with recursive scan on.
         await page.locator('.cs-root #cs-try-text').fill('沈砚在哪里');
-        await page.waitForFunction(() => /It is (on|off) in your SillyTavern/.test(document.querySelector('.cs-root .cs-try-out')?.textContent), null, { timeout: 5000 }).catch(() => {});
+        await page.waitForFunction(() => /It is (on|off) in your SillyTavern/.test(document.querySelector('.cs-root .cs-try-out')?.textContent), null, { timeout: 5000 * SLOW }).catch(() => {});
+        await page.locator('.cs-root .cs-try-out details summary').click();
         const tried = await page.locator('.cs-root .cs-try-out').innerText();
         ok('the keyword trial reads SillyTavern\'s scan settings and finds the entry', /It is on in your SillyTavern/.test(tried) && /brings in [1-9]/.test(tried) && /budget is about \d+/.test(tried), tried.slice(0, 200));
         await step('[data-cact="save"]').click(); await idle();
@@ -212,10 +227,10 @@ try {
         await go(2); await page.waitForSelector('.cs-root #cs-cast');
         page.once('dialog', d => d.accept());
         await step('[data-cact="cast-run"]').click();
-        await page.waitForSelector('.cs-root .cs-q', { timeout: 60000 });
+        await page.waitForSelector('.cs-root .cs-q', { timeout: 60000 * SLOW });
         const cast = await page.evaluate(() => SillyTavern.getContext().extensionSettings.cardsmith.draft);
         ok('a person of the book becomes a character draft with its sources', cast.name && Object.keys(cast.answers).length > 20 && Object.keys(cast.src).length > 10 && cast.book.title === '雾镇旧事', JSON.stringify(cast).slice(0, 300));
-        await page.locator('.cs-root .cs-card-tab').click().catch(() => {});
+        await page.locator('.cs-root .cs-step[data-n="1"]').click().catch(() => {});
         await page.evaluate(() => { const v = window.__cardsmith; v.d.chapter = 10; v.renderChapter(); });
         await step('[data-cact="brief"]').click(); await idle();
         await step('[data-cact="write"]').click(); await idle();
@@ -230,7 +245,7 @@ try {
 } finally {
     await browser?.close();
     for (const p of procs) p.kill();
-    fs.rmSync(work, { recursive: true, force: true });
+    fs.rmSync(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); // SillyTavern may still be writing its last files
 }
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

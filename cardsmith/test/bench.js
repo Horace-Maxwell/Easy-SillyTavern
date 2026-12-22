@@ -48,7 +48,7 @@ export const VARIANTS = [
         }),
     },
     {
-        id: 'E', title: 'Opening far longer than the Contract', expect: ['too_long'],
+        id: 'E', title: 'Opening far longer than the chosen reply length', expect: ['too_long'],
         make: (c) => {
             const paras = c.fields.first_mes.split(/\n\s*\n/);
             const long = [...paras, ...paras.map(p => p.replace(/^/, 'Later, ')), ...paras.map(p => p.replace(/^/, 'And again, '))].join('\n\n');
