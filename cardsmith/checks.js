@@ -11,7 +11,12 @@ export function problemList() {
     return [p, add];
 }
 
-const KNOWN_MACROS = new Set(['char', 'user', 'random', 'pick', 'roll', 'time', 'date', 'weekday', 'idle_duration', 'original', 'persona', 'description', 'personality', 'scenario', 'mesexamples', 'newline', 'trim', 'noop', 'lastmessage', 'input']);
+const KNOWN_MACROS = new Set(['char', 'user', 'random', 'pick', 'roll', 'time', 'date', 'weekday', 'idle_duration', 'original', 'persona', 'description', 'personality', 'scenario', 'mesexamples', 'newline', 'trim', 'noop', 'lastmessage', 'input',
+    // The rest of SillyTavern's own, so a card that uses one is not told it is a slip.
+    'charprompt', 'charinstruction', 'charjailbreak', 'chardepthprompt', 'charversion', 'charfirstmessage', 'char_version', 'charcreatornotes', 'creatornotes', 'group', 'groupnotmuted', 'charifnotgroup', 'notchar', 'model', 'mesexamplesraw',
+    'lastmessageid', 'lastusermessage', 'lastcharmessage', 'firstincludedmessageid', 'firstdisplayedmessageid', 'lastswipeid', 'currentswipeid', 'lastgenerationtype', 'maxprompt', 'maxcontext', 'maxresponse', 'chardescription', 'charpersonality', 'charscenario', 'allchatrange', 'hasextension', 'idleduration', 'ismobile', 'systemprompt', 'maxcontexttokens', 'maxprompttokens', 'maxresponsetokens', 'greeting', 'version', 'summary', 'authorsnote', 'defaultauthorsnote', 'outlet', 'space',
+    'setvar', 'addvar', 'incvar', 'decvar', 'getvar', 'hasvar', 'deletevar', 'setglobalvar', 'addglobalvar', 'incglobalvar', 'decglobalvar', 'getglobalvar', 'hasglobalvar', 'deleteglobalvar', 'getvarkey', 'setvarkey', 'getglobalvarkey', 'setglobalvarkey', 'getvarindex', 'setvarindex', 'getglobalvarindex', 'setglobalvarindex', 'varexists', 'globalvarexists', 'flushvar', 'flushglobalvar',
+    'isotime', 'isodate', 'datetimeformat', 'timediff', 'time_utc', 'banned', 'reverse', 'if', 'else', 'comment']);
 // Words that show up in most roleplay messages; as lorebook keywords they make an entry fire almost every turn.
 const COMMON = 'boat ship sea shore beach water rain wind storm tide fog fire flame lamp candle light dark night day morning evening door window room house home stairs stair floor wall table chair bed kitchen hand hands face eyes voice head heart blood letter book paper name word words man woman people town village city road street forest tree sky moon sun star god death dead life love friend brother sister mother father child king queen guard soldier sword gun money food drink tea coffee knife key box bag coat cold warm old new'.split(' ');
 // The same for Chinese: two-character words that turn up in most roleplay messages.
@@ -120,13 +125,14 @@ export function checkCard({ fields, lore = [], answers = {}, tokens = null, late
     return p;
 }
 
-/** Macro slips in one text: {{Char}}, {{nme}}, {user}. report(level, key, vars). */
+/** Macro slips in one text: {{nme}}, {user}. report(level, key, vars). SillyTavern reads macro names in any case: {{Char}} is no slip. */
 export function checkMacros(v, report, { skip = [] } = {}) {
     for (const m of String(v ?? '').matchAll(/{{\s*([^}]+?)\s*}}/g)) {
-        const name = m[1].split(/[:\s]/)[0];
-        if (skip.includes(name.toLowerCase())) continue;
-        if (name !== name.toLowerCase() && KNOWN_MACROS.has(name.toLowerCase())) report('error', 'chk.macroCase', { m: m[0], n: name.toLowerCase() });
-        else if (!KNOWN_MACROS.has(name.toLowerCase())) report('warn', 'chk.macroUnknown', { m: m[0] });
+        // {{// a comment}}, {{.name}} and {{$name}} (variables); {{/if}}, {{#if}} and other marks in front of a name.
+        if (/^(?:\/\/|[.$])/.test(m[1])) continue;
+        const name = m[1].replace(/^[!?~>#/\s]+/, '').split(/[:\s]/)[0].toLowerCase().replace(/^(time_utc)[+-].*/, '$1');
+        if (skip.includes(name)) continue;
+        if (!KNOWN_MACROS.has(name)) report('warn', 'chk.macroUnknown', { m: m[0] });
     }
     if ([...String(v ?? '').matchAll(/(?:^|[^{]){(char|user)}(?!})/gi)].some(m => !skip.includes(m[1].toLowerCase()))) report('error', 'chk.singleBrace');
 }

@@ -82,13 +82,13 @@ test('world checks: overview, always-on count, thin worlds, one-character keys, 
     // A world is shared by every character: {{char}} is an error, player traits a warning, slips in macros too.
     assert.match(lines([...ok, { type: 'hook', comment: 'Debt', keys: ['debt'], content: 'Debt: {{char}} owes Maren.', constant: false }]), /uses \{\{char\}\}/);
     assert.match(lines([...ok, { type: 'hook', comment: 'Fear', keys: ['the fear'], content: 'The fear: {{user}} feels lost here.', constant: false }]), /personality or feelings/);
-    assert.match(lines([...ok, { type: 'hook', comment: 'Odd', keys: ['the odd'], content: 'The odd: {{User}} pays.', constant: false }]), /lower case/);
+    assert.match(lines([...ok, { type: 'hook', comment: 'Odd', keys: ['the odd'], content: 'The odd: {{nme}} pays.', constant: false }]), /not a SillyTavern macro/);
     // Unnamed subjects are checked for past events and customs too; overlapping keywords are flagged.
     assert.match(lines([...ok, { type: 'history', comment: 'The Long Fog', keys: ['Long Fog'], content: 'It lasted a year.', constant: false }]), /"The Long Fog" never names/);
     assert.match(lines([...ok, { type: 'place', comment: '灰沼车站', keys: ['灰沼车站'], content: '灰沼车站很冷。', constant: false }, { type: 'place', comment: '灰沼', keys: ['灰沼'], content: '灰沼是小镇。', constant: false }]), /inside "灰沼车站"/);
-    // {{Char}} in a world gets one message (don't use it), not a second one saying how to spell it.
+    // {{Char}} in a world is {{char}}: it gets the one message that says not to use it.
     const charLines = lines([...ok, { type: 'hook', comment: 'Debt', keys: ['debt'], content: 'Debt: {{Char}} owes Maren.', constant: false }]);
-    assert.match(charLines, /uses \{\{char\}\}/); assert.doesNotMatch(charLines, /lower case/);
+    assert.match(charLines, /uses \{\{char\}\}/); assert.doesNotMatch(charLines, /not a SillyTavern macro/);
     // Macro slips name their entry.
     assert.match(lines([...ok, { type: 'hook', comment: 'Odd', keys: ['the odd'], content: '{{nme}} pays.', constant: false }]), /"Odd": "\{\{nme\}\}"/);
     // A short Latin keyword next to Chinese ones loses whole-word matching; one overlap warning per pair of entries.

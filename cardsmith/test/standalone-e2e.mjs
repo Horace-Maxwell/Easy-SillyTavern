@@ -328,7 +328,7 @@ try {
                     const at = (k) => all.result[keys.result.indexOf(k)]; const parts = keys.result.filter(k => k.startsWith('part:'));
                     if (!old) return;
                     const extra = Array.from({ length: 30 }, (_, i) => ({ type: 'item', comment: `古物${i + 1}号`, keys: [`古物${i + 1}号`], content: `古物${i + 1}号是盐场的旧东西。`, constant: false }));
-                    const state = at('state'); const results = old === 'read' ? { [state.todo[0]]: { chunk: state.todo[0], entries: [], kept: 5, dropped: 1 } } : Object.fromEntries(parts.map(k => [at(k).chunk, at(k)]));
+                    const state = at('state'); const results = old === 'read' ? { [state.todo[0]]: { chunk: state.todo[0], entries: [], kept: 5, dropped: 1, cut: true } } : Object.fromEntries(parts.map(k => [at(k).chunk, at(k)]));
                     const { counts, ...reading } = state;
                     st.put(old === 'read' ? { ...reading, stage: 'read', results } : { ...state, id: 'other', stage: 'done', results, counts: { done: state.todo.length, facts: 5, dropped: 1 }, lore: [...state.lore, ...extra] }, 'state');
                     parts.forEach(k => st.delete(k));
@@ -338,6 +338,7 @@ try {
         }), old);
         const finished = await saved('read');
         await page.reload(); await page.waitForSelector('.cs-root [data-cact="run"]');
+        check(/cut off: 1\./.test(await R('.cs-reading').innerText()), 'a part whose reply was cut off is named');
         const reading = await saved('done');
         await page.reload(); await page.waitForSelector('.cs-root [data-cact="open"]');
         const done = await saved('');

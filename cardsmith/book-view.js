@@ -48,7 +48,7 @@ const storeState = (s) => { const { results, ...rest } = s; return store('state'
 const READING = (s) => s.stage === 'read' || s.stage === 'merge'; // later steps no longer need the parts
 const tally = (s) => {
     const all = Object.values(s.results);
-    return { done: s.todo.filter(id => s.results[id]).length, facts: all.reduce((n, r) => n + r.kept, 0), dropped: all.reduce((n, r) => n + r.dropped, 0) };
+    return { done: s.todo.filter(id => s.results[id]).length, facts: all.reduce((n, r) => n + r.kept, 0), dropped: all.reduce((n, r) => n + r.dropped, 0), cut: all.filter(r => r.cut).length };
 };
 async function loadState() {
     const s = await load('state');
@@ -199,7 +199,7 @@ export class BookStep extends Step {
     }
 
     bookView(s, busy, right) {
-        const total = s.todo.length; const { done, facts, dropped } = this.counts(s);
+        const total = s.todo.length; const { done, facts, dropped, cut } = this.counts(s);
         const failed = s.todo.filter(id => s.failed?.[id]).length;
         const writ = s.recs ? Object.keys(s.written ?? {}).length / Math.max(1, s.recs.length) : 0;
         const pct = Math.round({ read: 85 * done / Math.max(1, total), merge: 87, write: 88 + 10 * writ, overview: 99, done: 100 }[s.stage] ?? 0);
@@ -218,7 +218,7 @@ export class BookStep extends Step {
                 ${started || busy ? `<div class="cs-reading"><p><b>${again ? t('book.stage.again', { n: again }) : s.stage === 'done' ? t('book.stage.done', { ch: s.cutoff - from + 1, n: s.lore.length }) : t(`book.stage.${s.stage}`, { done, total })}</b></p>
                     ${s.stage === 'done' ? '' : `<div class="cs-bookbar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>`}
                     ${busy ? loading(this.working) : ''}
-                    <p class="cs-dim">${t(s.recs ? 'book.picked' : 'book.found', { n: s.found ?? 0, facts, dropped })}</p></div>` : ''}
+                    <p class="cs-dim">${t(s.recs ? 'book.picked' : 'book.found', { n: s.found ?? 0, facts, dropped })}${cut ? ` ${t('book.cut', { n: cut })}` : ''}</p></div>` : ''}
                 ${failed && !busy ? `<p class="cs-callout">${t('book.failed', { n: failed })} <span class="cs-dim">${esc(errText(Object.values(s.failed)[0]))}</span></p>` : ''}
                 ${s.stage === 'done' ? `${s.unwritten?.length ? `<p class="cs-dim">${t('book.unwritten', { n: s.unwritten.length, names: esc(s.unwritten.slice(0, 6).join(t('book.sep'))) })}</p>` : ''}
                     <h4>${t('book.more')}</h4><ul class="cs-goto">${go(CAST, 'book.go.cast', t('book.more.cast'))}${s.who ? go(NAMES, 'who.head', left ? t('book.more.namesN', { n: left }) : t('book.more.names')) : ''}${go(COVER, 'cover.head', t('book.more.cover'))}</ul>` : ''}
@@ -367,7 +367,7 @@ export class BookStep extends Step {
                 const v = verifyExtract(got, passage, known.names, marks);
                 // Of the quote only its place in the book is kept: the text itself is stored once, beside the progress.
                 const entries = v.entries.map(e => ({ ...e, facts: e.facts.map(f => ({ text: f.text, ch: f.ch, ...(f.at ? { at: f.at.map(x => x + c.start) } : {}) })) }));
-                s.results[id] = { chunk: id, entries, kept: v.kept, dropped: v.dropped };
+                s.results[id] = { chunk: id, entries, kept: v.kept, dropped: v.dropped, ...(got.cut ? { cut: true } : {}) };
                 for (const e of entries) names.add(e.name);
                 inRow = 0;
             } catch (e) {

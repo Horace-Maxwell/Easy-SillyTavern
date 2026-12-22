@@ -1,5 +1,5 @@
 // Stage 2: Story Bible -> brief -> card fields + lorebook. Pure: prompts, parsing, assembly.
-import { bibleText, bookLine, readJson } from './model.js';
+import { asText, bibleText, bookLine, readJson } from './model.js';
 
 const RULES = [
     'You write SillyTavern character cards from a Story Bible. Follow the brief; do not invent facts that contradict the bible.',
@@ -143,7 +143,7 @@ export function fixPrompt({ field, text, problems, answers, name, brief, book })
 }
 
 // ---- readers ----
-const str = (v) => (typeof v === 'string' ? v.trim() : '');
+const str = asText;
 export const readBrief = (raw) => { const b = str(readJson(raw).brief); if (!b) throw new Error('The model returned an empty brief.'); return b; };
 export function readCore(raw) {
     const j = readJson(raw);
@@ -155,9 +155,9 @@ export const readOpening = (raw) => { const t = str(readJson(raw).first_mes); if
 export const readExamples = (raw) => { const t = str(readJson(raw).mes_example); if (!t) throw new Error('The model did not write example dialogue.'); return t; };
 export const readFix = (raw) => { const t = str(readJson(raw).text); if (!t) throw new Error('The model returned an empty rewrite.'); return t; };
 export function readLore(raw) {
-    const j = readJson(raw);
-    const list = Array.isArray(j) ? j : (j.entries ?? []);
-    const out = list.map(e => ({
+    const j = readJson(raw, { list: true });
+    const list = Array.isArray(j) ? (Array.isArray(j[0]?.entries) ? j[0].entries : j) : (j.entries ?? []);
+    const out = (Array.isArray(list) ? list : []).filter(e => e && typeof e === 'object').map(e => ({
         comment: str(e.comment ?? e.title),
         keys: (Array.isArray(e.keys) ? e.keys : String(e.keys ?? '').split(/[,，、]/)).map(k => String(k).trim()).filter(Boolean),
         content: str(e.content),
@@ -184,6 +184,7 @@ export function creatorNotes(answers) {
  * Lorebook entries in SillyTavern's format, starting from its own entry template.
  * Whole-word matching is decided per entry from its own keywords: Chinese ones match inside words, so they turn it off;
  * Latin ones keep it, so "Ark" does not fire on "dark". (The old book-wide cjk option is no longer needed.)
+ * Entries that came from a book keep how the book placed them: their order, and whether they pull in others or are pulled in.
  */
 export function loreEntries(lore, template) {
     const entries = {};
@@ -192,6 +193,8 @@ export function loreEntries(lore, template) {
             ...structuredClone(template), uid, key: e.keys, comment: e.comment, content: e.content, addMemo: true,
             ...(e.keys?.some(hasCjk) ? { matchWholeWords: false } : {}),
             ...(e.constant ? { constant: true } : {}),
+            ...(e.order !== undefined ? { order: e.order } : {}),
+            ...(e.noChain ? { preventRecursion: true } : {}), ...(e.noPull ? { excludeRecursion: true } : {}),
             displayIndex: uid,
         };
     });

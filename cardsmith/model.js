@@ -127,20 +127,101 @@ export function cleanName(s) {
     return n.length <= 40 ? n : '';
 }
 
-/** Pull one JSON object out of a model reply: drops reasoning tags and code fences, fixes common slips. */
-export function readJson(raw) {
+/**
+ * Pull the JSON out of a model reply: drops reasoning and code fences, fixes common slips, skips prose around it.
+ * list: a top-level array is expected, so give it as it is (else an array of one object counts as that object).
+ * partial: when the reply was cut off, give the complete items it has, marked with `cut`.
+ * An error for a reply that was cut off carries `cut: true`: asking again needs more room, not a reminder.
+ */
+export function readJson(raw, { list = false, partial = false } = {}) {
     let s = String(raw ?? '');
+    const thinking = /<(think|thinking|reasoning)>(?![\s\S]*<\/\1>)/i.test(s);
     s = s.replace(/<(think|thinking|reasoning)>[\s\S]*?(?:<\/\1>|$)/gi, '');
+    // Some services leave out the opening tag: everything up to the closing one is thinking too.
+    const end = /^[\s\S]*<\/(?:think|thinking|reasoning)>/i.exec(s); if (end) s = s.slice(end[0].length);
     s = s.replace(/```(?:json)?/gi, '');
-    const a = s.indexOf('{'); const b = s.lastIndexOf('}');
-    if (a < 0 || b <= a) throw new Error('The model did not reply with JSON.');
-    s = s.slice(a, b + 1);
-    try { return JSON.parse(s); } catch { /* try the repairs below */ }
+    const none = (cut) => Object.assign(new Error('The model did not reply with JSON.'), { cut });
+    const starts = [...s.matchAll(/[{[]/g)].map(m => m.index).slice(0, 200);
+    if (!starts.length) throw none(thinking);
     const repair = (t) => escapeBreaksInStrings(t).replace(/,\s*([}\]])/g, '$1');
-    // Chinese text quotes speech with “…” inside strings, so only touch curly quotes as a last resort,
-    // and then only where they stand in for JSON's own quotes.
-    try { return JSON.parse(repair(s)); } catch { /* curly quotes used as JSON quotes? */ }
-    return JSON.parse(repair(curlyQuotesOutsideStrings(s)));
+    const parse = (t) => {
+        // Chinese text quotes speech with “…” inside strings, so only touch curly quotes as a last resort,
+        // and then only where they stand in for JSON's own quotes.
+        for (const fix of [x => x, repair, x => repair(curlyQuotesOutsideStrings(x))]) {
+            try { const v = JSON.parse(fix(t)); if (v && typeof v === 'object') return v; } catch { /* the next repair */ }
+        }
+        return null;
+    };
+    const give = (v) => (!list && Array.isArray(v) && v.length === 1 && v[0] && typeof v[0] === 'object' ? v[0] : v);
+
+    // All of it, from the first bracket to the last; then from the first brace.
+    const brace = s.indexOf('{');
+    for (const [from, to] of [[starts[0], Math.max(s.lastIndexOf('}'), s.lastIndexOf(']'))], [brace, s.lastIndexOf('}')]]) {
+        const v = from >= 0 && to > from ? parse(s.slice(from, to + 1)) : null;
+        if (v) return give(v);
+    }
+    // Prose with brackets of its own around it ({{char}}, [1]): the pieces that close, and of those the ones that parse.
+    // What is inside a piece that does not parse is never used: one bad entry would silently stand for the whole list.
+    const found = []; let past = -1; let open = -1; let broken = false;
+    for (const at of starts) {
+        if (at < past) continue;
+        const to = closing(s, at);
+        if (to < 0) { if (open < 0) open = at; continue; }
+        past = to;
+        const v = parse(s.slice(at, to + 1));
+        if (v) found.push(v); else if (/^[{[]\s*(?:[{[]\s*)*["“]/.test(s.slice(at, to))) broken = true;
+    }
+    // As many brackets closed as opened: not cut off, but a stray quote in the text (身高5"8) hides where strings end.
+    if (open >= 0) { const n = (c) => s.slice(open).split(c).length; broken ||= n('{') === n('}') && n('[') === n(']'); }
+    if (broken) throw none(false);
+    // A bracket that never closes: the reply stopped in the middle, and what does close is only a part of it.
+    if (open >= 0) {
+        const v = partial ? parse(wholeItems(s.slice(open))) : null;
+        if (v) return Object.defineProperty(v, 'cut', { value: true });
+        throw none(true);
+    }
+    const objects = found.filter(v => !Array.isArray(v) || v.some(x => x && typeof x === 'object'));
+    // One object after another, without a list around them, is still a list. Two answers where one was asked for: ask again.
+    if (list && objects.length > 1) return objects.flat();
+    if (objects.length > 1 || !found.length) throw none(false);
+    return give(objects[0] ?? found[0]);
+}
+
+/** Where the bracket at `from` closes, not counting brackets inside strings; -1 when it never does. */
+function closing(s, from) {
+    let depth = 0; let inStr = false;
+    for (let i = from; i < s.length; i++) {
+        const c = s[i];
+        if (inStr) { if (c === '\\') i++; else if (c === '"') inStr = false; } else if (c === '"') inStr = true;
+        else if (c === '{' || c === '[') depth++;
+        else if ((c === '}' || c === ']') && --depth === 0) return i;
+    }
+    return -1;
+}
+
+/** JSON that stops in the middle: everything up to the last complete object of a list, with the open brackets closed. */
+function wholeItems(s) {
+    const open = []; let inStr = false; let out = '';
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (inStr) { if (c === '\\') i++; else if (c === '"') inStr = false; continue; }
+        if (c === '"') inStr = true;
+        else if (c === '{' || c === '[') open.push(c === '{' ? '}' : ']');
+        else if (c === '}' || c === ']') { open.pop(); if (c === '}' && open.at(-1) === ']' && open.length <= 2) out = s.slice(0, i + 1) + [...open].reverse().join(''); }
+    }
+    return out;
+}
+
+/**
+ * A text field as text. Models sometimes answer with a list of lines, or with an object of headings,
+ * where a string was asked for: that is still their answer.
+ */
+export function asText(v) {
+    if (typeof v === 'string') return v.trim();
+    if (typeof v === 'number') return String(v);
+    if (Array.isArray(v)) return v.map(asText).filter(Boolean).join('\n');
+    if (v && typeof v === 'object') return Object.entries(v).map(([k, x]) => [k, asText(x)]).filter(([, x]) => x).map(([k, x]) => `${k}: ${x}`).join('\n');
+    return '';
 }
 
 /** Turn “ ” into " only where they open or close a JSON string, never inside one. */
@@ -180,10 +261,10 @@ function escapeBreaksInStrings(s) {
 }
 
 export function readItems(raw, count) {
-    const j = readJson(raw);
-    const list = Array.isArray(j) ? j : (j.items ?? j.notes ?? j.variations ?? []);
-    const items = list
-        .map(x => typeof x === 'string' ? { label: x.slice(0, 60), text: x } : { label: String(x.label ?? x.title ?? '').trim(), text: String(x.text ?? x.answer ?? '').trim() })
+    const j = readJson(raw, { list: true });
+    const list = Array.isArray(j) ? (Array.isArray(j[0]?.items) ? j[0].items : j) : (j.items ?? j.notes ?? j.variations ?? []);
+    const items = (Array.isArray(list) ? list : [])
+        .map(x => typeof x === 'string' ? { label: x.slice(0, 60), text: x } : { label: asText(x?.label ?? x?.title), text: asText(x?.text ?? x?.answer) })
         .filter(x => x.text);
     if (!items.length) throw new Error('The model replied, but with no usable options.');
     return items.slice(0, count).map(x => ({ label: x.label || x.text.slice(0, 60), text: x.text }));
@@ -194,11 +275,43 @@ export function readAnswers(raw, keys) {
     const src = j.answers ?? j;
     const out = {};
     for (const k of keys) {
-        const v = src[k] ?? src[k.split('.')[1]];
-        if (typeof v === 'string' && v.trim()) out[k] = v.trim();
+        const v = asText(src[k] ?? src[k.split('.')[1]]);
+        if (v) out[k] = v;
     }
     if (!Object.keys(out).length) throw new Error('The model replied, but filled none of the blanks.');
     return out;
+}
+
+/** Text without halves of an emoji or a rare character, left where a text was cut: some services refuse the whole request over one. */
+const whole = (s) => String(s ?? '').replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '');
+
+// What a request says about where it goes, as opposed to how the model should write.
+const WHERE = /^(?:chat_completion_source|reverse_proxy|proxy_password|custom_(?!prompt_format).+|additional_parameters|azure_.+|vertexai_.+|\w+_endpoint|workers_ai_account_id|provider|quantizations|allow_fallbacks|use_fallback|middleout|nanogpt_.+)$/;
+
+/**
+ * The part of a chat request that depends on the user's service and model: its address and account settings,
+ * what the length limit is called, and whether a temperature is allowed (OpenAI's o series, GPT-5 and others refuse one).
+ * SillyTavern knows all that and changes it with every new model, so its own request is asked; the samplers and
+ * the preset in it are not used. When it cannot be asked, the plain fields every version has.
+ */
+async function connection(ctx, s, model, messages) {
+    try {
+        const build = ctx.createGenerationParameters ?? (await import('/scripts/openai.js')).createGenerationParameters;
+        // It also asks the user whether their proxy may be used, the first time.
+        const own = (await build(s, model, 'quiet', structuredClone(messages))).generate_data;
+        return {
+            fields: Object.fromEntries(Object.entries(own).filter(([k, v]) => WHERE.test(k) && v !== undefined)),
+            messages: Array.isArray(own.messages) && own.messages.length ? own.messages : messages,
+            limit: 'max_completion_tokens' in own ? 'max_completion_tokens' : 'max_tokens',
+            temperature: own.temperature !== undefined,
+        };
+    } catch (e) {
+        if (/^Proxy connection denied/.test(e?.message)) throw e;
+        return {
+            fields: { chat_completion_source: s.chat_completion_source, custom_url: s.custom_url, reverse_proxy: s.reverse_proxy || undefined, proxy_password: s.proxy_password || undefined },
+            messages, limit: 'max_tokens', temperature: true,
+        };
+    }
 }
 
 /**
@@ -207,19 +320,14 @@ export function readAnswers(raw, keys) {
  * Text completion: generateRaw, which applies the user's instruct template; samplers follow their preset.
  */
 export async function callModel(ctx, { system, user, maxTokens, temperature }, signal) {
+    [system, user] = [system, user].map(whole);
     if (ctx.cardsmithCall) return await ctx.cardsmithCall({ system, user, maxTokens, temperature }, signal); // standalone
     if (ctx.mainApi === 'openai') {
-        const s = ctx.chatCompletionSettings;
+        const s = ctx.chatCompletionSettings; const model = ctx.getChatCompletionModel(s);
+        const to = await connection(ctx, s, model, [{ role: 'system', content: system }, { role: 'user', content: user }]);
+        if (signal?.aborted) throw new Error('Stopped.');
         const send = (max) => ctx.ChatCompletionService.processRequest({
-            stream: false,
-            messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-            model: ctx.getChatCompletionModel(s),
-            chat_completion_source: s.chat_completion_source,
-            custom_url: s.custom_url,
-            reverse_proxy: s.reverse_proxy || undefined,
-            proxy_password: s.proxy_password || undefined,
-            max_tokens: max,
-            temperature,
+            ...to.fields, stream: false, messages: to.messages, model, [to.limit]: max, ...(to.temperature ? { temperature } : {}),
         }, {}, true, signal);
         let res = await send(maxTokens);
         // A thinking model can spend the whole limit thinking: one more go with room to finish.
@@ -239,12 +347,22 @@ export async function callModel(ctx, { system, user, maxTokens, temperature }, s
     } finally { signal?.removeEventListener('abort', stop); }
 }
 
-/** callModel + parse; on a reply that will not parse, asks once more with a reminder. */
+/**
+ * callModel + parse; on a reply that will not parse, asks once more with a reminder. A reply that was cut off
+ * gets twice the room instead: the same limit would cut it off at the same place.
+ * parse(raw, {last}): last is true for the second reply, when what can be read of it is better than nothing.
+ */
 export async function askJson(ctx, prompt, parse, signal) {
     const first = await callModel(ctx, prompt, signal);
-    try { return parse(first); } catch (e) {
+    try { return parse(first, { last: false }); } catch (e) {
         if (signal?.aborted) throw e;
-        const retry = { ...prompt, user: `${prompt.user}\n\nYour previous reply could not be read as JSON. Reply with the JSON object only.` };
-        return parse(await callModel(ctx, retry, signal));
+        const room = e.cut && prompt.maxTokens ? Math.max(prompt.maxTokens, Math.min(prompt.maxTokens * 2, 8192)) : prompt.maxTokens;
+        const retry = { ...prompt, user: `${prompt.user}\n\nYour previous reply could not be read as JSON. Reply with the JSON object only${e.cut ? ', and keep it short enough to finish' : ''}.` };
+        const again = await callModel(ctx, { ...retry, maxTokens: room }, signal).catch(x => {
+            // Some models refuse a limit above 4096.
+            if (signal?.aborted || room === prompt.maxTokens || !/\b400\b|bad request|token/i.test(x?.message) || /\b429\b|rate.?limit|too many requests/i.test(x.message)) throw x;
+            return callModel(ctx, retry, signal);
+        });
+        return parse(again, { last: true });
     }
 }

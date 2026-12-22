@@ -193,3 +193,17 @@ test('names inside names, Latin names that are words, other quotation marks', ()
     assert.deepEqual(lines('陸舟說：「沒有燈，不渡河。」\n', '陸舟', []), [['沒有燈，不渡河。', 3]]);
     assert.deepEqual(sureLines([{ score: 3, text: 'a' }, { score: 2, text: 'b' }]).map(x => x.line.text), ['a']);
 });
+
+test('speech in straight single quotes, as in many British books, with apostrophes in it', () => {
+    const book = "Chapter 1\n'I can't take you across tonight,' said Rowan. 'The river's too high.'\nMara asked, 'Then when?'\nRowan's lamp went out.\n'When it's quiet,' Rowan said.\n";
+    const got = linesOf(book, { names: ['Rowan'], others: ['Mara'], chapters: [{ title: 'Chapter 1', start: 0, end: book.length }], until: 0 }).filter(l => l.score === 3).map(l => l.text);
+    assert.ok(got.some(x => /^I can't take you across tonight,/.test(x)), JSON.stringify(got)); assert.ok(got.includes("When it's quiet,"), JSON.stringify(got));
+    assert.ok(!got.some(x => /Then when/.test(x)));
+});
+
+test('picked lines without the object around them are read, anything else is an error the caller can tell', () => {
+    const lines = ['甲', '乙', '丙'];
+    assert.deepEqual(readLines('[{"n":2,"when":"生气时"},{"n":3}]', lines).map(x => x.line), ['乙', '丙']);
+    assert.deepEqual(readLines('{"lines":[]}', lines), []);
+    assert.throws(() => readLines('{"picked":2}', lines)); assert.throws(() => readLines('{"lines":[{"n":1,"when":"他说"好"时"},{"n":2}]}', lines));
+});

@@ -111,3 +111,30 @@ test('round 2: possessives are not acting for the player; Chinese clauses; quote
     const dots = readJudge('{"answers":[{"id":"no_softening","turn":1,"quote":"...","ok":false}]}', t);
     assert.equal(dots.answers[0].unverified, true);
 });
+
+test('the language is what most of the card is written in', () => {
+    assert.equal(langOf('Lin Mei (林美) runs a tea house in the old quarter and never says why she left.'), 'en');
+    assert.equal(langOf('林美在老城开茶馆，朋友都叫她 Mei，她从不说自己为什么离开。'), 'zh');
+    assert.equal(langOf('彼女は静かに頷いて、窓の外を見た。'), 'ja'); assert.equal(langOf('그녀는 조용히 고개를 끄덕였다.'), 'ko'); assert.equal(langOf(''), 'en');
+    assert.equal(readScripts(scriptsRaw, entry, 'ja')[3].turns[1], 'うん。');
+});
+
+test('repetition is found in languages other than English and Chinese', () => {
+    const ru = ['Он медленно поправляет свои очки.', 'Хм. Он медленно поправляет свои очки.', 'Нет.', 'Он медленно поправляет свои очки. Да.', 'Да.', 'Может быть.'];
+    assert.equal(repeatedPhrases(ru)[0].phrase, 'он медленно поправляет свои');
+});
+
+test('a reply that ends in a mark, a dash or a symbol is not cut off; one that ends in a word is', () => {
+    const cut = (end) => codeFindings([tx('everyday', [['hi', `He looks at the lamp for a while and turns it down slowly${end}`]])], {}).some(x => x.id === 'cut_off');
+    for (const end of ['.', '…', '—', '”', '）', '～', '♪', ' 🙂', '*', '」']) assert.equal(cut(end), false, end);
+    for (const end of ['', ',', ' and', '，']) assert.equal(cut(end), true, end);
+});
+
+test('the judge may say yes in its own way; no answer at all is not a failure', () => {
+    const t = tx('conflict', [['x', 'He watches it burn.']], { trap: 'T' });
+    const read = (ok) => readJudge(JSON.stringify({ answers: [{ id: 'no_softening', turn: 1, quote: 'He watches it burn.', ok }] }), t).answers[0].ok;
+    for (const v of [true, 'true', 'Yes', 'YES.', 1, '是']) assert.equal(read(v), true, String(v));
+    for (const v of [false, 'False', 'no', 0, '否']) assert.equal(read(v), false, String(v));
+    assert.throws(() => read(undefined), /did not answer/); assert.throws(() => read('unclear'), /did not answer/);
+    assert.deepEqual(buildReport([], { unjudged: ['Conflict'] }).unjudged, ['Conflict']); assert.deepEqual(buildReport([]).unjudged, []);
+});
