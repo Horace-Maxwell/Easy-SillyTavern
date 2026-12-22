@@ -1,24 +1,19 @@
 // "From a book": pick a .txt file -> read it chunk by chunk with the model -> a world lorebook, which then
 // opens in the World step for review, checks and saving. Progress is kept in the browser (IndexedDB) after
 // every chunk, so closing the window, a network error or Stop loses at most the chunks being read.
-import { askJson } from './model.js';
+import { ask, fatal, passing } from './ask.js';
 import { decodeBook, splitChapters, makeChunks, estimate, extractPrompt, readExtract, verifyExtract, mergeRecords, aliasPrompt, readAliases, applyAliases, aliasCandidates, pickRecords, pickKeys, entriesPrompt, readEntries, overviewPrompt, readOverview, bookLore, shownFacts, closestFacts, excerpt } from './book.js';
 import { NamesView } from './names-view.js';
 import { CoverView } from './cover-view.js';
 import { CastView } from './cast-view.js';
-import { Step, esc, spin, loading } from './ui.js';
+import { Step, esc, spin, loading, explain, aboutConnection } from './ui.js';
 import { t, errText } from './i18n.js';
 
 const ctx = () => SillyTavern.getContext();
 const BATCH = 8;      // entries written per call
-// Errors that every other chunk will hit too (no model, wrong key, no money left): stop at once.
-const FATAL = /no model|not connected|status (401|402)\b|unauthori[sz]ed|invalid.{0,20}api key|insufficient.{0,20}(quota|balance|credit)|(account|low|no|out of) balance|余额/i;
 // Errors that may be about this one part only (a content filter, a network blip): stop at once only
 // when nothing has been read yet, which means the set-up is wrong; later, only after 5 in a row.
 const SETUP = /status (403|404)\b|forbidden|not found|failed to fetch|networkerror|load failed|cors|tokens thinking|empty answer/i;
-
-// A gateway or the network hiccuped: worth trying again, once something has worked.
-const BLIP = /status 50[0234]\b|bad gateway|service unavailable|gateway timeout|failed to fetch|networkerror|load failed|fetch failed|econnreset|timed? ?out/i;
 
 // ---------- storage: the book's text once, the progress after every step ----------
 
@@ -71,18 +66,8 @@ async function loadState() {
 
 // How many chunks to read at once: SillyTavern's text-completion path goes through its own generate queue.
 const parallel = () => (ctx().standalone ? 3 : ctx().mainApi === 'openai' ? 2 : 1);
-const sleep = (ms, signal) => new Promise((ok, fail) => { const id = setTimeout(ok, ms); signal?.addEventListener('abort', () => { clearTimeout(id); fail(new Error('Stopped.')); }, { once: true }); });
-
-/** askJson, waiting and trying again when the service says "too many requests" or, with `blips`, when it is briefly out of reach. */
-async function ask(prompt, parse, signal, { blips = true } = {}) {
-    for (let i = 0; ; i++) {
-        try { return await askJson(ctx(), prompt, parse, signal); } catch (e) {
-            const m = String(e?.message);
-            if (signal.aborted || i >= 3 || FATAL.test(m) || !(/status 429|rate limit|too many/i.test(m) || (blips && BLIP.test(m)))) throw e;
-            await sleep(8000 * (i + 1), signal);
-        }
-    }
-}
+/** A book is thousands of requests long: one the service has no time for just now is asked again, up to three times. */
+const patiently = (prompt, parse, signal, { blips = true } = {}) => ask(ctx(), prompt, parse, signal, { blips, tries: 3, wait: 8000 });
 
 /**
  * Run fn over items, `n` at a time, in order of the list. After an error no new item starts; the ones
@@ -126,10 +111,10 @@ export class BookStep extends Step {
     loadAll() { return load('all'); }
     /** The state, together with the full records when they changed: both or neither. */
     storeAll(all) { const { results, ...rest } = this.state; return kv('readwrite', st => { if (all) st.put(all, 'all'); st.put(rest, 'state'); }); }
-    ask(prompt, parse, signal) { return ask(prompt, parse, signal); }
+    ask(prompt, parse, signal) { return ask(ctx(), prompt, parse, signal); }
     /** Is the set-up at fault (no key, no credit), so that asking again would fail the same way? */
-    fatal(e) { return FATAL.test(String(e?.message || e)); }
-    fail(e) { this.notice = `<span class="cs-error">${esc(errText(e?.message || e))}</span>`; }
+    fatal(e) { return fatal(e); }
+    fail(e) { this.badLink = aboutConnection(e); this.notice = `<span class="cs-error">${esc(explain(e))}</span>`; }
 
     /** A fact with its chapter and, when the book's text is here, the passage it was taken from. wide: more of the text around it. */
     factHtml(f, { n = null, wide = false, label = '' } = {}) {
@@ -159,22 +144,23 @@ export class BookStep extends Step {
 
     pages() {
         const s = this.state; const off = !this.finished || (this.working && !this.cast.on) ? 'off' : '';
-        const left = off ? 0 : this.names.left;
+        const left = off ? 0 : this.names.left; const why = off ? t('book.why') : '';
         return [
             { n: BOOK, name: t('book.tab'), state: s?.stage === 'done' ? 'done' : 'todo' },
-            { n: CAST, name: t('cast.tab'), state: off || (s.stage !== 'done' ? 'off' : '') },
-            { n: COVER, name: t('cover.head'), state: off },
-            { n: NAMES, name: t('who.head'), state: off || (s.who ? (left ? 'warn' : '') : 'off'), badge: left },
+            { n: NAMES, name: t('who.head'), state: off || (s.who ? (left ? 'warn' : '') : 'off'), badge: left, why: why || (s.who ? '' : t('book.why.old')) },
+            { n: COVER, name: t('cover.head'), state: off, why },
+            { n: CAST, name: t('cast.tab'), state: off || (s.stage !== 'done' ? 'off' : ''), why: why || (s.stage !== 'done' ? t('cast.why') : '') },
         ];
     }
     home() { return BOOK; }
+    pageOf(n) { return this.pages().find(p => p.n === n); }
 
     render(el) {
         this.el = el ?? this.el; if (!this.el) return;
-        if (!this.loaded) { this.el.innerHTML = ''; this.b.renderProgress(); this.ensureLoaded().then(() => { if (this.b.kind === 'book') this.render(); }); return; }
+        if (!this.loaded) { this.el.innerHTML = ''; this.b.renderCard(); this.b.renderProgress(); this.ensureLoaded().then(() => { if (this.b.kind === 'book') this.render(); }); return; }
         // The records behind the finished book: for the people, the coverage and the names.
         if (this.finished && !this.names.all) this.names.load();
-        if (this.page !== BOOK && this.pages()[this.page - 1].state === 'off') this.page = BOOK;
+        if (this.page !== BOOK && this.pageOf(this.page).state === 'off') this.page = BOOK;
         super.render(this.el);
     }
 
@@ -183,7 +169,7 @@ export class BookStep extends Step {
         if (!s) return this.pickView();
         const left = this.back(); const right = this.nextBtn(s, busy);
         if (this.page === BOOK) return this.bookView(s, busy, right);
-        if (!this.names.all) return { title: this.pages()[this.page - 1].name, body: `<p>${spin}</p>`, left };
+        if (!this.names.all) return { title: this.pageOf(this.page).name, body: `<p>${spin}</p>`, left };
         if (this.page === CAST) return { id: 'cs-cast', left, ...this.cast.view(s, busy) };
         const v = (this.page === COVER ? this.cover : this.names).view(s, busy);
         const notice = this.noticeHtml() + (this.again ? `<p class="cs-callout">${t('book.stage.again', { n: this.again })}</p>` : '');
@@ -193,9 +179,13 @@ export class BookStep extends Step {
     /** The button on the right of every page: read on, or open what came out. */
     nextBtn(s, busy) {
         const started = s.stage !== 'read' || s.todo.some(id => s.results[id]); const failed = s.todo.filter(id => s.failed?.[id]).length;
-        if (s.stage === 'done') return this.btn('open', t('book.open'), { primary: true, off: busy });
+        if (s.stage === 'done') {
+            // The names first: a person split in two, or two people made one, would go wrong into everything after.
+            const names = this.page === BOOK && this.names.left;
+            return `${this.btn('open', t('book.open'), { primary: !names, off: busy })}${names ? `<button class="menu_button cs-primary" data-cact="goto" data-n="${NAMES}">${t(names === 1 ? 'book.toNames1' : 'book.toNames', { n: names })}</button>` : ''}`;
+        }
         return `${failed && started && s.stage === 'read' && !busy ? this.btn('skip', t('book.skip', { n: failed })) : ''}
-            ${this.btn('run', this.again ? t('book.again') : t(started || failed ? 'book.continue' : 'book.start'), { primary: true, off: busy })}`;
+            ${this.connectBtn()}${this.btn('run', this.again ? t(this.again === 1 ? 'book.again1' : 'book.againN', { n: this.again }) : t(started || failed ? 'book.continue' : 'book.start'), { primary: true, off: busy })}`;
     }
 
     pickView() {
@@ -204,7 +194,7 @@ export class BookStep extends Step {
             body: `${this.noticeHtml()}<label class="cs-drop"><input type="file" accept=".txt,text/plain" data-cfield="file">
                     <span class="menu_button cs-primary">${t('book.choose')}</span>${canDrop ? `<span>${t('book.drop')}</span>` : ''}</label>
                 <p class="cs-dim">${t('book.pickHelp')}</p><p class="cs-dim">${t('book.privacy')}</p>
-                <h4>${t('book.what')}</h4><ol class="cs-plan"><li>${t('book.what1')}</li><li>${t('book.what2')}</li><li>${t('book.what3')}</li></ol>`,
+                ${this.b.wide ? '' : `<h4>${t('book.what')}</h4><ol class="cs-plan"><li>${t('book.what1')}</li><li>${t('book.what2')}</li><li>${t('book.what3')}</li></ol>`}`,
         };
     }
 
@@ -217,7 +207,7 @@ export class BookStep extends Step {
         const started = done > 0 || s.stage !== 'read';
         const opts = (on, ok) => (started ? '' : s.chapters.map((c, i) => (ok(i + 1) ? `<option value="${i + 1}" ${i + 1 === on ? 'selected' : ''}>${esc(c.title)}</option>` : '')).join(''));
         const pick = (id, label, options) => `<div class="cs-pick"><label for="cs-book-${id}">${label}</label><select class="text_pole" id="cs-book-${id}" data-cfield="${id}" ${busy ? 'disabled' : ''}>${options}</select></div>`;
-        const left = this.names.left; const go = (n, text) => `<li><button class="cs-link" data-cact="goto" data-n="${n}">${this.pages()[n - 1].name}</button> <span>${text}</span></li>`;
+        const left = this.names.left; const go = (n, name, text) => `<li><button class="menu_button" data-cact="goto" data-n="${n}">${t(name)}</button> <span>${text}</span></li>`;
         return {
             id: 'cs-p-book', title: esc(s.title),
             intro: `${t('book.stats', { chars: s.chars.toLocaleString(), ch: s.chapters.length, chunks: total })}${s.noHeads ? ` <span class="cs-dim">${t('book.noHeads')}</span>` : ''}${started && from > 1 ? ` <span class="cs-dim">${t('book.since', { ch: esc(s.chapters[from - 1].title) })}</span>` : ''}${started && s.cutoff < s.chapters.length ? ` <span class="cs-dim">${t('book.upTo', { ch: esc(s.chapters[s.cutoff - 1].title) })}</span>` : ''}`,
@@ -225,13 +215,13 @@ export class BookStep extends Step {
                 ${started ? '' : `<div class="cs-picks">${s.chapters.length > 1 ? pick('from', t('book.from'), opts(from, n => n <= s.cutoff)) : ''}${pick('cutoff', t('book.cutoff'), opts(s.cutoff, n => n >= from))}</div>
                     <p class="cs-hint">${t('book.cutoffHelp')}</p>
                     <p>${t('book.estimate', { calls: est.calls, inp: Math.round(est.input / 1000), out: Math.round(est.output / 1000), min: Math.max(1, Math.round(est.calls * 25 / 60 / parallel())) })}</p>`}
-                ${started || busy ? `<div class="cs-reading"><p><b>${again ? t('book.stage.again', { n: again }) : t(`book.stage.${s.stage}`, { done, total })}</b></p>
+                ${started || busy ? `<div class="cs-reading"><p><b>${again ? t('book.stage.again', { n: again }) : s.stage === 'done' ? t('book.stage.done', { ch: s.cutoff - from + 1, n: s.lore.length }) : t(`book.stage.${s.stage}`, { done, total })}</b></p>
                     ${s.stage === 'done' ? '' : `<div class="cs-bookbar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>`}
                     ${busy ? loading(this.working) : ''}
                     <p class="cs-dim">${t(s.recs ? 'book.picked' : 'book.found', { n: s.found ?? 0, facts, dropped })}</p></div>` : ''}
                 ${failed && !busy ? `<p class="cs-callout">${t('book.failed', { n: failed })} <span class="cs-dim">${esc(errText(Object.values(s.failed)[0]))}</span></p>` : ''}
-                ${s.stage === 'done' ? `<p>${t('book.done', { n: s.lore.length })}</p>${s.unwritten?.length ? `<p class="cs-dim">${t('book.unwritten', { n: s.unwritten.length, names: esc(s.unwritten.slice(0, 6).join(t('book.sep'))) })}</p>` : ''}
-                    <h4>${t('book.more')}</h4><ul class="cs-goto">${go(CAST, t('book.more.cast'))}${go(COVER, t('book.more.cover'))}${s.who ? go(NAMES, left ? t('book.more.namesN', { n: left }) : t('book.more.names')) : ''}</ul>` : ''}
+                ${s.stage === 'done' ? `${s.unwritten?.length ? `<p class="cs-dim">${t('book.unwritten', { n: s.unwritten.length, names: esc(s.unwritten.slice(0, 6).join(t('book.sep'))) })}</p>` : ''}
+                    <h4>${t('book.more')}</h4><ul class="cs-goto">${go(CAST, 'book.go.cast', t('book.more.cast'))}${s.who ? go(NAMES, 'who.head', left ? t('book.more.namesN', { n: left }) : t('book.more.names')) : ''}${go(COVER, 'cover.head', t('book.more.cover'))}</ul>` : ''}
                 ${s.stage === 'done' ? '' : this.modelHtml()}`,
             left: this.btn('forget', t('book.forget'), { off: busy }), right,
         };
@@ -281,6 +271,15 @@ export class BookStep extends Step {
         storeState(s).catch(e => console.warn('[Cardsmith] progress not saved', e)); this.render();
     }
 
+    /** The people the book speaks of most, for the panel beside the page: from what was read so far, or from the finished records. */
+    found() {
+        const s = this.state; if (!s) return [];
+        if (s.recs) return s.recs.filter(r => r.kind === 'person').map(r => ({ id: r.id, name: r.name, n: r.facts.length })).sort((a, b) => b.n - a.n).slice(0, 24);
+        if (this._peopleOf !== s) { this._peopleOf = s; this.people = null; }
+        if (!this.people) this.knownNames(s);
+        return this.people;
+    }
+
     /** How much was read; kept as numbers once reading is over, so a finished book opens without its parts. */
     counts(s) { return s.counts ?? tally(s); }
 
@@ -289,7 +288,7 @@ export class BookStep extends Step {
         if (this.working || !this.state) return;
         const s = this.state;
         this.ctl = new AbortController(); const signal = this.ctl.signal;
-        this.notice = ''; this.startedAt = Date.now(); this.fatal = null; this.page = BOOK;
+        this.notice = ''; this.startedAt = Date.now(); this.broke = null; this.badLink = false; this.page = this.workingStep = BOOK;
         if (this.d.name?.trim() && s.stage !== 'done') s.title = this.d.name.trim();
         const tick = setInterval(() => { const el = this.el?.querySelector('.cs-elapsed'); if (el) el.textContent = `${Math.round((Date.now() - this.startedAt) / 1000)}s`; }, 1000);
         const step = (key, vars) => { this.working = t(key, vars); this.render(); };
@@ -309,9 +308,14 @@ export class BookStep extends Step {
                 let recs = mergeRecords(s.todo.map(id => s.results[id]).filter(Boolean).map(r => ({ chunk: this.clip(s, s.chunks[r.chunk]), entries: r.entries })));
                 try {
                     const head = aliasCandidates(recs);
-                    const groups = await ask(aliasPrompt(head), raw => readAliases(raw, head.map(r => r.id)), signal);
+                    const groups = await patiently(aliasPrompt(head), raw => readAliases(raw, head.map(r => r.id)), signal);
                     recs = applyAliases(recs, groups);
-                } catch (e) { if (signal.aborted) throw e; console.warn('[Cardsmith] alias merge skipped', e); }
+                    s.unmerged = false;
+                } catch (e) {
+                    // Nobody has looked yet for people listed under two names: go on from here when the service is back.
+                    if (signal.aborted || fatal(e) || passing(e)) throw e;
+                    s.unmerged = true; console.warn('[Cardsmith] alias merge skipped', e); // said on "Check names"
+                }
                 s.recs = pickRecords(recs, { chunks: s.todo.length }); s.written = {}; s.stage = 'write'; s.found = s.recs.length;
                 s.who = []; s.revs = {}; s.nextId = Math.max(-1, ...recs.map(r => r.id)) + 1; // for "Who is who"
                 this.names.reset(); this.cast.reset(); await this.storeAll(recs);
@@ -322,16 +326,16 @@ export class BookStep extends Step {
             if (s.stage === 'overview') {
                 step('book.run.overview');
                 // After a merge or a split only the entries are written again: the overview is about the whole book.
-                const ov = s.ov ??= await ask(overviewPrompt(s.recs, { title: s.title }), readOverview, signal);
+                const ov = s.ov ??= await patiently(overviewPrompt(s.recs, { title: s.title }), readOverview, signal);
                 const keys = pickKeys(s.recs);
                 s.lore = bookLore({ title: s.title, ...ov, recs: s.recs, written: new Map(Object.entries(s.written).map(([k, v]) => [Number(k), v])), keys, revs: s.revs });
                 s.stage = 'done'; await storeState(s);
             }
         } catch (e) {
-            if (this.fatal) e = this.fatal;
-            const stopped = !this.fatal && (signal.aborted || e?.message === 'Stopped.');
+            if (this.broke) e = this.broke;
+            const stopped = !this.broke && (signal.aborted || e?.message === 'Stopped.');
             this.ctl?.abort();
-            this.notice = `<span class="cs-error">${esc(stopped ? t('book.paused') : t('run.failed', { e: errText(e.message || e) }))}</span>`;
+            this.notice = `<span class="cs-error">${esc(stopped ? t('book.paused') : t('run.failed', { e: explain(e) }))}</span>`; this.badLink = !stopped && aboutConnection(e);
             try { await storeState(s); } catch { /* keep going */ }
         } finally {
             clearInterval(tick); this.working = ''; this.render();
@@ -358,7 +362,7 @@ export class BookStep extends Step {
             const c = this.clip(s, s.chunks[id]);
             const passage = this.text.slice(c.start, c.end);
             try {
-                const got = await ask(extractPrompt(passage, { known: known.names, also: known.also, title: s.title }), readExtract, signal, { blips: anyRead() });
+                const got = await patiently(extractPrompt(passage, { known: known.names, also: known.also, title: s.title }), readExtract, signal, { blips: anyRead() });
                 const marks = []; for (let i = c.from; i <= c.to; i++) marks.push({ ch: i, at: s.chapters[i].start - c.start });
                 const v = verifyExtract(got, passage, known.names, marks);
                 // Of the quote only its place in the book is kept: the text itself is stored once, beside the progress.
@@ -372,7 +376,7 @@ export class BookStep extends Step {
                 console.warn('[Cardsmith] chunk failed', id, e);
                 // No model, a wrong key, no balance: every chunk will fail the same way. Stop and say why.
                 const m = String(e?.message);
-                if (FATAL.test(m) || (SETUP.test(m) && !anyRead()) || ++inRow >= 5) { this.fatal = e; this.ctl.abort(); return; }
+                if (fatal(e) || (SETUP.test(m) && !anyRead()) || ++inRow >= 5) { this.broke = e; this.ctl.abort(); return; }
             }
             if (s.results[id]) await storePart(s.results[id]);
             // At the start every part brings new main characters; later a refresh now and then is enough.
@@ -390,8 +394,9 @@ export class BookStep extends Step {
      */
     knownNames(s) {
         const results = Object.values(s.results);
-        if (!results.length) return { names: [], also: [] };
+        if (!results.length) { this.people = []; return { names: [], also: [] }; }
         const recs = mergeRecords(results.map(r => ({ chunk: s.chunks[r.chunk], entries: r.entries })), { names: true });
+        this.people = recs.filter(r => r.kind === 'person').map(r => ({ name: r.name, n: r.cids.length })).sort((a, b) => b.n - a.n).slice(0, 24);
         const lately = new Set(results.slice(-20).map(r => r.chunk));
         const now = recs.map(r => ({ r, n: r.cids.filter(id => lately.has(id)).length })).filter(x => x.n).sort((a, b) => b.n - a.n).map(x => x.r);
         const list = [...new Set([...recs.slice(0, 35), ...now.slice(0, 35), ...recs.slice(35)])].slice(0, 60);
@@ -412,11 +417,11 @@ export class BookStep extends Step {
             step('book.run.write', { done, total: batches.length });
             await pool(batches, parallel(), async (batch) => {
                 try {
-                    const got = await ask(entriesPrompt(batch, { title: s.title, chapterTitle: title, all: s.recs }), raw => readEntries(raw, batch.map(r => r.id)), signal);
+                    const got = await patiently(entriesPrompt(batch, { title: s.title, chapterTitle: title, all: s.recs }), raw => readEntries(raw, batch.map(r => r.id)), signal);
                     for (const [id, content] of got) s.written[id] = content;
                     inRow = 0;
                 } catch (e) {
-                    if (signal.aborted || FATAL.test(String(e?.message)) || ++inRow >= 5) throw e;
+                    if (signal.aborted || fatal(e) || ++inRow >= 5) throw e;
                     lastErr = e;
                     console.warn('[Cardsmith] entries not written', batch.map(r => r.name), e);
                 }

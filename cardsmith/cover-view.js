@@ -44,8 +44,10 @@ export class CoverView {
         const mid = counts[Math.floor(counts.length / 2)] || 1;
         const level = (x) => (x.state !== 'read' ? x.state : !x.facts ? 0 : x.facts < mid / 2 ? 1 : x.facts < mid * 2 ? 2 : 3);
         const tip = (x) => `${title(x.i)}: ${x.state === 'out' ? t('cover.tipOut') : x.state === 'skipped' ? t('cover.tipSkipped') : t('cover.tip', { n: x.facts, used: x.used })}`;
-        return `<div class="cs-cover" aria-hidden="true">${c.chapters.map(x => `<i class="cs-c-${level(x)}" title="${esc(tip(x))}"></i>`).join('')}</div>
-            <p class="cs-dim cs-cover-key"><i class="cs-c-3"></i> ${t('cover.keyMany')} <i class="cs-c-2"></i> ${t('cover.keySome')} <i class="cs-c-1"></i> ${t('cover.keyFew')} <i class="cs-c-0"></i> ${t('cover.keyNone')} <i class="cs-c-skipped"></i> ${t('cover.keySkipped')} <i class="cs-c-out"></i> ${t('cover.keyOut')}</p>`;
+        const levels = c.chapters.map(level); const number = levels.length <= 60; // with more the blocks are too small for a number
+        const key = [[3, 'Many'], [2, 'Some'], [1, 'Few'], [0, 'None'], ['skipped', 'Skipped'], ['out', 'Out']].filter(([l]) => levels.includes(l));
+        return `<div class="cs-cover" aria-hidden="true">${c.chapters.map((x, i) => `<i class="cs-c-${levels[i]}" title="${esc(tip(x))}">${number ? i + 1 : ''}</i>`).join('')}</div>
+            <p class="cs-dim cs-cover-key" ${key.length < 2 ? 'hidden' : ''}>${key.map(([l, name]) => `<i class="cs-c-${l}"></i> ${t(`cover.key${name}`)}`).join(' ')}</p>`;
     }
 
     async onClick(btn) {

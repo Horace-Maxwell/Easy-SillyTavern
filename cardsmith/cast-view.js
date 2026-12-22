@@ -61,7 +61,7 @@ export class CastView {
         if (!c.people.length) return { title, body: `<p>${t('cast.nobody')}</p>` };
         const { who, you, gone } = this.chosen(c); const off = busy ? 'disabled' : ''; const lines = this.lines(s, c, who);
         const sep = t('book.sep');
-        const people = (on, list) => list.map(p => `<option value="${esc(p.key)}" ${p.key === on ? 'selected' : ''}>${esc(p.names.slice(0, 3).join(sep))} (${t('cast.notes', { n: p.facts.length })})</option>`).join('');
+        const people = (on, list) => list.map(p => `<option value="${esc(p.key)}" ${p.key === on ? 'selected' : ''}>${esc(t('cast.opt', { names: p.names.slice(0, 3).join(sep), n: p.facts.length }))}</option>`).join('');
         const chapters = s.chapters.map((x, i) => (i >= (s.from ?? 1) - 1 && i <= c.last && (!c.old || i === c.last) ? `<option value="${i}" ${i === c.until ? 'selected' : ''}>${esc(this.title(s, i))}</option>` : '')).join('');
         const apart = c.people.find(p => p.key === who.key).apart; const secret = who.later && c.until < c.last;
         const pick = (id, label, options, help = '') => `<div class="cs-pick"><label for="cs-cast-${id}">${label}</label><select class="text_pole" id="cs-cast-${id}" data-cfield="cast-${id}" ${off}>${options}</select>${help ? `<p class="cs-hint">${help}</p>` : ''}</div>`;
@@ -74,8 +74,27 @@ export class CastView {
                 ${pick('until', t('cast.until'), chapters, t(c.old ? 'cast.old' : 'cast.untilHelp'))}
                 ${secret ? `<label class="cs-toggle"><input type="checkbox" id="cs-cast-secret" data-cfield="cast-secret" ${this.secret ? 'checked' : ''} ${off}> <span>${t('cast.secret', { name: esc(who.name) })}</span></label>` : ''}
                 ${pick('you', t('cast.you'), `<option value="">${t('cast.new')}</option>${people(you?.key, c.people.filter(p => p.id !== who.id))}`)}`,
+            aside: this.personHtml(who, lines) + (this.k.b.wide ? this.k.b.face.peopleHtml(who.id) : ''),
             right: `<span class="cs-dim">${calls}</span><button class="menu_button cs-primary" data-cact="cast-run" ${off}>${t(this.got?.person && this.got.key === this.key(s, c, who, you) ? 'cast.again' : 'cast.run', { name: esc(who.name) })}</button>`,
         };
+    }
+
+    /** The person as the book has them, beside the choices: a few lines of theirs, and what is told of them. */
+    personHtml(who, lines) {
+        const sure = lines.filter(l => l.score === 3 && l.text.length <= 60); const full = sure.filter(l => l.text.length >= 9); const said = full.length > 2 ? full : sure; // a bare name or a yes says little
+        const some = [0.15, 0.5, 0.85].map(x => said[Math.floor(x * said.length)]).filter((l, i, a) => l && a.indexOf(l) === i);
+        const told = who.facts.filter(f => f.text.length <= 90); const facts = [...new Set([0, 0.2, 0.4, 0.6, 0.8].map(x => told[Math.floor(x * told.length)]).filter(Boolean))];
+        return `<section class="cs-person"><p class="cs-person-name"><b>${esc(who.name)}</b>${who.names.length > 1 ? ` <span class="cs-dim">${esc(who.names.slice(1, 5).join(t('book.sep')))}</span>` : ''}</p>
+            ${some.length ? `<h4>${t('cast.says')}</h4>${some.map(l => `<p class="cs-said">“${esc(l.text)}”</p>`).join('')}` : ''}
+            ${facts.length ? `<h4>${t('cast.knows')}</h4><ul class="cs-told">${facts.map(f => `<li>${esc(f.text)}</li>`).join('')}</ul>` : ''}</section>`;
+    }
+
+    /** A name on the panel beside the page: open the people page on them. */
+    choose(id) {
+        const k = this.k; if (k.working || k.state?.stage !== 'done') return;
+        k.page = 2; k.b.renderChapter(); if (!k.names.all) { this.want = id; return; }
+        const p = this.cast(k.state).people.find(x => String(x.id) === String(id)); if (p) { this.who = p.key; this.name = p.name; this.join = false; k.render(); }
+        k.b.moved();
     }
 
     async run() {

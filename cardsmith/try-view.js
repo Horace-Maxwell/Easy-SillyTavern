@@ -60,19 +60,22 @@ export class TryView {
         const spans = keySpans(this.text, direct.map(h => h.key), o); let at = 0; let marked = '';
         for (const [a, z] of spans) { marked += `${esc(this.text.slice(at, a))}<mark>${esc(this.text.slice(a, z))}</mark>`; at = z; }
         marked += esc(this.text.slice(at));
-        return `<label class="cs-toggle"><input type="checkbox" id="cs-try-rec" data-lore="try-rec" ${o.recursive ? 'checked' : ''}> ${t('try.recursive')}</label>
-            <span class="cs-dim">${note}</span>
-            ${this.text.trim() ? `${spans.length ? `<p class="cs-try-msg">${marked}</p>` : ''}
+        // Nothing typed: nothing to say yet. How the scan is set stays under "Details".
+        if (!this.text.trim()) return '';
+        return `${`${spans.length ? `<p class="cs-try-msg">${marked}</p>` : ''}
                 ${direct.length ? `<p>${t('try.direct', { n: direct.length })}</p><ul class="cs-try-list">${direct.map(h => `<li>${name(h.i)} ${chip(h.key)}</li>`).join('')}</ul>` : `<p>${t('try.noHit')}</p>`}
                 ${pulled.length ? `<p>${t('try.pulled', { n: pulled.length })}</p><ul class="cs-try-list">${pulled.map(h => `<li>${name(h.i)} <span class="cs-dim">${t('try.by', { by: esc(lore[h.by].comment) })}</span> ${chip(h.key)}</li>`).join('')}</ul>` : ''}
-                ${more.length ? `<p class="cs-dim">${t('try.wouldPull', { names: esc(more.map(h => lore[h.i].comment).join(t('book.sep'))) })}</p>` : ''}` : ''}
+                ${more.length ? `<p class="cs-dim">${t('try.wouldPull', { names: esc(more.map(h => lore[h.i].comment).join(t('book.sep'))) })}</p>` : ''}`}
             ${r.heldHits.length ? `<p>${t('try.heldHit', { n: r.heldHits.length })}</p><ul class="cs-try-list">${r.heldHits.map(h => `<li>${name(h.i)} ${chip(h.key)}</li>`).join('')}</ul>` : ''}
+            <details data-fold="try" ${this.more ? 'open' : ''}><summary class="cs-dim">${t('try.more')}</summary>
             <p class="cs-dim">${t('try.always', { n: r.always.length })}${r.held.length > r.heldHits.length ? ` ${t('try.held', { names: esc(r.held.filter(i => !r.heldHits.some(h => h.i === i)).map(i => lore[i].comment).join(t('book.sep'))) })}` : ''}
-                ${t('try.tokens', { n: r.tokens })}${budget ? ` ${t(r.tokens > budget ? 'try.over' : 'try.budget', { b: budget })}` : ''}</p>`;
+                ${t('try.tokens', { n: r.tokens })}${budget ? ` ${t(r.tokens > budget ? 'try.over' : 'try.budget', { b: budget })}` : ''} ${t('try.context')}</p>
+            <label class="cs-toggle"><input type="checkbox" id="cs-try-rec" data-lore="try-rec" ${o.recursive ? 'checked' : ''}> ${t('try.recursive')}</label>
+            <p class="cs-dim">${note}</p></details>`;
     }
 
     /** Only the result is drawn again, never the box being typed in. */
-    paint() { const el = this.ws.el.querySelector('.cs-try-out'); if (el) el.innerHTML = this.resultHtml(); }
+    paint() { const el = this.ws.$('.cs-try-out'); if (!el) return; const d = el.querySelector('details'); if (d) this.more = d.open; el.innerHTML = this.resultHtml(); }
 
     onInput(el) {
         if (el.dataset.lore === 'try') this.text = el.value;

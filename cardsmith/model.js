@@ -78,13 +78,16 @@ export function suggestPrompt({ mode, key, count, answers, name, book }) {
     return { system: rules(kind), user, maxTokens: 220 + count * 140, temperature: mode === 'inspire' ? 1 : 0.85 };
 }
 
-/** Fill the empty questions of one chapter, using everything already written. */
-export function fillPrompt({ chapter, answers, name, kind = 'card', book }) {
+/**
+ * Fill the empty questions of one chapter, using everything already written.
+ * naming: nothing is named yet, so ask for a name along with the answers; it comes back under "name".
+ */
+export function fillPrompt({ chapter, answers, name, kind = 'card', book, naming = false }) {
     const ch = chaptersOf(kind)[chapter];
-    const empty = ch.questions.filter(q => !answers[q.key]?.trim());
+    const empty = ch.questions.filter(q => !answers[q.key]?.trim()); const keys = empty.map(q => q.key); if (naming && keys.length) keys.push('name');
     const user = [
         'TASK: fill',
-        `KEYS: ${empty.map(q => q.key).join(',')}`,
+        `KEYS: ${keys.join(',')}`,
         `CHAPTER: ${ch.name}: ${ch.sub}. It goes into the ${kind === 'world' ? 'lorebook' : 'card'} as ${ch.out}.`,
         '',
         `THE ${kind === 'world' ? 'WORLD' : 'STORY'} BIBLE SO FAR:`,
@@ -93,11 +96,35 @@ export function fillPrompt({ chapter, answers, name, kind = 'card', book }) {
         ...bookLine(book),
         'Answer each of these empty questions so it fits what is already written:',
         ...empty.map(q => `- "${q.key}": ${q.label} (${q.hint})`),
+        ...(naming ? [`- "name": what the ${kind === 'world' ? 'world, or its main place,' : 'character'} is called. ${NAMING}`] : []),
         '',
         kind === 'world' ? 'Each answer is one to four sentences, written as the answer itself. Where a question asks for several items (places, factions, people), name each one and give it one line.' : 'Each answer is one to three sentences, written as the answer itself.',
-        `Reply exactly in this shape: {"answers":{${empty.map(q => `"${q.key}":"..."`).join(',')}}}`,
+        `Reply exactly in this shape: {"answers":{${keys.map(k => `"${k}":"..."`).join(',')}}}`,
     ].join('\n');
-    return { system: rules(kind), user, maxTokens: 250 + empty.length * (kind === 'world' ? 320 : 180), temperature: 0.8, keys: empty.map(q => q.key) };
+    return { system: rules(kind), user, maxTokens: 250 + empty.length * (kind === 'world' ? 320 : 180), temperature: 0.8, keys };
+}
+const NAMING = 'If the answers already use a name, that one; otherwise one that fits the place and the time and is not the first that comes to mind. The name alone, in the language of the answers.';
+
+/** A few names to choose from, for a character or a world that has none. They come back as items: the name, and why. */
+export function namesPrompt({ answers, kind = 'card', book, count = 6 }) {
+    const what = kind === 'world' ? 'this world, or its main place' : 'this character';
+    const user = [
+        'TASK: names',
+        `COUNT: ${count}`,
+        `THE ${kind === 'world' ? 'WORLD' : 'STORY'} BIBLE SO FAR:`,
+        bibleText(answers, '', { kind }),
+        '',
+        ...bookLine(book),
+        `Give ${count} names for ${what}. If the answers already use a name, put that one first. The others fit the place and the time, differ from each other in sound and length, and are not the first that come to mind. In the language of the answers.`,
+        'The "label" is the name alone. The "text" says in at most eight words what it suggests.',
+        `Reply exactly in this shape: {"items":[{"label":"...","text":"..."}]} with ${count} items.`,
+    ].join('\n');
+    return { system: rules(kind), user, maxTokens: 120 + count * 50, temperature: 1 };
+}
+/** A name as a model gives it, without quotes or a full stop; '' when it is not one. */
+export function cleanName(s) {
+    const n = String(s ?? '').split('\n')[0].trim().replace(/^["'“‘「『《]+|["'”’」』》.。]+$/g, '').trim();
+    return n.length <= 40 ? n : '';
 }
 
 /** Pull one JSON object out of a model reply: drops reasoning tags and code fences, fixes common slips. */

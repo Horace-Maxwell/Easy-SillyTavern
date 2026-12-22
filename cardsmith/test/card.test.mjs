@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkCard, playerActions } from '../checks.js';
-import { readLore, readCore, loreEntries, creatorNotes, briefPrompt, corePrompt } from '../card.js';
+import { readLore, readCore, loreEntries, creatorNotes, briefPrompt, corePrompt, flagged, loreFixPrompt } from '../card.js';
 
 const good = {
     description: 'Appearance: tall.\n\nVoice: {{char}} speaks low and plain.\n\n{{char}} and {{user}}: he watches their hands.',
@@ -35,7 +35,7 @@ test('flags a last line that hands the player nothing', () => {
 
 test('flags a first message longer than the Contract asks', () => {
     const fm = ['a.', 'b.', 'c.', 'd. Will you sit?'].join('\n\n');
-    assert.ok(checkCard({ fields: { ...good, first_mes: fm }, lore, answers }).some(x => /4 paragraphs; your Contract asks for 2/.test(x.text)));
+    assert.ok(checkCard({ fields: { ...good, first_mes: fm }, lore, answers }).some(x => /4 paragraphs; you asked for 2/.test(x.text)));
 });
 
 test('macro mistakes, missing voice, describing the player, example format', () => {
@@ -108,4 +108,16 @@ test('round 3: player description, Chinese punctuation, language of the brief, a
     assert.match(briefPrompt({ answers: { 'spark.idea': '民国上海，深夜的旧书店', 'spark.tone': '悬疑' }, name: '沈砚' }).user, /LANGUAGE/);
     assert.equal(loreEntries([{ comment: 'x', keys: ['a'], content: 'c', constant: true }], {}).entries[0].constant, true);
     assert.equal(checkCard({ fields: {}, lore: [{ comment: '病历', keys: ['病历资料', '308床'], content: 'x' }] }).filter(x => x.field === 'lore').length, 0);
+});
+
+test('correcting a lorebook touches only the entries something is wrong with', () => {
+    const lore = [
+        { comment: 'Greymoor', keys: ['Greymoor'], content: 'The last stop.' }, { comment: 'Lamps', keys: ['lamp'], content: 'They buzz.' },
+        { comment: '', keys: ['night'], content: 'No title here.' }, { comment: 'Teodor', keys: ['Teodor'], content: 'He left. {{nme}} knows.' }, { comment: 'His house', keys: ["Teodor's house"], content: 'Empty.' },
+    ];
+    const probs = checkCard({ fields: {}, lore }).filter(p => p.field === 'lore');
+    assert.deepEqual(flagged(lore, probs), [1, 2, 3, 4]);
+    assert.deepEqual(flagged(lore, checkCard({ fields: {}, lore: [lore[0], { ...lore[0], comment: 'Late', keys: ['Old Bridge'], content: 'Rusk confesses.' }], late: ['Rusk'] })), []);
+    const p = loreFixPrompt({ lore, at: [1, 3], answers: {}, name: 'Maren', brief: 'B', problems: probs.map(x => x.text) });
+    assert.match(p.user, /1\. \{"comment":"Lamps"/); assert.match(p.user, /2\. \{"comment":"Teodor"/); assert.match(p.user, /other entries have: Greymoor, night, Teodor's house/);
 });

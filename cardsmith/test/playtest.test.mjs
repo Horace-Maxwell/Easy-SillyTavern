@@ -63,6 +63,11 @@ test('a wrong lore fact is blamed on the card when the entry did not fire', () =
     assert.equal(r.items.find(f => f.id === 'lore_fact').cause, 'card');
 });
 
+test('the report says which scenes nobody judged', () => {
+    assert.deepEqual(buildReport([], { unjudged: ['Conflict'] }).unjudged, ['Conflict']);
+    assert.deepEqual(buildReport([]).unjudged, []);
+});
+
 test('Chinese cards: fixed lines, persona name and repetition work in Chinese', () => {
     assert.equal(langOf('他点点头'), 'zh');
     const s = readScripts(scriptsRaw, entry, 'zh');

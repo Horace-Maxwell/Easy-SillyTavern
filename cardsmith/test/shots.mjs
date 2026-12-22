@@ -3,7 +3,7 @@
 //   ST_DIR=/path/to/SillyTavern node test/shots.mjs
 //
 // Writes docs/1-story-bible.png ... docs/5-world.png and demo.webm; docs/demo.gif is made from it with
-//   ffmpeg -ss 6 -i demo.webm -vf "setpts=PTS/2,fps=7,scale=860:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=none" docs/demo.gif
+//   ffmpeg -ss 14 -i demo.webm -vf "setpts=PTS/2,fps=5,scale=820:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=80[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" docs/demo.gif
 // SillyTavern's data goes into a fresh temp folder.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ import { chromium } from 'playwright';
 
 const ST_DIR = process.env.ST_DIR;
 if (!ST_DIR) { console.error('Set ST_DIR to an installed SillyTavern.'); process.exit(2); }
-const ST_PORT = 8160; const MOCK_PORT = 8161;
+const ST_PORT = Number(process.env.ST_PORT || 8160); const MOCK_PORT = Number(process.env.MOCK_PORT || 8161); const SLOW = Number(process.env.SLOW || 1);
 const here = path.dirname(new URL(import.meta.url).pathname);
 const repo = path.resolve(here, '..');
 const out = path.join(repo, 'docs');
@@ -26,7 +26,7 @@ function start(cmd, args, opts, ready) {
     const p = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
     procs.push(p);
     return new Promise((res, rej) => {
-        const t = setTimeout(() => rej(new Error(`${cmd} did not start`)), 90000);
+        const t = setTimeout(() => rej(new Error(`${cmd} did not start`)), 90000 * SLOW);
         const look = (d) => { if (String(d).includes(ready)) { clearTimeout(t); res(p); } };
         p.stdout.on('data', look); p.stderr.on('data', look);
         p.on('exit', (code) => rej(new Error(`${cmd} exited with ${code}`)));
@@ -58,39 +58,36 @@ try {
     await openST(page);
     await connect(page);
     const R = (s) => page.locator(`.cs-root ${s}`);
-    const idle = () => page.waitForFunction(() => !document.querySelector('.cs-root .cs-loading') && !document.getElementById('cardsmith_lock'), null, { timeout: 240000 });
+    const idle = () => page.waitForFunction(() => !document.querySelector('.cs-root .cs-loading') && !document.getElementById('cardsmith_lock'), null, { timeout: 240000 * SLOW });
     const shot = async (name, sel) => { await page.waitForTimeout(400); await page.screenshot({ path: path.join(out, name) }); console.log('saved', name, sel ?? ''); };
-    const into = (sel, block = 'start') => page.evaluate(({ sel, block }) => document.querySelector(sel)?.scrollIntoView({ block }), { sel, block });
 
     await page.evaluate(() => window.toastr?.clear()); await page.waitForTimeout(600);
     await page.click('#extensionsMenuButton'); await page.waitForTimeout(300);
     await page.click('#cardsmith_open');
     await page.waitForSelector('.cs-root');
     await page.waitForTimeout(800);
-    await R('[data-act="name"]').pressSequentially('Maren Holt', { delay: 40 });
+    page.setDefaultTimeout(30000 * SLOW);
     await R('textarea[data-act="answer"]').first().click();
     await R('textarea[data-act="answer"]').first().pressSequentially('A night-shift customs inspector at a fog-bound railway station checks bottled memories for smuggling.', { delay: 12 });
     await page.waitForTimeout(400);
-    await R('[data-act="fill-all"]').click();
-    await page.waitForFunction(() => /Filled \d+ answers/.test(document.querySelector('.cs-root .cs-status')?.innerText || ''), null, { timeout: 120000 });
-    await page.waitForTimeout(600);
-    const go = async (n) => { await R(`.cs-side [data-cact="goto"][data-n="${n}"]`).click(); await page.waitForTimeout(500); };
-    // "Inspire me" on the idea.
-    await R('[data-act="chapter"][data-i="0"]').click();
-    await R('textarea[data-act="answer"]').first().click();
-    await R('[data-act="inspire"]').click();
+    await R('.cs-start [data-act="fill-all"]').click();
+    await page.waitForSelector('.cs-root [data-act="begin"]', { timeout: 120000 * SLOW });
+    await page.waitForTimeout(900);
+    const go = async (n) => { await R(`.cs-progress [data-cact="goto"][data-n="${n}"]`).click(); await page.waitForTimeout(500); };
+    // A chapter, with ideas for one of its questions.
+    await R('.cs-build [data-act="chapter"][data-i="5"]').click(); await page.waitForTimeout(700);
+    const q = R('.cs-q[data-key="character.want_fear"]');
+    await q.hover(); await q.locator('[data-act="inspire"]').click();
     await page.waitForSelector('.cs-root .cs-items li');
-    await R('[data-act="hide-status"]').click();
     await shot('1-story-bible.png');
 
     // Card: brief, write (the opening is fixed automatically), check.
-    await R('.cs-card-tab').click();
-    await page.waitForTimeout(500);
+    await go(1);
     await R('[data-cact="brief"]').click(); await idle();
     await page.waitForTimeout(900);
-    await R('[data-cact="limits-ok"]').click({ timeout: 1000 }).catch(() => {});
-    await R('[data-cact="write"]').click(); await idle();
-    await page.waitForTimeout(900);
+    if (await R('[data-cact="limits-ok"]').count()) await R('[data-cact="limits-ok"]').click();
+    await R('[data-cact="write"]').click(); await page.waitForTimeout(500); await idle();
+    await page.waitForTimeout(1200);
     await shot('2-card-and-checks.png');
 
     // Save, then the health check.
@@ -105,10 +102,8 @@ try {
     await page.waitForTimeout(1000);
     await shot('3-health-check.png');
 
-    // The transcripts: open them at the conflict scene.
-    await page.evaluate(() => { document.querySelector('.cs-root [data-fold="tx"]').open = true; });
-    await page.waitForTimeout(300);
-    await into('#cs-tx-conflict', 'start');
+    // The evidence: a finding's own link takes the transcript beside it to that turn.
+    const link = R('.cs-report [data-cact="tx"]').first(); await link.scrollIntoViewIfNeeded(); await link.click(); await page.waitForTimeout(900);
     await shot('4-transcript.png');
 
     // Apply a fix, then see what it changed.
@@ -117,14 +112,12 @@ try {
 
     // A world, written as a lorebook.
     await R('[data-act="kind"][data-k="world"]').click();
-    await R('[data-act="name"]').fill('Greymoor Line');
+    await R('.cs-name textarea').fill('Greymoor Line');
     await R('textarea[data-act="answer"]').first().fill('A railway where memories are drawn off, sealed in glass and taxed at the border.');
-    await R('[data-act="fill-all"]').click();
-    await page.waitForFunction(() => /Filled \d+ answers/.test(document.querySelector('.cs-root .cs-status')?.innerText || ''), null, { timeout: 120000 });
-    await R('.cs-card-tab').click(); await page.waitForTimeout(400);
-    await R('[data-cact="wwrite"], [data-cact="write"]').first().click(); await idle();
+    await R('.cs-start [data-act="fill-all"]').click();
+    await page.waitForSelector('.cs-root [data-act="begin"]', { timeout: 120000 * SLOW }); await page.waitForTimeout(500);
+    await R('[data-act="begin"]').click(); await page.waitForSelector('.cs-root .cs-lore', { timeout: 120000 * SLOW }); await idle();
     await page.waitForTimeout(800);
-    await R('[data-act="hide-status"]').click({ timeout: 800 }).catch(() => {});
     await shot('5-world.png');
     await page.waitForTimeout(1200);
 

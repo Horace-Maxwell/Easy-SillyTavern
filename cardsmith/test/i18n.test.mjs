@@ -9,8 +9,8 @@ import { FIELDS } from '../card-view.js';
 import { blockedMessage, unreachableMessage } from '../standalone/net.js';
 
 // Latin words a Chinese screen may show: product names, and two names the user must type or find exactly
-// (the CORS switch in LM Studio, Ollama's OLLAMA_ORIGINS setting).
-const ALLOWED = ['SillyTavern', 'DeepSeek', 'Ollama', 'LM', 'Studio', 'PNG', 'JSON', 'API', 'Cardsmith', 'CORS', 'OLLAMA_ORIGINS', 'TXT'];
+// (the CORS switch in LM Studio, Ollama's OLLAMA_ORIGINS setting). Token and AI are in SillyTavern's own Chinese.
+const ALLOWED = ['SillyTavern', 'DeepSeek', 'Ollama', 'LM', 'Studio', 'PNG', 'JSON', 'API', 'Cardsmith', 'CORS', 'OLLAMA_ORIGINS', 'TXT', 'Token', 'AI'];
 /** Latin words left in a Chinese string, after macros ({{char}}), placeholders ({name}), tags and addresses. */
 export function latinWords(s) {
     const rest = String(s)

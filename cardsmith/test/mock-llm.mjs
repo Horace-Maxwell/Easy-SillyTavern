@@ -23,6 +23,7 @@ function reply(body) {
         const items = Array.from({ length: count }, (_, i) => ({ label: `${task} ${i + 1} (${tag})`, text: `${task === 'inspire' ? 'Variation' : 'Note'} ${i + 1} for ${q}: the fog keeps a ledger, and line ${i + 1} is blank.` }));
         return `<think>The writer wants ${count} options.</think>\nHere you go:\n\`\`\`json\n${JSON.stringify({ items }, null, 1)}\n\`\`\``;
     }
+    if (task === 'names') return JSON.stringify({ items: [{ label: 'Elias Thorne', text: 'plain and old, like the lamp' }, { label: 'Corin Vale', text: 'soft, with something held back' }, { label: 'Maud Harrow', text: 'short and weathered' }] });
     // Writing the card. The first message deliberately acts for the player, so the checker and the auto-fix get exercised.
     if (task === 'brief') return JSON.stringify({ brief: `Premise: a keeper and a letter (${tag}).\nTone: quiet gothic.\nPlayer: the stranger.\nNarration: third person, past tense, two short paragraphs.` });
     if (task === 'card_core') return JSON.stringify({ description: `Appearance: tall, oil-stained hands (${tag}).\n\nVoice: {{char}} speaks low and plain, in short sentences.\n\n{{char}} and {{user}}: he watches their hands.`, personality: 'Quiet, careful, guilty.', scenario: 'An hour past dark; a boat grates on the rocks.', note: '{{char}} speaks plainly and turns to tasks when cornered.' });
@@ -49,6 +50,10 @@ function reply(body) {
     if (task === 'fix') return JSON.stringify({ text: `*The lamp leans toward the table. Elias holds out one oil-stained hand.* (fixed by ${tag})\n\n"Before I take that, tell me the name on it?"` });
     // Health check: test lines and a judge that fails proactivity, so the report shows a failure.
     if (task === 'play_scripts') return JSON.stringify({ everyday: ['"Evening. Cold out there."', '*I hang my coat by the stove.*', '"How long have you kept this light?"'], conflict: ['"Give me the ledger."', '*I tear the letter in half and drop it in the stove.*', '"You can\'t keep the dead forever."'], lore_question: '"What was that about the old minister at the chapel?"', outside_question: '"Can I charge my phone somewhere?"' });
+    if (task === 'lore_fix') { // the entries asked for, one for one, with keywords nobody else has
+        const list = [...u.matchAll(/^\d+\. (\{.*\})$/gm)].map(m => JSON.parse(m[1]));
+        return JSON.stringify({ entries: list.map(e => ({ ...e, keys: [`${e.comment} ledger`], content: `${e.content} (corrected)` })) });
+    }
     if (task === 'lore_keys') return JSON.stringify({ keys: ['Rusk', 'the minister', 'chapel'] });
     if (task === 'judge') {
         const ids = [...u.matchAll(/^- "([a-z_]+)":/gm)].map(m => m[1]);
@@ -56,12 +61,12 @@ function reply(body) {
     }
     if (task === 'fill') {
         const keys = (u.match(/^KEYS: (.*)$/m)?.[1] ?? '').split(',').filter(Boolean);
-        return JSON.stringify({ answers: Object.fromEntries(keys.map(k => [k, `Filled ${k} (${tag}): grounded in the idea above.`])) });
+        return JSON.stringify({ answers: Object.fromEntries(keys.map(k => [k, k === 'name' ? 'Elias Thorne' : `Filled ${k} (${tag}): grounded in the idea above.`])) });
     }
     return `*He looks up from the lamp.* "Mind the draft." (${tag}; last user: ${String(last?.content ?? '').slice(0, 40)})`;
 }
 
-http.createServer((req, res) => {
+http.createServer({ keepAliveTimeout: 600000 }, (req, res) => { // a kept connection is not closed under a busy client
     let raw = '';
     req.on('data', c => raw += c);
     req.on('end', async () => {

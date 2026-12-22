@@ -9,7 +9,9 @@ import path from 'node:path';
 import { cardFromPng } from '../export.js';
 import { copyWeb } from '../scripts/copy-web.mjs';
 
-const LLM = 8181; const PAGE = 8780;
+const LLM = Number(process.env.LLM_PORT) || 8181; const PAGE = Number(process.env.PAGE_PORT) || 8780;
+const SLOW = Number(process.env.SLOW) || 1; // on a busy computer: every wait this many times as long
+const NAME = '.cs-root .cs-name textarea'; // on the card beside the page
 const kids = [
     spawn(process.execPath, ['test/demo-llm.mjs', String(LLM)], { env: { ...process.env, MOCK_DELAY: '50' }, stdio: 'ignore' }),
     spawn(process.execPath, ['standalone/serve.mjs', '--port', String(PAGE), '--no-open'], { stdio: 'ignore' }),
@@ -22,10 +24,10 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 
 // Words on screen in the wrong language. Text the user or the model wrote (boxes, transcripts, quotes, the
 // reviewer's reasons, the model's name) is content, not UI: its words are allowed in either language.
-const ALLOWED = ['SillyTavern', 'DeepSeek', 'Ollama', 'LM', 'Studio', 'PNG', 'JSON', 'API', 'Cardsmith', 'CORS', 'TXT'];
+const ALLOWED = ['SillyTavern', 'DeepSeek', 'Ollama', 'LM', 'Studio', 'PNG', 'JSON', 'API', 'Cardsmith', 'CORS', 'TXT', 'EN', 'AI' /* SillyTavern's own Chinese: AI 响应配置 */];
 const strays = (page, lang) => page.evaluate(([lang, allowed]) => {
     const content = [...document.querySelectorAll('textarea, input:not([type=checkbox])')].map(e => e.value)
-        .concat([...document.querySelectorAll('.cs-transcript, q, blockquote, .cs-report li > .cs-dim, #sa-conn-label, #sa-msg')].map(e => e.textContent)).join(' ');
+        .concat([...document.querySelectorAll('.cs-chat, .cs-fact span, .cs-idea, .cs-line, .cs-index, .cs-changed, q, blockquote, .cs-report li > .cs-dim, #sa-conn-label, #sa-msg')].map(e => `${e.innerText} ${e.textContent}`)).join(' ');
     const text = document.body.innerText.replace(/\{\{\w+\}\}|<START>|https?:\/\/\S+|\/v1\/chat\/completions/g, ' ');
     if (lang === 'en') return [...new Set(text.match(/[\u3400-\u9fff]+/g) ?? [])].filter(w => w !== '中文' && !content.includes(w));
     const ok = new Set([...allowed, ...(content.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [])].map(w => w.toLowerCase()));
@@ -36,49 +38,62 @@ const setCn = (page, on) => page.locator('.cs-root [data-act="cn"]').setChecked(
 const browser = await chromium.launch({ headless: !process.argv.includes('--headed') });
 try {
     const page = await browser.newPage({ acceptDownloads: true, viewport: { width: 1280, height: 860 } });
-    const errors = []; page.on('pageerror', e => errors.push(e.message));
-    for (let i = 0; i < 40; i++) { try { await page.goto(`http://127.0.0.1:${PAGE}/`); break; } catch { await page.waitForTimeout(250); } }
+    const errors = []; page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(30000 * SLOW);
+    for (let i = 0; i < 40 * SLOW; i++) { try { await fetch(`http://127.0.0.1:${LLM}/v1/models`); break; } catch { await page.waitForTimeout(250); } }
+    for (let i = 0; i < 40 * SLOW; i++) { try { await page.goto(`http://127.0.0.1:${PAGE}/`); break; } catch { await page.waitForTimeout(250); } }
     const R = (s) => page.locator(`.cs-root ${s}`);
-    const go = (n) => R(`.cs-side [data-cact="goto"][data-n="${n}"]`).click(); // a page in the outline
-    const idle = () => page.waitForFunction(() => !document.querySelector('.cs-root .cs-loading'), null, { timeout: 120000 });
+    const go = (n) => R(`.cs-progress [data-cact="goto"][data-n="${n}"]`).click(); // a step after the questions, in the strip on top
+    const idle = () => page.waitForFunction(() => !document.querySelector('.cs-root .cs-loading'), null, { timeout: 120000 * SLOW });
 
     await page.waitForSelector('.cs-root');
-    check(await page.locator('#sa-conn').isVisible(), 'connection panel opens on first visit');
-    check(/Connect a model to start/.test(await page.locator('#sa-conn').innerText()), 'and says what it is for');
-    const box = (sel) => page.locator(sel).boundingBox(); const panel = await box('#sa-conn'); const cn = await box('.cs-root [data-act="cn"]');
-    check(cn.y + cn.height <= panel.y && (await box('.cs-side')).y >= panel.y + panel.height, 'on the first visit the connection panel does not cover the page');
-    await page.click('#sa-conn-btn');
-    check(/No model is connected/.test(await page.locator('.cs-root').innerText()), 'with the panel closed, the page says no model is connected');
-    await page.click('#sa-conn-btn');
+    // Nothing is asked of a first visitor but the first sentence; the connection comes up when something needs a model.
+    const conn = page.locator('#sa-conn'); const start = R('[data-act="fill-all"]');
+    check(!(await conn.isVisible()) && await R('.cs-start textarea').isVisible() && await start.count() === 1, 'the first visit opens on one question, with nothing over it');
+    check(/Connect a model/.test(await page.locator('#sa-conn-btn').innerText()), 'the top bar says that no model is connected');
+    check(await page.waitForFunction(() => document.activeElement?.matches('.cs-start textarea'), null, { timeout: 5000 * SLOW }).then(() => true, () => false), 'the first question is ready to type in');
+    await R('[data-act="example"]').first().click();
+    check((await R('.cs-start textarea').inputValue()).length > 20, 'an example fills in the first sentence');
+    await R('.cs-start textarea').fill('A night clerk at a lost-luggage office who reads people by what they leave behind.');
+    await page.fill(NAME, 'Maren Holt');
+    await start.click();
+    check(await conn.isVisible() && /Connect a model/.test(await conn.innerText()) && await page.locator('#sa-why').isVisible(), 'pressing something that needs a model asks for one, and says why');
+    check(await page.evaluate(() => document.querySelector('#sa-conn').matches(':modal') && document.querySelector('#sa-conn').contains(document.activeElement)), 'the dialog is modal and holds the focus');
+    await page.keyboard.press('Escape');
+    check(!(await conn.isVisible()) && !/Filled/.test(await R('.cs-status').innerText()) && /lost-luggage/.test(await R('.cs-start textarea').inputValue()), 'Escape leaves it: nothing runs, and the sentence is kept');
+    await start.click();
     await page.selectOption('#sa-preset', 'custom');
     await page.fill('#sa-url', `http://127.0.0.1:${LLM}/v1`);
     await page.click('#sa-list');
-    await page.waitForFunction(() => /models\./.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 });
+    await page.waitForFunction(() => /One model found/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 * SLOW });
     check(await page.inputValue('#sa-model') === 'demo-model', 'switching to another service drops the old default model and picks a listed one');
     check(await page.inputValue('#sa-model') !== '', 'List models fills in a model');
     await page.fill('#sa-model', 'demo-model'); await page.locator('#sa-model').dispatchEvent('change');
     await page.click('#sa-test');
-    await page.waitForFunction(() => /Connected/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 });
+    await page.waitForFunction(() => /Connected/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 * SLOW });
     check(true, 'Connect and test works through the local server');
-    check(await R('.cs-nomodel').count() === 0 && await R('.cs-start [data-act="fill-all"].cs-primary').count() === 1, 'the warning goes away once connected, and "Fill every blank" is what to press');
     await page.waitForSelector('#sa-conn', { state: 'hidden' });
-
-    await page.fill('.cs-root input[data-act="name"]', 'Maren Holt');
-    await R('textarea[data-act="answer"]').first().fill('A night clerk at a lost-luggage office who reads people by what they leave behind.');
-    await R('[data-act="fill-all"]').click();
-    await page.waitForFunction(() => /Filled \d+ answers/.test(document.querySelector('.cs-root .cs-status')?.innerText || ''), null, { timeout: 60000 });
-    check(await R('.cs-tab .cs-ok').count() === 10 && /26 of 26/.test(await R('.cs-meter').innerText()), 'Fill every blank fills all ten chapters, and the outline shows it');
+    check(await page.locator('#sa-conn-btn.sa-ok').count() === 1 && /demo-model/.test(await page.locator('#sa-conn-btn').innerText()), 'the top bar names the connected model');
+    // What was pressed carries on by itself; each chapter shows as it is written.
+    await page.waitForSelector('.cs-root .cs-build .cs-done', { timeout: 20000 * SLOW });
+    check(await R('.cs-build li').count() === 10, 'what was pressed carries on, and the ten chapters are shown as they are written');
+    await page.waitForSelector('.cs-root [data-act="begin"]', { timeout: 60000 * SLOW });
+    check(await R('.cs-steps .cs-done [data-act="chapter"]').count() === 10 && /26 of 26/.test(await R('.cs-meter').textContent()), 'all ten chapters are filled, and the strip of steps shows it');
+    check(/Write the card/.test(await R('[data-act="begin"]').innerText()) && await R('.cs-build [data-act="chapter"]').count() === 10, 'once every chapter has answers, the card can be written, or any chapter opened');
+    await R('.cs-build [data-act="chapter"][data-i="2"]').click();
+    check(await R('.cs-chapter .cs-q textarea').count() > 1 && await R('.cs-ai-note').isVisible(), 'a chapter opens from the list, and says that the model wrote it');
+    check(/grey wool coat/.test(await R('.cs-beside').innerText()), 'the card beside the page has filled up with the answers');
 
     await page.reload(); await page.waitForSelector('.cs-root');
-    check(await page.inputValue('.cs-root input[data-act="name"]') === 'Maren Holt', 'the Story Bible is kept after a reload');
+    check(await page.inputValue(NAME) === 'Maren Holt', 'the Story Bible is kept after a reload');
 
-    await R('.cs-card-tab').click();
+    await go(1);
     await R('[data-cact="brief"]').click(); await idle();
-    await R('[data-cact="limits-ok"]').click().catch(() => {});
+    if (await R('[data-cact="limits-ok"]').count()) await R('[data-cact="limits-ok"]').click();
     await R('[data-cact="write"]').click(); await idle();
     check(await R('#cs-p-card textarea').count() > 3, 'the card is written');
+    check(/fine \(\d+ tokens/.test(await R('#cs-p-card').innerText()), 'the card page says how large the card is');
     check(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1 && getComputedStyle(document.body).overflow === 'hidden'), 'one window: the page itself never scrolls, even on the long card page');
-    check(/Brief\s*✓[\s\S]*Card[\s\S]*Download\s+Health check/.test(await R('.cs-progress').innerText()), 'the outline lists the card\'s pages, with Download, not Save to SillyTavern');
+    check((await R('.cs-steps [data-cact="goto"] .cs-step-name').allInnerTexts()).join() === 'Brief,Card,Health check,Download' && await R('.cs-steps .cs-done [data-n="1"]').count() === 1, 'the strip lists the card\'s pages, the health check before the download, and no Save to SillyTavern');
 
     const [dl] = await Promise.all([page.waitForEvent('download'), R('[data-cact="save"]').click()]);
     const file = await dl.path(); if (process.env.CARD_OUT) fs.copyFileSync(file, process.env.CARD_OUT);
@@ -90,18 +105,30 @@ try {
     await idle();
 
     check(/Import it into SillyTavern/.test(await R('#cs-p-save').innerText()), 'the Download page says how to import it');
-    await R('.cs-foot [data-cact="goto"][data-n="4"]').click();
+    // A picture of the user's own: on the card beside the page, in the preview, and in the file.
+    check(fs.readFileSync(file).length > 4000, 'without a picture the card carries one with the initial');
+    const pic = path.join(os.tmpdir(), 'cardsmith-pic.png'); fs.writeFileSync(pic, await page.screenshot({ clip: { x: 0, y: 0, width: 300, height: 420 } }));
+    await page.setInputFiles('.cs-root [data-act="picture"]', pic);
+    await page.waitForFunction(() => /^url\(.*data:image/.test(getComputedStyle(document.querySelector('.cs-root .cs-portrait')).backgroundImage) || document.querySelector('.cs-root .cs-portrait img'), null, { timeout: 10000 * SLOW });
+    const [pdl] = await Promise.all([page.waitForEvent('download'), R('[data-cact="save"]').click()]);
+    const withPic = fs.readFileSync(await pdl.path());
+    check(!withPic.equals(fs.readFileSync(file)) && cardFromPng(withPic)?.data.name === 'Maren Holt', 'the card\'s own picture goes into the file, with the card still inside'); await idle();
+    await go(4);
     await R('[data-cact="health"]').click();
-    await page.waitForSelector('.cs-root .cs-sum', { timeout: 180000 });
+    await page.waitForSelector('.cs-root .cs-sum', { timeout: 180000 * SLOW });
     const report = await R('#cs-p-health').innerText();
     check(/passed/.test(report), 'the playtest runs and reports');
     check(await R('.cs-transcript').count() === 4, 'four transcripts');
-    check(/Teodor|Locker 14|lorebook:/.test(await page.evaluate(() => document.querySelector('.cs-root [data-fold="tx"]').textContent)), 'the lorebook fires in the playtest');
+    check((await R('.cs-fired').allInnerTexts()).some(x => /Lorebook: \S/.test(x)), 'the lorebook fires in the playtest');
     const apply = R('[data-cact="apply"]');
-    if (await apply.count()) { await apply.first().click(); await idle(); check(/Download the card again/.test(await R('#cs-p-health').innerText()), 'Apply a fix works and says to download again'); }
+    if (await apply.count()) {
+        await apply.first().click(); await page.waitForSelector('.cs-root .cs-loading');
+        check(await page.evaluate(() => Boolean(document.querySelector('.cs-report li .cs-loading')) && !document.querySelector('.cs-root .cs-scenes')), 'the report stays while a fix is being written');
+        await idle(); check(/Download the card again/.test(await R('#cs-p-health').innerText()), 'Apply a fix works and says to download again');
+    }
 
     // ---- 中文: the whole page switches language at once, report included ----
-    check(await R('[data-fold="tx"]').evaluate(d => d.open), 'the playtest is open beside the report');
+    check(await R('.cs-beside [data-fold="tx"] .cs-transcript').first().isVisible(), 'the playtest is open beside the report');
     await setCn(page, true);
     check(/项通过/.test(await R('#cs-p-health').innerText()) && /试玩体检/.test(await R('.cs-chapter h3').innerText()), '中文 switches the card page and the report to Chinese');
     let stray = await strays(page, 'zh');
@@ -112,12 +139,12 @@ try {
 
     // ---- a world ----
     await R('[data-act="kind"][data-k="world"]').click();
-    check(/World name/.test(await R('.cs-name').innerText()) && await page.inputValue('.cs-root input[data-act="name"]') === '', 'World switches to an empty World Bible');
-    await page.fill('.cs-root input[data-act="name"]', 'Greymoor');
+    check(/World name/.test(await R('.cs-name').innerText()) && await page.inputValue(NAME) === '', 'World switches to an empty World Bible');
+    await page.fill(NAME, 'Greymoor');
     await R('textarea[data-act="answer"]').first().fill('A fog-bound railway border town where memories are smuggled in glass vials.');
     await R('[data-act="fill-all"]').click();
-    await page.waitForFunction(() => /Filled \d+ answers/.test(document.querySelector('.cs-root .cs-status')?.innerText || ''), null, { timeout: 60000 });
-    await R('.cs-card-tab').click();
+    await page.waitForSelector('.cs-root [data-act="begin"]', { timeout: 60000 * SLOW });
+    await go(1);
     check(/Write the lorebook/.test(await R('.cs-chapter').innerText()), 'the last step is Write the lorebook');
     await R('[data-cact="write"]').click(); await idle();
     const entries = await R('.cs-lore').count();
@@ -132,7 +159,7 @@ try {
     check(list.some(e => e.position === 4 && e.depth === 3) && list.some(e => e.delay === 8), 'rules sit at depth 3, the secret is delayed');
     await idle();
     await R('[data-act="kind"][data-k="card"]').click();
-    check(await page.inputValue('.cs-root input[data-act="name"]') === 'Maren Holt', 'switching back keeps the character card');
+    check(await page.inputValue(NAME) === 'Maren Holt', 'switching back keeps the character card');
 
     // ---- from a book: a GBK text file -> read -> the World step with the entries ----
     {
@@ -146,10 +173,10 @@ try {
         await page.waitForSelector('.cs-root [data-cact="run"]');
         check(/chapters, \d+ parts to read/.test(await R('.cs-chapter').innerText()), 'the book is split into chapters and parts');
         check(/Read by: demo-model/.test(await R('.cs-chapter').innerText()), 'the book page says which model will read it');
-        check(await page.inputValue('.cs-root input[data-act="name"]') === 'cardsmith-book', 'the lorebook is named after the file');
-        check(await R('.cs-side [data-cact="goto"][disabled]').count() === 3, 'the pages about the finished book wait until it is read');
+        check(await page.inputValue(NAME) === 'cardsmith-book', 'the lorebook is named after the file');
+        check(await R('.cs-progress .cs-step[disabled]').count() === 3, 'the pages about the finished book wait until it is read');
         await R('[data-cact="run"]').click();
-        await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 60000 });
+        await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 60000 * SLOW });
         const said = await R('.cs-chapter').innerText();
         check(/[1-9]\d* dropped because the text did not back them/.test(said), 'notes whose quote is not in the book are dropped');
         await go(3); await page.waitForSelector('.cs-root #cs-cover .cs-cover i');
@@ -170,7 +197,8 @@ try {
         await R('#cs-try-text').fill('我去钟楼找沈砚');
         const tried = await R('.cs-try-out').innerText();
         check(/brings in [1-9]/.test(tried) && await R('.cs-try-out [data-cact="try-go"]').filter({ hasText: '沈砚' }).count() === 1 && (await R('.cs-try-msg mark').allInnerTexts()).includes('沈砚'), 'a message shows the entries it brings in, with the keyword marked');
-        check(/A new SillyTavern has it on/.test(tried) && await R('#cs-try-rec').isChecked(), 'without SillyTavern, the trial uses the settings a new SillyTavern ships with');
+        await R('.cs-try-out details summary').click();
+        check(/A new SillyTavern has it on/.test(await R('.cs-try-out').innerText()) && await R('#cs-try-rec').isChecked(), 'without SillyTavern, the trial uses the settings a new SillyTavern ships with');
         await R('#cs-try-rec').uncheck();
         check(!(await R('#cs-try-rec').isChecked()) && /tokens/.test(await R('.cs-try-out').innerText()), 'recursive scan can be switched off to try');
         await R('.cs-try-out [data-cact="try-go"]').filter({ hasText: '沈砚' }).click();
@@ -180,7 +208,7 @@ try {
         // The entry beside its source: the passage the quote came from, as the book has it.
         const entry = (name) => page.locator('.cs-root .cs-lore').filter({ has: page.locator(`input[data-part="comment"][value="${name}"]`) });
         await entry('沈砚').locator('[data-cact="ev"]').click();
-        await page.waitForSelector('.cs-root .cs-rail .cs-ev li mark');
+        await page.waitForSelector('.cs-root .cs-beside .cs-ev li mark');
         const marks = await page.locator('.cs-root .cs-ev mark').allInnerTexts();
         check(marks.length > 0 && marks.every(m => text.includes(m)) && marks.some(m => m.startsWith('沈砚')), `an entry opens beside the passages it rests on (${marks.length})`);
         await entry('沈砚').locator('textarea').fill('沈砚是守夜人。林晚的事是另一件。');
@@ -198,10 +226,10 @@ try {
         await R('#cs-who [data-cact="who-undo"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]');
         await R('[data-cact="who-split"]').click(); await page.waitForSelector('.cs-root [data-cact="run"]');
         await page.reload(); await page.waitForSelector('.cs-root [data-cact="run"]');
-        await R('[data-cact="run"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 60000 });
+        await R('[data-cact="run"]').click(); await page.waitForSelector('.cs-root [data-cact="open"]', { timeout: 60000 * SLOW });
         await R('[data-cact="open"]').click(); await page.waitForSelector('.cs-root #cs-diff');
         const asked = await R('#cs-diff').innerText();
-        check(/1 new, 1 rewritten, 0 gone/.test(asked) && /would undo your own edits/.test(asked) && await R('#cs-diff ins').count() > 0, `the changes are listed before anything is replaced (${asked.split('\n')[1]})`);
+        check(/1 new, 1 rewritten, 0 gone/.test(asked) && /would undo your own edits/.test(asked) && await R('#cs-diff ins').count() > 0, `the changes are listed before anything is replaced (${asked.match(/\d+ new.*?gone/)?.[0]})`);
         check(!(await R('#cs-diff-0').isChecked()) && await R('#cs-diff-1').isChecked(), 'a change that would undo an edit is not ticked; a new entry is');
         await R('#cs-diff-0').check();
         await R('[data-cact="diff-apply"]').click(); await page.waitForSelector('.cs-root [data-cact="diff-undo"]');
@@ -233,10 +261,16 @@ try {
         page.once('dialog', d => d.dismiss());
         await R('[data-cact="cast-run"]').click();
         check(await R('#cs-cast .cs-loading').count() === 0, 'a card draft already begun is not replaced without asking');
+        // The service fails in the middle: said on the page, the choices stay, and the draft is not touched.
+        await page.route('**/api/chat', r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"message":"Something broke over here"}}' }));
+        page.once('dialog', d => d.accept());
+        await R('[data-cact="cast-run"]').click(); await page.waitForSelector('.cs-root #cs-cast .cs-notice');
+        check(/Something broke/.test(await R('#cs-cast .cs-notice').innerText()) && await page.inputValue('#cs-cast-you') !== '' && await R('[data-cact="cast-run"]').isEnabled(), 'a failed call says why, and the choices stay');
+        await page.unroute('**/api/chat');
         page.once('dialog', d => d.accept());
         await R('[data-cact="cast-run"]').click();
-        await page.waitForSelector('.cs-root .cs-q', { timeout: 60000 });
-        check(await page.inputValue('.cs-root input[data-act="name"]') === '沈砚' && /rest on the book/.test(await R('.cs-status').innerText()), 'the card opens with the answers filled in, and says how many rest on the book');
+        await page.waitForSelector('.cs-root .cs-q', { timeout: 60000 * SLOW });
+        check(await page.inputValue(NAME) === '沈砚' && /rest on the book/.test(await R('.cs-status').innerText()), 'the card opens with the answers filled in, and says how many rest on the book');
         check(await R('.cs-q .cs-src').count() > 0 && await R('.cs-q .cs-from').count() > 0, 'an answer shows what the book says');
         await R('[data-act="chapter"][data-i="6"]').click();
         const line = await R('.cs-q[data-key="voice.sample_lines"] textarea').inputValue();
@@ -246,7 +280,7 @@ try {
         // The tag goes with the text it stands for: gone once another answer is used or typed, back with Undo.
         await R('[data-act="chapter"][data-i="5"]').click();
         const q = '.cs-q:has(.cs-from)'; const k5 = await R(q).first().getAttribute('data-key'); const one = `.cs-q[data-key="${k5}"]`;
-        await R(`${one} textarea`).click(); await R('[data-act="inspire"]').click(); await R('[data-act="use"]').first().click();
+        await R(`${one} textarea`).click(); await R(`${one} [data-act="inspire"]`).click(); await R('[data-act="use"]').first().click();
         const used = [await R(`${one} .cs-from`).count(), await R(`${one} .cs-src`).count()];
         await R(`${one} [data-act="undo"]`).click(); const back = [await R(`${one} .cs-from`).count(), await R(`${one} .cs-src`).count()];
         await R(`${one} textarea`).press('End'); await R(`${one} textarea`).pressSequentially('x'); const typed = [await R(`${one} .cs-from`).count(), await R(`${one} .cs-src`).count()];
@@ -255,9 +289,9 @@ try {
         check(await R('[data-act="kind"][data-k="world"]').getAttribute('aria-checked') === 'true', 'after an idea came in, the other kinds open again');
         await R('[data-act="kind"][data-k="world"]').press('ArrowLeft');
         check(await page.evaluate(() => document.activeElement.dataset.k) === 'card' && await R(`${one} textarea, .cs-q textarea`).count() > 0, 'arrow keys move through the kinds');
-        await R('.cs-card-tab').click();
+        await go(1);
         await R('[data-cact="brief"]').click(); await idle();
-        await R('[data-cact="limits-ok"]').click({ timeout: 1000 }).catch(() => {});
+        await R('[data-cact="limits-ok"]').click({ timeout: 1000 * SLOW }).catch(() => {});
         await R('[data-cact="write"]').click(); await idle();
         await R('[data-fold="lore"] summary').click();
         const own = await page.locator('.cs-root #cs-p-card .cs-lore input[data-part="comment"]').evaluateAll(els => els.map(e => e.value));
@@ -321,13 +355,13 @@ try {
         page.once('dialog', d => d.accept());
         await R('[data-cact="forget"]').click();
         await page.waitForSelector('.cs-root input[data-cfield="file"]', { state: 'attached' });
-        check(await page.inputValue('.cs-root input[data-act="name"]') === '', 'removing the book clears its name');
+        check(await page.inputValue(NAME) === '', 'removing the book clears its name');
         let calls = 0;
         await page.route('**/api/chat', r => { calls++; r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"message":"Invalid API key"}}' }); });
         await page.setInputFiles('.cs-root input[data-cfield="file"]', file);
         await page.waitForSelector('.cs-root [data-cact="run"]');
         await R('[data-cact="run"]').click();
-        await page.waitForSelector('.cs-root .cs-notice .cs-error', { timeout: 20000 });
+        await page.waitForSelector('.cs-root .cs-notice .cs-error', { timeout: 20000 * SLOW });
         await idle();
         check(calls <= 3 && /Invalid API key/.test(await R('.cs-chapter').innerText()), `a wrong key stops reading at once and says why (${calls} calls)`);
         await page.unroute('**/api/chat');
@@ -341,17 +375,21 @@ try {
     {
         const zp = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1200, height: 850 } });
         await zp.goto(`http://127.0.0.1:${PAGE}/`); await zp.waitForSelector('.cs-root');
-        check(/先连接一个模型/.test(await zp.locator('.cs-root').innerText()) && await zp.locator('#sa-conn').isVisible(), 'a Chinese browser gets Chinese by default');
+        check(/连接模型|连接一个模型/.test(await zp.locator('#sa-conn-btn').innerText()) && /你想见到谁|遇见谁|见谁/.test(await zp.locator('.cs-root .cs-chapter h3').innerText()), 'a Chinese browser gets Chinese by default');
         let s = await strays(zp, 'zh');
         check(!s.length, `no English words on the first Chinese page${s.length ? `: ${s.join(', ')}` : ''}`);
+        await zp.click('#sa-conn-btn');
+        s = await strays(zp, 'zh');
+        check(!s.length, `no English words in the Chinese connection dialog${s.length ? `: ${s.join(', ')}` : ''}`);
         check(!(await zp.locator('#sa-preset').innerText()).match(/OpenAI|OpenRouter/), 'the Chinese service list does not offer OpenAI');
         if (process.env.SHOTS) await zp.screenshot({ path: path.join(process.env.SHOTS, 'zh-1-start.png') });
         await zp.selectOption('#sa-preset', 'custom');
         await zp.fill('#sa-url', `http://127.0.0.1:${LLM}/v1`); await zp.fill('#sa-model', 'demo-model'); await zp.locator('#sa-model').dispatchEvent('change');
         await zp.click('#sa-test');
-        await zp.waitForFunction(() => /已连接/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 });
+        await zp.waitForFunction(() => /已连接/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 * SLOW });
         check(true, 'connecting says so in Chinese');
-        for (const [sel, name] of [['.cs-tab[data-i="3"]', 'a chapter'], ['.cs-card-tab', 'the card step'], ['[data-act="kind"][data-k="book"]', 'the book page'], ['[data-act="kind"][data-k="world"]', 'a world'], ['.cs-card-tab', 'the lorebook step']]) {
+        await zp.waitForSelector('#sa-conn', { state: 'hidden' });
+        for (const [sel, name] of [['.cs-step[data-i="3"]', 'a chapter'], ['.cs-step[data-n="1"]', 'the card step'], ['[data-act="kind"][data-k="book"]', 'the book page'], ['[data-act="kind"][data-k="world"]', 'a world'], ['.cs-step[data-n="1"]', 'the lorebook step']]) {
             await zp.locator(`.cs-root ${sel}`).click();
             s = await strays(zp, 'zh');
             check(!s.length, `no English words on ${name} in Chinese${s.length ? `: ${s.join(', ')}` : ''}`);
@@ -380,11 +418,12 @@ try {
         await wp.goto(`http://127.0.0.1:${PAGE + 1}/`); await wp.waitForSelector('.cs-root');
         check(Boolean(await wp.$('meta[http-equiv="Content-Security-Policy"]')), 'the web copy carries its CSP');
         check(wp.url().endsWith('/standalone/'), 'the site root sends you to /standalone/');
+        await wp.click('#sa-conn-btn');
         await wp.selectOption('#sa-preset', 'custom');
         await wp.fill('#sa-url', `http://127.0.0.1:${LLM}/v1`); await wp.fill('#sa-model', 'demo-model'); await wp.locator('#sa-model').dispatchEvent('change');
         await wp.click('#sa-test');
         // The demo model sends no CORS headers, like Zhipu: the page must say why it failed.
-        await wp.waitForFunction(() => /CORS/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 });
+        await wp.waitForFunction(() => /CORS/.test(document.getElementById('sa-msg').textContent), null, { timeout: 10000 * SLOW });
         check(/desktop app/.test(await wp.textContent('#sa-msg')), 'a call blocked by CORS says why and points to the desktop app');
         check(!blocked.length, `the page runs under its CSP with nothing blocked${blocked.length ? `: ${blocked.join('; ')}` : ''}`);
     } finally { web.close(); fs.rmSync(site, { recursive: true, force: true }); }

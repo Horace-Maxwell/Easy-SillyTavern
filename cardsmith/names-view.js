@@ -14,7 +14,7 @@ export class NamesView {
         if (this.all || this.loading) return;
         this.loading = true;
         try { this.all = (await this.k.loadAll()) ?? []; await this.k.bookText(); } catch (e) { console.warn('[Cardsmith] names not loaded', e); this.all = []; }
-        this.loading = false; this.k.render();
+        this.loading = false; this.k.render(); if (this.k.cast.want) { const id = this.k.cast.want; this.k.cast.want = ''; this.k.cast.choose(id); }
     }
 
     questions(s) {
@@ -36,7 +36,8 @@ export class NamesView {
         const facts = (fs) => `<ul class="cs-ev-list">${fs.map(f => this.k.factHtml(f)).join('')}</ul>`;
         const btn = (act, key, label) => `<button class="menu_button" data-cact="${act}" data-k="${esc(key)}" ${off}>${label}</button>`;
         return { title: t('who.head'), intro: t('who.help'), body: `
-            ${!joined.length && !maybe.length ? `<p class="cs-good">${t('who.none')}</p>` : ''}
+            ${s.unmerged ? `<p class="cs-callout">${t('who.unmerged')}</p>` : ''}
+            ${!joined.length && !maybe.length && !s.unmerged ? `<p class="cs-good">${t('who.none')}</p>` : ''}
             ${joined.length ? `<h4>${t('who.joined', { n: joined.length })}</h4>${joined.map(q => `<div class="cs-who">
                 <p>${t('who.isAlso', { a: `<b>${esc(q.name)}</b>`, b: `<b>${list(q.names)}</b>` })}${q.told ? '' : ` <span class="cs-warntext">${t('who.untold')}</span>`}</p>
                 ${facts(q.facts)}
@@ -71,8 +72,19 @@ export class NamesView {
 
     /** One step back: everything a merge, a split or a "this is right" changes. */
     snap(s) {
-        const { recs, written, revs, rev, stage, who, nextId, found, unwritten } = s;
-        this.undo.push({ all: this.all, s: { recs, written, revs, rev, stage, who, nextId, found, unwritten } });
+        const { recs, written, revs, rev, stage, who, nextId, found, unwritten, lore } = s;
+        this.undo.push({ all: this.all, s: { recs, written, revs, rev, stage, who, nextId, found, unwritten, lore } });
+    }
+
+    /** Back to before the last one. What was written since goes back too, as a newer round: a lorebook opened from it is then offered the change. */
+    async back(s) {
+        const u = this.undo.pop(); const was = u.s;
+        if (s.lore && s.lore !== was.lore) {
+            const said = (e) => JSON.stringify([e.comment, e.type, e.keys, e.content]); const now = new Map(s.lore.map(e => [e.src, said(e)]));
+            const rev = (s.rev ?? 0) + 1; const other = (was.lore ?? []).filter(e => e.src !== undefined && now.get(e.src) !== said(e)).map(e => e.src);
+            Object.assign(was, { rev, revs: { ...was.revs, ...Object.fromEntries(other.map(id => [id, rev])) }, lore: was.lore?.map(e => (other.includes(e.src) ? { ...e, rev } : e)) });
+        }
+        this.all = u.all; Object.assign(s, was); await this.k.storeAll(this.all);
     }
 
     /** A merge, a split, or (who: false) an entry added for something found: the entries it touches are written again. */
@@ -108,7 +120,7 @@ export class NamesView {
             else if (act === 'who-merge') { const q = maybe.find(x => x.key === key); await merge(q.a.id, q.b.id); }
             else if (act === 'who-merge2') await merge(Number(this.a), Number(this.b));
             else if (act === 'who-split2') await split(Number(this.of), [...this.out]);
-            else if (act === 'who-undo') { const u = this.undo.pop(); this.all = u.all; Object.assign(s, u.s); await this.k.storeAll(this.all); }
+            else if (act === 'who-undo') await this.back(s);
         } catch (e) { this.k.fail(e); }
         this.k.render();
     }

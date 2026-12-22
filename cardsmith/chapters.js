@@ -3,8 +3,8 @@
 export const CHAPTERS = [
   {
     id: "spark",
-    name: "Spark",
-    cn: "灵感",
+    name: "Idea",
+    cn: "想法",
     sub: "The story in one sentence",
     out: "the brief and creator notes",
     questions: [
@@ -22,8 +22,8 @@ export const CHAPTERS = [
       },
       {
         key: "spark.fun",
-        label: "The fun on repeat",
-        cn: "反复好玩的事",
+        label: "What makes it fun",
+        cn: "好玩在哪里",
         hint: "what the player gets to do again and again"
       },
       {
@@ -37,8 +37,8 @@ export const CHAPTERS = [
   },
   {
     id: "contract",
-    name: "Contract",
-    cn: "约定",
+    name: "How it plays",
+    cn: "玩法",
     sub: "How this story is played",
     out: "the format of every reply",
     questions: [
@@ -58,7 +58,7 @@ export const CHAPTERS = [
         key: "contract.inner_thoughts",
         label: "Inner thoughts",
         cn: "内心想法",
-        hint: "how much of his head we see"
+        hint: "how much of their thoughts we see"
       },
       {
         key: "contract.content_limits",
@@ -71,8 +71,8 @@ export const CHAPTERS = [
   },
   {
     id: "world",
-    name: "World",
-    cn: "世界",
+    name: "Setting",
+    cn: "背景",
     sub: "What is different from our world",
     out: "lorebook entries",
     questions: [
@@ -105,8 +105,8 @@ export const CHAPTERS = [
   },
   {
     id: "moment",
-    name: "Moment",
-    cn: "此刻",
+    name: "Scene",
+    cn: "场面",
     sub: "The instant the story opens",
     out: "scenario",
     questions: [
@@ -120,13 +120,13 @@ export const CHAPTERS = [
         key: "moment.normal_life",
         label: "Normal life, just broken",
         cn: "常态与打破",
-        hint: "his routine, and what broke it"
+        hint: "their routine, and what broke it"
       },
       {
         key: "moment.unknown",
-        label: "What he does not know yet",
-        cn: "他还不知道什么",
-        hint: "so the AI does not let him know it",
+        label: "What they do not know yet",
+        cn: "角色还不知道什么",
+        hint: "so the AI does not let them know it",
         advanced: true
       }
     ]
@@ -134,8 +134,8 @@ export const CHAPTERS = [
   {
     id: "backstory",
     name: "Backstory",
-    cn: "前史",
-    sub: "The one event that made him",
+    cn: "经历",
+    sub: "The one event that made them",
     out: "two lines of description, lorebook",
     questions: [
       {
@@ -176,19 +176,19 @@ export const CHAPTERS = [
         key: "character.flaw",
         label: "Flaw or trouble",
         cn: "缺陷或麻烦",
-        hint: "what keeps making his life harder"
+        hint: "what keeps making their life harder"
       },
       {
         key: "character.when_then",
-        label: "When X, he does Y",
-        cn: "当…时，他会…",
-        hint: "three pairs, one for when he is cornered"
+        label: "How they react",
+        cn: "遇到事会怎么做",
+        hint: "when X, they do Y: three pairs, one for when they are cornered"
       },
       {
         key: "character.false_belief",
         label: "False belief",
         cn: "错误信念",
-        hint: "what he has wrong about himself or the world",
+        hint: "what they have wrong about themselves or the world",
         advanced: true
       }
     ]
@@ -196,32 +196,32 @@ export const CHAPTERS = [
   {
     id: "voice",
     name: "Voice",
-    cn: "声音",
-    sub: "How he sounds, shown and not described",
+    cn: "说话方式",
+    sub: "How they sound, shown and not described",
     out: "example dialogue, character's note",
     questions: [
       {
         key: "voice.sample_lines",
         label: "Sample lines",
         cn: "几句台词",
-        hint: "greeting, annoyed, kind, refusing, what he cares about"
+        hint: "greeting, annoyed, kind, refusing, what they care about"
       },
       {
         key: "voice.register_shifts",
-        label: "Register, and what shifts it",
-        cn: "语域与变化",
-        hint: "how he talks by default, and what changes it"
+        label: "How they talk, and when it changes",
+        cn: "平时怎么说话，什么时候会变",
+        hint: "how they talk by default, and what changes it"
       },
       {
         key: "voice.calls_you",
-        label: "What he calls you",
+        label: "What they call you",
         cn: "称呼",
-        hint: "in Chinese cards: also how he refers to himself"
+        hint: "in Chinese cards: also how they refer to themselves"
       },
       {
         key: "voice.habits",
-        label: "Habits with triggers",
-        cn: "带触发的小习惯",
+        label: "Habits, and when they show",
+        cn: "小习惯，什么时候会出现",
         hint: "one verbal, one physical, one reaction",
         advanced: true
       }
@@ -229,16 +229,16 @@ export const CHAPTERS = [
   },
   {
     id: "bonds",
-    name: "Bonds",
+    name: "Relationships",
     cn: "关系",
-    sub: "Him, you, and everyone else",
+    sub: "The two of you, and everyone else",
     out: "description, scenario, lorebook",
     questions: [
       {
         key: "bonds.him_you",
-        label: "Him and you",
-        cn: "他和你",
-        hint: "his side only; never describe the player"
+        label: "The two of you",
+        cn: "和你的关系",
+        hint: "their side only; never describe the player"
       },
       {
         key: "bonds.tie",
@@ -256,8 +256,8 @@ export const CHAPTERS = [
   },
   {
     id: "hooks",
-    name: "Hooks",
-    cn: "钩子",
+    name: "Plot",
+    cn: "剧情线索",
     sub: "Ways the story can go",
     out: "first message, lorebook",
     questions: [
@@ -269,15 +269,15 @@ export const CHAPTERS = [
       },
       {
         key: "hooks.three",
-        label: "Three different hooks",
-        cn: "三个不同的钩子",
-        hint: "pick from: a person, a secret, a debt, an enemy, an object"
+        label: "Three plot threads",
+        cn: "三条剧情线索",
+        hint: "three different kinds; pick from: a person, a secret, a debt, an enemy, an object"
       },
       {
         key: "hooks.standing_dilemma",
         label: "Standing dilemma",
         cn: "长期两难",
-        hint: "two things he wants and cannot have together",
+        hint: "two things they want and cannot have together",
         advanced: true
       }
     ]
@@ -285,7 +285,7 @@ export const CHAPTERS = [
   {
     id: "opening",
     name: "Opening",
-    cn: "开场",
+    cn: "开场白",
     sub: "The first message sets the style",
     out: "first message, health report",
     questions: [
@@ -297,8 +297,8 @@ export const CHAPTERS = [
       },
       {
         key: "opening.handoff",
-        label: "What he hands to you",
-        cn: "最后递给玩家什么",
+        label: "Where the opening stops",
+        cn: "开场白停在哪里",
         hint: "end on an event, a question or a choice"
       },
       {
@@ -319,8 +319,8 @@ export const QUESTIONS = CHAPTERS.flatMap((c, ci) => c.questions.map(q => ({ ...
 export const WORLD_CHAPTERS = [
   {
     "id": "w_spark",
-    "name": "Spark",
-    "cn": "灵感",
+    "name": "Idea",
+    "cn": "想法",
     "sub": "The world in one sentence",
     "out": "the overview entry",
     "questions": [
@@ -353,10 +353,10 @@ export const WORLD_CHAPTERS = [
   },
   {
     "id": "w_contract",
-    "name": "Contract",
-    "cn": "约定",
+    "name": "How it's told",
+    "cn": "讲法",
     "sub": "How stories here are told",
-    "out": "the tone and limits every entry keeps (narrator rules will come with world cards)",
+    "out": "the tone and limits every entry keeps",
     "questions": [
       {
         "key": "w_contract.narration",
@@ -551,7 +551,7 @@ export const WORLD_CHAPTERS = [
     "name": "Player",
     "cn": "玩家",
     "sub": "Who the player is here",
-    "out": "the overview and hook entries",
+    "out": "the overview and plot thread entries",
     "questions": [
       {
         "key": "w_player.role",
@@ -579,7 +579,7 @@ export const WORLD_CHAPTERS = [
     "name": "Opening",
     "cn": "开场",
     "sub": "The first scene",
-    "out": "the hook entries (a first message will come with world cards)",
+    "out": "the plot thread entries",
     "questions": [
       {
         "key": "w_opening.scene",
