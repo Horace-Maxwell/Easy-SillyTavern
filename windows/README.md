@@ -1,6 +1,6 @@
 # Windows 版
 
-用户怎么装见[总 README](../README.md#-windows-安装)。这里是给改脚本的人看的。
+用户怎么装见[总 README](../README.md#windows)。这里是给改脚本的人看的。
 
 | 文件 | 干什么用 |
 | --- | --- |

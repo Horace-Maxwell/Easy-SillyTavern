@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- The picture at the top of the READMEs: the installer's real output, and SillyTavern after it. The windows stand on
+     nothing, so they fit GitHub's light and dark pages. Render both languages with: node docs/assets/src/hero.mjs -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { position: relative; width: 1280px; height: 720px; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+  .win { position: absolute; overflow: hidden; border-radius: 10px; border: 1px solid #3c3c3c; box-shadow: 0 14px 34px rgba(0, 0, 0, .28); }
+  .bar { position: relative; height: 34px; background: #2a2a2a; border-bottom: 1px solid #3c3c3c; font-size: 14px; line-height: 33px; text-align: center; color: #b4b4b4; }
+  .bar i { position: absolute; top: 11px; width: 12px; height: 12px; border-radius: 50%; background: #565656; }
+  .bar i:nth-child(1) { left: 14px; } .bar i:nth-child(2) { left: 34px; } .bar i:nth-child(3) { left: 54px; }
+  #tavern { right: 14px; top: 10px; width: 902px; }
+  #tavern img { display: block; width: 900px; height: 600px; }
+  #term { left: 14px; bottom: 22px; width: 480px; background: #16181d; }
+  pre { margin: 0; padding: 13px 20px 15px; font: 15px/1.6 ui-monospace, SFMono-Regular, Menlo, "PingFang SC", monospace; color: #dcdcdc; white-space: pre-wrap; }
+  pre b { font-weight: 400; color: #6ea8ff; } pre u { text-decoration: none; color: #7fd18a; } pre s { text-decoration: none; color: #8a8f98; }
+</style>
+<body>
+  <div class="win" id="tavern"><div class="bar"><i></i><i></i><i></i>127.0.0.1:8000</div><img alt=""></div>
+  <div class="win" id="term"><div class="bar"><i></i><i></i><i></i><span></span></div><pre></pre></div>
+  <script>
+    const TEXT = {
+      zh: ['终端', `<s>$</s> bash -c "$(curl -fsSL … easy-st.sh)"
+<b>▶ 检查这台 Mac</b>
+  <u>✓ 可以安装</u>
+<b>▶ 检测网络，挑最快的下载源</b>
+  <u>✓ 使用官方源</u>
+<b>▶ 准备 Node.js（酒馆的运行环境）</b>
+  <u>✓ Node.js v24.23.0 安装完成</u>
+<b>▶ 下载酒馆 SillyTavern</b>
+  <u>✓ 桌面上放好了「酒馆 SillyTavern」</u>
+安装完成！`],
+      en: ['Terminal', `<s>$</s> bash -c "$(curl -fsSL … easy-st.sh)"
+<b>▶ Checking this Mac</b>
+  <u>✓ Ready to install</u>
+<b>▶ Checking the network</b>
+  <u>✓ Using official sources</u>
+<b>▶ Setting up Node.js</b>
+  <u>✓ Node.js v24.23.0 installed</u>
+<b>▶ Downloading SillyTavern</b>
+  <u>✓ Shortcuts created on the Desktop</u>
+Done!`],
+    };
+    const lang = location.hash.slice(1) || 'zh'; document.documentElement.lang = lang;
+    document.querySelector('#term span').textContent = TEXT[lang][0]; document.querySelector('pre').innerHTML = TEXT[lang][1];
+    document.querySelector('#tavern img').src = `tavern-${lang}.webp`;
+  </script>
+</body>
+</html>
