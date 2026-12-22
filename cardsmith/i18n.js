@@ -78,13 +78,18 @@ export const ERR_ZH = {
     'The API did not reply the way a chat service does. Check the address.': '接口的回复不像聊天服务。请检查地址。',
     'No model is connected yet. Press "Connect a model" at the top.': '还没有连接模型。请点页面顶部的“连接模型”。',
     'Not saved: the save window was closed. Press the button again to save.': '没有保存：保存窗口被关掉了。再按一次按钮来保存。',
+    'The API address must start with http:// or https://': '接口地址要以 http:// 或 https:// 开头。',
+    'The API key has characters in it that no key has. Copy only the key itself, without spaces or other words.': '密钥里有不该出现的字符。请只复制密钥本身，不要带空格或其他文字。',
+    'The request is too large.': '这次要发送的内容太大了。',
+    // SillyTavern's own, when its question about the address is answered with No.
+    'Proxy connection denied.': 'SillyTavern 问要不要连接你填的那个地址时，选了“否”。请再试一次并选“是”，或者在 API 连接里换一个地址。',
 };
 const ERR_RE = [
     [/^SillyTavern refused to create the character \(status (\d+)\)\.$/, (n) => `SillyTavern 拒绝创建角色（状态码 ${n}）。`],
     [/^SillyTavern did not list the chats \(status (\d+)\)\.$/, (n) => `SillyTavern 没有给出聊天列表（状态码 ${n}）。`],
     [/^SillyTavern refused the update \(status (\d+)\)\.$/, (n) => `SillyTavern 拒绝了更新（状态码 ${n}）。`],
     [/^This SillyTavern version is missing what the playtest needs \((.*)\)\.$/, (x) => `这个版本的 SillyTavern 缺少试玩需要的功能（${x}）。`],
-    [/^status (\d+): ([\s\S]*)$/, (n, d) => `接口返回错误 ${n}：${d}`],
+    [/^status (\d+): ([\s\S]*)$/, (n, d) => `接口返回错误 ${n}：${ERR_ZH[d] ?? d}`],
 ];
 
 // Chinese for each chapter's subtitle and output, and each question's hint, by id and key.

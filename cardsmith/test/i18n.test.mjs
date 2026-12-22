@@ -14,7 +14,7 @@ const ALLOWED = ['SillyTavern', 'DeepSeek', 'Ollama', 'LM', 'Studio', 'PNG', 'JS
 /** Latin words left in a Chinese string, after macros ({{char}}), placeholders ({name}), tags and addresses. */
 export function latinWords(s) {
     const rest = String(s)
-        .replace(/\{\{\w+\}\}|\{\w+\}|<[^>]*>|&\w+;|https?:\/\/\S+|\/v1\/chat\/completions/g, ' ');
+        .replace(/\{\{\w+\}\}|\{\w+\}|<[^>]*>|&\w+;|https?:\/\/\S*|\/v1\/chat\/completions/g, ' ');
     return (rest.match(/[A-Za-z][A-Za-z_'-]*/g) ?? []).filter(w => !ALLOWED.includes(w));
 }
 const BANNED = /代理|翻墙|proxy|OpenAI|Claude|Gemini/i;
@@ -82,6 +82,7 @@ test('every error the code throws can be shown in Chinese', () => {
         }
         assert.equal(errText('Stopped.'), '已停止。');
         assert.match(errText('status 401: bad key'), /^接口返回错误 401：bad key$/);
+        assert.equal(errText('status 413: The request is too large.'), `接口返回错误 413：${ERR_ZH['The request is too large.']}`); // Cardsmith's own words inside it
     } finally { setLang('en'); }
 });
 
