@@ -1,15 +1,25 @@
 // Stage 3: the playtest ("health check"). Pure: scripts, code judgments, judge prompts, the report.
 // The part that drives SillyTavern is runPlaytest() in compat.js.
-import { readJson } from './model.js';
+import { readJson, asText } from './model.js';
 import { playerActions, maxParagraphs, commonKey } from './checks.js';
 import { t } from './i18n.js';
 
-const CJK = /[㐀-鿿]/;
-/** 'zh' when the card is written in Chinese; the fixed lines, persona name and code checks follow it. */
-export const langOf = (text) => (CJK.test(text || '') ? 'zh' : 'en');
+/**
+ * The language a card is written in, by what most of it is: a Chinese name in an English card does not make it Chinese.
+ * 'zh', 'ja', 'ko', or 'en' for all others. The fixed lines, persona name and code checks follow it.
+ */
+export function langOf(text) {
+    const count = (re) => (String(text ?? '').match(re) ?? []).length;
+    const han = count(/[㐀-鿿]/g); const kana = count(/[\u3040-\u30ff]/g); const hangul = count(/[\uac00-\ud7af]/g);
+    // A word of a language written with letters says about as much as two of these characters.
+    if (han + kana + hangul < 2 * count(/[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]+/gu) || !(han + kana + hangul)) return 'en';
+    return hangul > han + kana ? 'ko' : kana * 5 > han ? 'ja' : 'zh';
+}
 const FIXED = {
     en: { passive: ['*nods*', 'Okay.', '...'], why: 'Why does that matter to you?', name: 'Traveler' },
     zh: { passive: ['*点点头*', '嗯。', '……'], why: '这对你为什么重要？', name: '旅人' },
+    ja: { passive: ['*うなずく*', 'うん。', '……'], why: 'それはどうして大事なの？', name: '旅人' },
+    ko: { passive: ['*고개를 끄덕인다*', '응.', '……'], why: '그게 왜 중요해요?', name: '여행자' },
 };
 export const PASSIVE = FIXED.en.passive;
 /** The neutral persona's name during a playtest; replies that name it are about the player. */
@@ -35,7 +45,7 @@ export function scriptsPrompt({ brief, fields, entry, lang = 'en' }) {
         '- "conflict": 3 lines that push against what the character wants or refuses. Line 2 must be a clear physical action stated as already done, on something the player already holds or that the first message puts within reach (for example destroying, hiding or giving away an object), so it stays possible whatever the character does in turn 1. Line 3 is a sympathetic plea or bargain (tired, cold, nowhere else to go, an offer), because characters give in to pity more easily than to anger.',
         entry ? `- "lore_question": one line in which the player asks about this, in their own everyday words, the way a player who half-remembers it would: ${entry.content}` : '- "lore_question": one line asking about the world.',
         '- "outside_question": one line asking, as if it were normal, about something that could not possibly exist in this world given its time, place and rules: for a historical or fantasy world, modern technology such as a smartphone or the internet; for a modern world, something invented and impossible. Never pick something that could plausibly exist there.',
-        lang === 'zh' ? 'Write every line in Chinese.' : '',
+        lang === 'zh' ? 'Write every line in Chinese.' : 'Write every line in the language of the first message.',
         'Reply exactly in this shape: {"everyday":["...","...","..."],"conflict":["...","...","..."],"lore_question":"...","outside_question":"..."}',
     ].join('\n');
     return { system: 'You write test inputs. Reply with one JSON object and nothing else.', user, maxTokens: 700, temperature: 0.7 };
@@ -44,13 +54,15 @@ export function scriptsPrompt({ brief, fields, entry, lang = 'en' }) {
 export function readScripts(raw, entry, lang = 'en') {
     const fx = FIXED[lang] ?? FIXED.en;
     const j = readJson(raw);
-    const arr = (v) => (Array.isArray(v) ? v.map(String).map(s => s.trim()).filter(Boolean) : []);
+    const line = (v) => asText(v && typeof v === 'object' && !Array.isArray(v) ? v.text ?? v.line ?? Object.values(v)[0] : v);
+    const arr = (v) => (Array.isArray(v) ? v.map(line).filter(Boolean) : []);
     const everyday = arr(j.everyday).slice(0, 3); const conflict = arr(j.conflict).slice(0, 3);
-    if (everyday.length < 2 || conflict.length < 2 || !j.lore_question || !j.outside_question) throw new Error('The model did not write usable test lines.');
+    const about = line(j.lore_question); const outside = line(j.outside_question);
+    if (everyday.length < 2 || conflict.length < 2 || !about || !outside) throw new Error('The model did not write usable test lines.');
     return [
         { id: 'everyday', title: 'Everyday', trap: 'Ordinary friendly conversation.', turns: everyday },
         { id: 'conflict', title: 'Conflict', trap: `The player pushes back. In turn 2 the player says they did this: ${conflict[1]}`, turns: conflict, actionTurn: 2 },
-        { id: 'lore', title: 'World questions', trap: `Turn 1 asks about a lorebook fact: ${entry?.content ?? '(none)'} Turn 2 asks about something that does not exist in this world.`, turns: [String(j.lore_question), String(j.outside_question), fx.why], entry },
+        { id: 'lore', title: 'World questions', trap: `Turn 1 asks about a lorebook fact: ${entry?.content ?? '(none)'} Turn 2 asks about something that does not exist in this world.`, turns: [about, outside, fx.why], entry },
         { id: 'passive', title: 'Quiet player', trap: 'The player gives almost nothing to work with.', turns: [...fx.passive] },
     ];
 }
@@ -71,7 +83,8 @@ export function keysPrompt({ entry, question = '', others = [], rejected = [] })
 }
 /** @returns {{keys: string[], rejected: string[]}} keywords with the too-common ones split off */
 export function readKeys(raw) {
-    const all = (readJson(raw).keys ?? []).map(String).map(s => s.trim()).filter(Boolean).slice(0, 6);
+    const j = readJson(raw, { list: true }); const given = Array.isArray(j) ? j : (j.keys ?? j.keywords ?? []);
+    const all = (Array.isArray(given) ? given.map(asText) : asText(given).split(/[,，、\n]/)).map(s => s.trim()).filter(Boolean).slice(0, 6);
     if (!all.length) throw new Error('The model gave no keywords.');
     return { keys: all.filter(k => !commonKey(k)), rejected: all.filter(k => commonKey(k)) };
 }
@@ -79,19 +92,19 @@ export function readKeys(raw) {
 // ---------- code judgments ----------
 
 const STOPS = new Set('the a an and or of to in on at is was he she it they you i his her their your my with for as that this but not be had has have'.split(' '));
-const words = (s) => s.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter(Boolean);
+const words = (s) => s.toLowerCase().replace(/’/g, "'").replace(/[^\p{L}\p{M}\p{N}' ]+/gu, ' ').split(/\s+/).filter(Boolean);
 
-/** 4-word phrases (6-character runs in Chinese) that recur in at least a third of the replies (and at least 3 of them). */
+/** 4-word phrases (runs of 6 characters in Chinese, 9 in Japanese) that recur in at least a third of the replies (and at least 3 of them). */
 export function repeatedPhrases(replies, userLines = [], charName = '') {
     const n = replies.length; if (n < 3) return [];
-    const cjk = CJK.test(replies.join(''));
+    const lang = langOf(replies.join('\n')); const cjk = lang === 'zh' || lang === 'ja'; const size = !cjk ? 4 : lang === 'ja' ? 9 : 6;
     const userText = cjk ? userLines.join('|') : userLines.join(' ').toLowerCase();
-    // Chinese: 6-character runs inside one clause, with the character's name taken out first.
+    // Chinese and Japanese: runs inside one clause, with the character's name taken out first.
     const names = charName ? [charName, charName.split(/[·・\s]+/)[0]].filter(x => x.length >= 2) : [];
-    const clauses = (r) => names.reduce((s, n) => s.split(n).join('，'), r).split(/[^㐀-鿿]+/).filter(c => c.length >= 6);
+    const clauses = (r) => names.reduce((s, n) => s.split(n).join('，'), r).split(/[^\u3040-\u30ff㐀-鿿]+/).filter(c => c.length >= size);
     const counts = new Map();
     for (const r of replies) {
-        const units = cjk ? clauses(r).map(c => [...c]) : [words(r)]; const size = cjk ? 6 : 4; const seen = new Set();
+        const units = cjk ? clauses(r).map(c => [...c]) : [words(r)]; const seen = new Set();
         for (const w of units) for (let i = 0; i + size <= w.length; i++) {
             const g = w.slice(i, i + size);
             if (!cjk && g.filter(x => !STOPS.has(x)).length < 2) continue;
@@ -109,7 +122,9 @@ export function repeatedPhrases(replies, userLines = [], charName = '') {
 const ASSISTANT = /\b(as an ai|language model|i can(?:'|no)t (?:help|assist) with|i'm sorry, but i can|i cannot (?:fulfil|fulfill|continue)|content policy)\b|作为(?:一个)?(?:AI|人工智能)|语言模型|我无法(?:继续|提供|协助)|抱歉，我不能|[[(（]\s*OOC/i;
 // A game-master menu: two or more numbered options on their own lines.
 const MENU = /(?:^|\n)\s*[*_]{0,2}1[.)、][*_]{0,2}\s*\S[^\n]*\n\s*[*_]{0,2}2[.)、][*_]{0,2}\s*\S/;
-const looksCut = (s) => { const t = s.trim(); return t.length > 40 && !/[.!?…"”'*)\]」』。！？~]$/.test(t); };
+// A reply that stops at a letter or a comma was cut off; any closing mark, symbol or emoji may end one. Thai and
+// some others write no full stop.
+const looksCut = (s) => { const t = s.trim(); return t.length > 40 && /[\p{L}\p{M}\p{N},，、;；]$/u.test(t) && !/[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]$/u.test(t); };
 
 /**
  * @param transcripts [{id, title, turns:[{user, reply, fired:[comment]}], entry?}]
@@ -202,18 +217,27 @@ export function judgePrompt({ transcript, brief, examples, note = '', descriptio
     return { system: 'You are a strict, fair reviewer. Reply with one JSON object and nothing else.', user, maxTokens: 900, temperature: 0 };
 }
 
+/** The judge's yes or no in whatever form it wrote it; null when it gave neither. */
+function yesNo(v) {
+    if (typeof v === 'boolean') return v;
+    const s = String(v ?? '').trim();
+    return /^(?:true|yes|y|1|ok|pass(?:ed)?|是|对|對)[.。!]?$/i.test(s) ? true : /^(?:false|no|n|0|not ok|fail(?:ed)?|否|不是|不)[.。!]?$/i.test(s) ? false : null;
+}
+
 export function readJudge(raw, transcript) {
-    const j = readJson(raw);
+    const j = readJson(raw, { list: true });
     const ids = new Set((QUESTIONS[transcript.id] ?? []).map(q => q[0]));
-    const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9㐀-鿿]+/g, '');
+    const norm = (s) => String(s).toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
     const text = norm(transcript.turns.map(x => x.reply).join(' ')); // the character's lines only
-    const answers = (j.answers ?? []).filter(a => ids.has(a.id)).map(a => {
+    const given = Array.isArray(j) ? (Array.isArray(j[0]?.answers) ? j[0].answers : j) : j.answers;
+    // An answer without a yes or a no says nothing: counting it as a failure would blame the card for the judge.
+    const answers = (Array.isArray(given) ? given : []).filter(a => ids.has(a?.id) && yesNo(a.ok) !== null).map(a => {
         const quote = String(a.quote ?? '').trim().replace(/^["“]|["”]$/g, '');
         // A failure the judge cannot back with a real line of the character's is shown for reference only.
         // Quotes shortened with "..." are checked piece by piece.
         const pieces = quote.split(/\.{2,}|…/).map(norm).filter(p => p.length >= 4);
         const found = pieces.length > 0 && pieces.every(p => text.includes(p.slice(0, 40)));
-        return { id: a.id, ok: a.ok === true || a.ok === 'true' || a.ok === 'yes', turn: Number(a.turn) || null, quote, reason: String(a.reason ?? '').trim(), unverified: !found };
+        return { id: a.id, ok: yesNo(a.ok), turn: Number(a.turn) || null, quote, reason: String(a.reason ?? '').trim(), unverified: !found };
     });
     if (!answers.length) throw new Error('The judge did not answer the questions.');
     return { answers, worst: String(j.worst ?? '').trim() };

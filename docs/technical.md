@@ -21,7 +21,7 @@ SillyTavern-Easy/
 ├── app/             酒馆程序，更新时整个换掉；app.prev 是上一个版本
 ├── data/            聊天记录、角色卡、设置，更新时不动
 ├── config.yaml      酒馆配置
-├── backups/         备份，Windows 是 .zip，其他系统是 .tar.gz
+├── backups/         备份，Windows 一般是 .zip，其他系统是 .tar.gz
 ├── logs/            最近 5 次的运行记录
 └── easy-st.sh       工具箱本体，Windows 是 easy-st.ps1
 ```
@@ -45,7 +45,7 @@ SillyTavern-Easy/
 | Linux，glibc 2.28 以上 | 24，32 位 ARM 用 22 |
 | 安卓 | Termux 的 `nodejs-lts` |
 
-酒馆用 `--configPath` 和 `--dataRoot` 启动，所以程序文件夹可以整个替换。酒馆默认的 DEBUG 日志会写下完整的聊天内容，这里改成了 INFO，所以运行记录和诊断报告里都没有聊天内容。
+酒馆用 `--configPath` 和 `--dataRoot` 启动，所以程序文件夹可以整个替换。酒馆默认的日志会写下完整的聊天内容，这里调到只记警告和错误。写进文件前还会再去掉一遍密钥和代理密码，诊断报告也一样。
 
 ## 命令
 
@@ -69,4 +69,4 @@ Windows 上：`powershell -ExecutionPolicy Bypass -File easy-st.ps1 <命令>`
 
 ## 测试
 
-端到端测试是 [tests/smoke.sh](../tests/smoke.sh) 和 [tests/smoke.ps1](../tests/smoke.ps1)。CI 在 macOS、Ubuntu、Termux 和 Windows 上运行它们，README 里的安装命令也会原样运行一遍。
+单元测试是 [tests/unit.sh](../tests/unit.sh) 和 [tests/unit.ps1](../tests/unit.ps1)，不联网，几秒钟跑完。从安装走到卸载的完整测试是 [tests/smoke.sh](../tests/smoke.sh) 和 [tests/smoke.ps1](../tests/smoke.ps1)。CI 在 macOS、Ubuntu、Termux 和 Windows 上运行它们，README 里的安装命令也会原样运行一遍。

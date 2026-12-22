@@ -75,9 +75,9 @@ const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const ALIAS = { overview: 'overview', summary: 'overview', rule: 'rule', rules: 'rule', law: 'rule', place: 'place', location: 'place', faction: 'faction', power: 'faction', group: 'faction', person: 'person', npc: 'person', character: 'person', people: 'person', item: 'item', object: 'item', weapon: 'item', artifact: 'item', technique: 'item', custom: 'custom', term: 'custom', culture: 'custom', history: 'history', event: 'history', past: 'history', secret: 'secret', hook: 'hook', trouble: 'hook' };
 
 export function readWorld(raw) {
-    const j = readJson(raw);
-    const list = Array.isArray(j) ? j : (j.entries ?? []);
-    const out = list.map(e => {
+    const j = readJson(raw, { list: true });
+    const list = Array.isArray(j) ? (Array.isArray(j[0]?.entries) ? j[0].entries : j) : (j.entries ?? []);
+    const out = (Array.isArray(list) ? list : []).filter(e => e && typeof e === 'object').map(e => {
         const type = ALIAS[String(e.type ?? '').toLowerCase().trim()] ?? 'custom';
         const keys = (Array.isArray(e.keys) ? e.keys : String(e.keys ?? '').split(/[,，、]/)).map(k => String(k).trim()).filter(Boolean);
         return { type, comment: str(e.comment ?? e.title ?? e.name), keys, content: str(e.content ?? e.text), constant: type === 'overview' || type === 'rule' };

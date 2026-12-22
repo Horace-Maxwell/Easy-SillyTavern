@@ -22,6 +22,20 @@ test('a GB18030 file reads as well as a UTF-8 one', () => {
     assert.equal(decodeBook(new TextEncoder().encode('﻿第一章\r\n萧炎')), '第一章\n萧炎');
 });
 
+test('other encodings: UTF-16, Big5, Shift-JIS, Western files, and UTF-8 with a broken byte', () => {
+    const le = (s) => new Uint8Array(Buffer.from(s, 'utf16le')); const be = (s) => new Uint8Array(Buffer.from(s, 'utf16le').swap16());
+    assert.equal(decodeBook(le('﻿第一章 a')), '第一章 a'); assert.equal(decodeBook(be('﻿第一章 a')), '第一章 a');
+    assert.equal(decodeBook(le('Chapter 1\nIt was late.')), 'Chapter 1\nIt was late.');
+    const big5 = new Uint8Array([0xa7, 0xda, 0xac, 0x4f, 0xa4, 0x40, 0xad, 0xd3, 0xa4, 0x48]); // 我是一個人
+    assert.equal(decodeBook(big5), '我是一個人');
+    const sjis = new Uint8Array([0x94, 0x4c, 0x82, 0xcd, 0x82, 0xa2, 0x82, 0xe9]); // 猫はいる
+    assert.equal(decodeBook(sjis), '猫はいる');
+    const western = Uint8Array.from('It\x92s caf\xe9 time, she said, and the rain went on over the harbour.', c => c.charCodeAt(0));
+    assert.equal(decodeBook(western), 'It’s café time, she said, and the rain went on over the harbour.');
+    const broken = new Uint8Array([...new TextEncoder().encode('萧炎站在碑前，碑上显示斗之力三段，周围的人都在笑他。'), 0xe8, 0x90]);
+    assert.match(decodeBook(broken), /^萧炎站在碑前，碑上显示斗之力三段/);
+});
+
 test('chapters come from heading lines; a book without them is cut into parts', () => {
     const ch = splitChapters(BOOK);
     assert.deepEqual(ch.map(c => c.title), ['第一章 陨落的天才', '第二章 斗之气', '第三章 乌坦城']);
@@ -515,4 +529,67 @@ test('evidence: the note closest to the sentence under the cursor', () => {
     assert.deepEqual(nearest('Lu runs the ferry near Greymoor.', 4, facts), [2]);
     assert.deepEqual(nearest('完全无关的话。', 2, facts), []);
     assert.deepEqual(closestFacts(entry, [{ facts }]), [facts[0], facts[1]]);
+});
+
+test('a reply without a list is an error, not a part of the book with nothing in it', () => {
+    assert.deepEqual(readExtract('{"entries":[]}'), []);
+    assert.throws(() => readExtract('{"note":"I found nothing useful"}'), /no usable/);
+    assert.throws(() => readExtract('{"entries":["A","B"]}'), /no usable/);
+    assert.equal(readExtract('[{"name":"A","kind":"person","facts":["x"]}, null, {"name":"B","kind":"place","facts":[]}]').length, 2);
+    const cut = '{"entries":[{"name":"A","kind":"person","facts":[{"text":"t","quote":"q"}]},{"name":"B","kin';
+    assert.throws(() => readExtract(cut), (e) => e.cut === true);
+    assert.deepEqual(readExtract(cut, { last: true }).map(e => e.name), ['A']); assert.equal(readExtract(cut, { last: true }).cut, true);
+    assert.equal(readExtract('{"entries":[{"name":"A","kind":"person"}]}', { last: true }).cut, undefined);
+});
+
+test('a chunk never ends in the middle of a character', () => {
+    const text = '🙂'.repeat(4001); const chunks = makeChunks(text, [{ title: 'x', start: 0, end: text.length }], { size: 501 });
+    assert.ok(chunks.length > 10);
+    for (const c of chunks) assert.ok(text.slice(c.start, c.end).isWellFormed());
+    assert.equal(chunks.map(c => text.slice(c.start, c.end)).join(''), text);
+});
+
+const seen = (id, ...entries) => ({ chunk: { id, from: id, to: id }, entries: entries.map(([name, aliases = [], kind = 'person']) => ({ name, kind, aliases, facts: [{ text: `${name} fact ${id}`, quote: 'q' }] })) });
+test('forms of address join nobody, in traditional characters and in English too', () => {
+    const recs = mergeRecords([seen(0, ['沈硯秋', ['師父', '長老']]), seen(1, ['裴照川', ['師父', '長老']]), seen(2, ['Anna Hale', ['the captain', 'Captain']]), seen(3, ['Tom Reed', ['The Captain', 'the old man']])]);
+    assert.deepEqual(recs.map(r => r.name).sort(), ['Anna Hale', 'Tom Reed', '沈硯秋', '裴照川'].sort());
+    assert.ok(recs.every(r => !r.aliases.length));
+    // The real name is preferred to a form of address in either script.
+    assert.equal(mergeRecords([seen(0, ['陸師傅', ['陸懷舟']]), seen(1, ['陸師傅'])])[0].name, '陸懷舟');
+});
+
+test('somebody called by an everyday word is still somebody', () => {
+    const recs = mergeRecords([seen(0, ['Death'], ['白'], ['sword', [], 'item'], ['He']), seen(1, ['Death'], ['白'], ['the captain'], ['Something'])]);
+    assert.deepEqual(recs.map(r => [r.name, r.chunks]).sort(), [['Death', 2], ['白', 2]]);
+    const keys = pickKeys(recs);
+    assert.deepEqual(recs.map(r => keys.get(r.id)), recs.map(r => [r.name])); // the checks then say that the keyword is a poor one
+});
+
+test('a zero byte or padding in a UTF-8 book, and UTF-16 without its mark, are read right', () => {
+    const zh = '　　第一章 灯\n　　一个人在一条街上点灯，他说这是一门老手艺。\n'.repeat(200); const en = '“It’s late,” she said. No one came.\n'.repeat(200);
+    for (const text of [zh, en]) {
+        const b = Buffer.from(text);
+        assert.equal(decodeBook(new Uint8Array(Buffer.concat([b.subarray(0, 0), Buffer.from([0]), b]))), text);
+        assert.equal(decodeBook(new Uint8Array(Buffer.concat([b, Buffer.alloc(b.length)]))), text);
+        const le = Buffer.from(text, 'utf16le');
+        assert.equal(decodeBook(new Uint8Array(le)), text); assert.equal(decodeBook(new Uint8Array(Buffer.from(le).swap16())), text);
+    }
+});
+
+test('a main character known only by an everyday word keeps an entry, without joining others to it', () => {
+    const e = (name, kind = 'person', aliases = []) => ({ name, kind, aliases, facts: [{ text: `${name} is here.`, ch: 0 }] });
+    const merged = (...lists) => mergeRecords(lists.map((entries, i) => ({ chunk: { id: i, from: i, to: i }, entries })));
+    for (const n of ['The Little Prince', 'Big Brother', 'Old Major', 'The Doctor', 'Duke', 'The Kid', 'the Boy', '王后', '爸爸', '小孩']) {
+        const more = e(n); more.facts[0].text = `${n} left the house at night.`; const recs = merged([e(n)], [more]);
+        assert.deepEqual(recs.map(r => [r.name, r.facts.length]), [[n, 2]], n); assert.deepEqual(pickKeys(recs).get(recs[0].id), [n], n);
+    }
+    assert.equal(merged([e('The Guard', 'faction')]).length, 1);
+    assert.equal(merged([e('老者'), e('二长老'), e('she'), e('父親', 'person', ['沈青'])]).map(r => r.name).join(), '沈青');
+    assert.equal(merged([e('Ann Lee', 'person', ['The Doctor'])], [e('Bo Reed', 'person', ['The Doctor'])]).length, 2);
+});
+
+test('groups of names without the object around them are read, anything else is asked for again', () => {
+    assert.deepEqual(readAliases('[[3,17],[5,9]]', [3, 5, 9, 17]), [[3, 17], [5, 9]]);
+    assert.deepEqual(readAliases('{"same":[]}', [3]), []); assert.deepEqual(readAliases('{"same":[[3,5]]}', [3, 5]), [[3, 5]]);
+    assert.throws(() => readAliases('{"groups":"none"}', [3]));
 });

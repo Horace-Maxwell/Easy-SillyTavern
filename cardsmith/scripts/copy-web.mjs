@@ -58,7 +58,7 @@ export function copyWeb(out, root = ROOT, { web = false } = {}) {
     return files;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
     const args = process.argv.slice(2);
     const out = path.resolve(ROOT, args.find(a => !a.startsWith('--')) || 'dist');
     console.log(`Copied ${copyWeb(out, ROOT, { web: args.includes('--web') }).length} files to ${path.relative(ROOT, out) || '.'}/`);

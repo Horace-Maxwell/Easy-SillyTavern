@@ -5,7 +5,10 @@ rem Keep this file ASCII-only above the chcp line; cmd reads it in the system co
 setlocal
 if not exist "%~dp0easy-st.ps1" goto missing
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0easy-st.ps1" install
-exit /b %errorlevel%
+if not errorlevel 1 exit /b 0
+rem Some PCs block scripts altogether, and the reason would vanish with the window.
+pause
+exit /b 1
 
 :missing
 chcp 65001 >nul

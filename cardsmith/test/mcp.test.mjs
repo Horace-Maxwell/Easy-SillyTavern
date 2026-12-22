@@ -22,9 +22,9 @@ const world = [
 ];
 
 // Talks to the real server over stdio, the way an AI app does.
-function client() {
+function client(server = 'mcp/server.mjs') {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'cardsmith-mcp-'));
-    const p = spawn(process.execPath, ['mcp/server.mjs'], { env: { ...process.env, CARDSMITH_OUT: out } });
+    const p = spawn(process.execPath, [server], { env: { ...process.env, CARDSMITH_OUT: out } });
     let buf = ''; const waiting = new Map(); const rawWaiting = []; let id = 0;
     p.stdout.on('data', d => {
         buf += d; let i;
@@ -173,4 +173,41 @@ test('the server survives odd messages and answers batches and version requests'
         assert.equal((await c.call('prompts/get', { name: 'toString' })).error.code, -32602);
         assert.equal((await c.call('ping')).result && 'still running', 'still running');
     } finally { c.close(); }
+});
+
+test('objects and lists sent as JSON strings are read, and nonsense is refused before a file is written', async () => {
+    const c = client();
+    try {
+        const saved = await tool(c, 'save_card_png', { name: 'Maren Holt', fields: JSON.stringify(fields), lore: JSON.stringify(lore) });
+        assert.match(text(saved), /Saved .*\(1 lorebook entries\)/);
+        assert.equal(cardFromPng(fs.readFileSync(path.join(c.out, 'Maren Holt.png'))).data.description, fields.description);
+        await tool(c, 'save_world_json', { name: 'Greymoor', entries: JSON.stringify(world) });
+        assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(c.out, 'Greymoor.json'), 'utf8')).entries).length, world.length);
+        const before = fs.readdirSync(c.out).length;
+        for (const bad of [{ fields: '{not json' }, { fields: 'plain text' }, { fields: { description: { a: 1 } } }, { fields, lore: 7 }]) {
+            const r = await tool(c, 'save_card_png', { name: 'Bad', ...bad });
+            assert.equal(r.result.isError, true, JSON.stringify(bad));
+        }
+        assert.equal(fs.readdirSync(c.out).length, before, 'nothing was written');
+    } finally { c.close(); }
+});
+
+test('a line separator inside a string does not cut the message in two, and responses get no answer', async () => {
+    const c = client();
+    try {
+        const r = await tool(c, 'save_card_png', { name: 'Lines', fields: { ...fields, scenario: 'One\u2028two\u2029three' } });
+        assert.match(text(r), /Saved /);
+        assert.equal(cardFromPng(fs.readFileSync(path.join(c.out, 'Lines.png'))).data.scenario, 'One\u2028two\u2029three');
+        // A response to a request the server never made: the next reply must be the one to tools/list.
+        const next = c.raw('{"jsonrpc":"2.0","id":99,"result":{}}\n{"jsonrpc":"2.0","id":"after","method":"tools/list"}');
+        assert.equal((await next).id, 'after');
+    } finally { c.close(); }
+});
+
+test('the server starts through a symlink too, the way npx and package managers run it', { skip: process.platform === 'win32' }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardsmith-link-'));
+    fs.symlinkSync(path.resolve('mcp/server.mjs'), path.join(dir, 'cardsmith-mcp'));
+    const c = client(path.join(dir, 'cardsmith-mcp'));
+    try { assert.equal((await c.call('initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name, 'cardsmith'); }
+    finally { c.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -18,7 +18,8 @@
 - 改之前先看 [docs/DESIGN.md](docs/DESIGN.md)，两边该对齐的行为都写在里面。改了一边，另一边也要跟上。
 - 发新版本时，两个脚本里的版本号要一致，并在 [CHANGELOG.md](CHANGELOG.md) 加一节同名版本。
 - README 中英文两份里的安装命令必须逐字相同；Windows 那一行不能出现 `$`（在「命令提示符」里也要能用）。
-- 本地测试：`bash tests/smoke.sh`（Mac / Linux），`powershell -NoProfile -ExecutionPolicy Bypass -File tests\smoke.ps1`（Windows）。测试会在用户目录下新建「酒馆 测试」文件夹安装，不碰你已有的酒馆。提 PR 后，CI 会在 macOS、Ubuntu、Termux、Windows 上各跑一遍，也会原样跑 README 里的安装命令。
+- 改完先跑几秒钟的单元测试：`bash tests/unit.sh`（Mac / Linux），`powershell -NoProfile -ExecutionPolicy Bypass -File tests\unit.ps1`（Windows）。没有 Windows 也能用 PowerShell 7 跑后面这个，只有 Windows 才测得了的几项会跳过。
+- 完整测试：`bash tests/smoke.sh`（Mac / Linux），`powershell -NoProfile -ExecutionPolicy Bypass -File tests\smoke.ps1`（Windows）。测试会在用户目录下新建「酒馆 测试」文件夹安装，不碰你已有的酒馆。提 PR 后，CI 会在 macOS、Ubuntu、Termux、Windows 上各跑一遍，也会原样跑 README 里的安装命令。
 
 ## 改写卡助手 Cardsmith
 
@@ -50,7 +51,8 @@ Thanks for helping. This is an unofficial installer with no connection to the Si
 - Read [docs/DESIGN.md](docs/DESIGN.md) first: the two scripts should behave the same, so a change to one usually needs the same change in the other.
 - A release bumps the version in both scripts to the same value and adds a matching section to [CHANGELOG.md](CHANGELOG.md).
 - The install commands must be identical in both READMEs, and the Windows one must not contain `$` (it has to work in Command Prompt).
-- Test locally with `bash tests/smoke.sh` (macOS / Linux) or `powershell -NoProfile -ExecutionPolicy Bypass -File tests\smoke.ps1` (Windows). The tests install into a separate test folder and leave your existing install alone. CI runs the smoke tests on macOS, Ubuntu, Termux and Windows, and runs the README install commands as written.
+- Run the unit tests first, they take seconds: `bash tests/unit.sh` (macOS / Linux) or `powershell -NoProfile -ExecutionPolicy Bypass -File tests\unit.ps1` (Windows; PowerShell 7 on a Mac or Linux runs it too, minus the few Windows-only checks).
+- Then the full test: `bash tests/smoke.sh` (macOS / Linux) or `powershell -NoProfile -ExecutionPolicy Bypass -File tests\smoke.ps1` (Windows). The tests install into a separate test folder and leave your existing install alone. CI runs the smoke tests on macOS, Ubuntu, Termux and Windows, and runs the README install commands as written.
 
 **Changing Cardsmith.** The card-writing extension lives in [cardsmith/](cardsmith/); change it only here. The [SillyTavern-Cardsmith](https://github.com/Horace-Maxwell/SillyTavern-Cardsmith) repo is an automatic copy, kept because SillyTavern's install-from-URL, the desktop app's self-update and the web version need it at a repo root. Changes merged to main are synced there; never commit to it directly. Test with `npm test` and `npm run e2e:standalone` inside `cardsmith/`. To release, set the same version in `cardsmith/manifest.json`, `cardsmith/src-tauri/tauri.conf.json` and `cardsmith/src-tauri/Cargo.toml`, then push a tag such as `cardsmith-v1.4.0` here; the sync tags `v1.4.0` there, which builds the desktop app and updates the web version.
 

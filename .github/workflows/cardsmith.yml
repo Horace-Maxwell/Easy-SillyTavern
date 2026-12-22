@@ -9,6 +9,9 @@ on:
     paths: ['cardsmith/**', '.github/workflows/cardsmith.yml']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: cardsmith-${{ github.ref }}
   cancel-in-progress: true

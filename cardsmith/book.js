@@ -15,12 +15,45 @@ import { commonKey } from './checks.js';
 
 // ---------- reading the file ----------
 
-/** Bytes of a .txt file -> text. UTF-8 when it is valid UTF-8, otherwise GB18030 (old Chinese files). */
+// The most common characters of Chinese (both scripts), Japanese and Korean: any real text is full of them, and a
+// text read in the wrong encoding has next to none.
+const FREQUENT = /[的一是不了在人有我他她这這个個上们們来來到说說のはをにたてとがいしるこなかりも이다는을가에의고하지]/g;
+
+/** UTF-16 without its mark: read with the bytes swapped, a text has next to no letters, line breaks or common characters. */
+function utf16(sample) {
+    const real = (name) => (new TextDecoder(name).decode(sample).match(new RegExp(`${FREQUENT.source}|[\\n -~\u3000]`, 'g')) ?? []).length;
+    return real('utf-16be') > real('utf-16le') ? 'utf-16be' : 'utf-16le';
+}
+
+/** The encoding of a text file without a mark at its start that is not Unicode. */
+function oldEncoding(sample) {
+    const high = sample.reduce((n, b) => n + (b > 127), 0);
+    const scored = ['gb18030', 'big5', 'shift_jis', 'euc-kr'].map(name => {
+        const wide = new TextDecoder(name).decode(sample).replace(/[\0-\x7f]/g, '');
+        return { name, share: ((wide.match(FREQUENT) ?? []).length - (wide.match(/\ufffd/g) ?? []).length) / (wide.length || 1) };
+    }).sort((a, b) => b.share - a.share);
+    if (scored[0].share > 0.05) return scored[0].name;
+    // Letters with an accent and curly quotes here and there in plain letters: a Western file.
+    return high < sample.length * 0.2 ? 'windows-1252' : 'gb18030';
+}
+
+/** Bytes of a .txt file -> text: UTF-8, UTF-16, or what old Chinese, Japanese, Korean and Western files are written in. */
 export function decodeBook(bytes) {
+    let end = bytes.length; while (end && !bytes[end - 1]) end--; // some downloads are padded with zeros
+    const sample = bytes.subarray(0, Math.min(end, 300000));
+    const zeros = sample.reduce((n, b) => n + !b, 0);
+    const marked = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : '';
     let text;
-    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-    catch { text = new TextDecoder('gb18030').decode(bytes); }
-    return text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+    if (marked) text = new TextDecoder(marked).decode(bytes);
+    // In UTF-16 every other byte of the spaces, line breaks and Latin letters is zero. One zero alone is only a slip.
+    else if (zeros > sample.length / 50) text = new TextDecoder(utf16(sample)).decode(bytes);
+    else {
+        text = new TextDecoder('utf-8').decode(bytes);
+        // A few broken bytes in a UTF-8 file (cut off, or put together from pieces) do not make it another encoding.
+        const bad = (text.match(/\ufffd/g) ?? []).length;
+        if (bad && (text.match(/[^\0-\x7f\ufffd]/g) ?? []).length < bad * 20) text = new TextDecoder(oldEncoding(sample)).decode(bytes);
+    }
+    return text.replace(/^\ufeff/, '').replace(/\0/g, '').replace(/\r\n?/g, '\n');
 }
 
 const NUM = '0-9０-９零〇一二三四五六七八九十百千万萬两兩壹贰貳叁參肆伍陆陸柒捌玖拾佰仟';
@@ -173,6 +206,7 @@ function cut(text, start, end, size) {
         let at = win.lastIndexOf('\n');
         if (at < size / 2) at = Math.max(win.lastIndexOf('。'), win.lastIndexOf('. '), win.lastIndexOf('！'), win.lastIndexOf('？'));
         at = at < size / 2 ? size : at + 1;
+        if (/[\ud800-\udbff]/.test(text[s + at - 1])) at--; // not through the middle of an emoji or a rare character
         out.push({ start: s, end: s + at }); s += at;
     }
     if (end > s) out.push({ start: s, end });
@@ -239,8 +273,8 @@ const EXTRACT_RULES = [
 const EXTRACT_SHAPE = '{"entries":[{"name":"…","kind":"person|place|faction|item|term|rule|event","aliases":["…"],"facts":[{"text":"…","quote":"…"}]}]}';
 
 // Words that go with a revealed identity: strong ones say it, weak ones only may.
-const REVEAL = /本名|真名|原名|化名|假名|真实身份|真正的身份|[两三四]个字.{0,8}(?:取|起|叫)|改(?:了)?名|[取起]名叫|(?:随手|自己|给自己)(?:取|起)的|冒充|假扮|real name|true name|true identity|alias\b|in disguise|none other than|under the name|pretend(?:ed|ing)? to be/i;
-const MAY_REVEAL = /(?:^|[“"'‘，,。！？!?\s])是我(?=[。，,！!？?”"'’\s]|$)|你(?:本|原)?叫(?![什啥我他她做人你])|我就是|你就是|[他她]就是|原来[你他她]?是|原来[是就]|竟然?是|名字(?:叫|是)|\b(?:I am|I'm|[Yy]ou are|[Yy]ou're|(?:was|is) (?:really|actually)) (?:really |actually |the |your )?(?=[A-Z])/;
+const REVEAL = /本名|真名|原名|化名|假名|真[实實]身份|真正的身份|[两兩三四][个個]字.{0,8}(?:取|起|叫)|改(?:了)?名|[取起]名叫|(?:[随隨]手|自己|[给給]自己)(?:取|起)的|冒充|假扮|real name|true name|true identity|alias\b|in disguise|none other than|under the name|pretend(?:ed|ing)? to be/i;
+const MAY_REVEAL = /(?:^|[“"'‘，,。！？!?\s])是我(?=[。，,！!？?”"'’\s]|$)|你(?:本|原)?叫(?![什啥我他她做人你])|我就是|你就是|[他她]就是|原[来來][你他她]?是|原[来來][是就]|竟然?是|名字(?:叫|是)|\b(?:I am|I'm|[Yy]ou are|[Yy]ou're|(?:was|is) (?:really|actually)) (?:really |actually |the |your )?(?=[A-Z])/;
 
 /**
  * Lines of the passage that may say two names are one person, for the model to check one by one: in a long
@@ -281,18 +315,26 @@ export function extractPrompt(passage, { known = [], also = [], title = '' } = {
 const KIND_ALIAS = { character: 'person', people: 'person', npc: 'person', location: 'place', organization: 'faction', organisation: 'faction', group: 'faction', object: 'item', weapon: 'item', skill: 'item', technique: 'item', concept: 'term', title: 'term', custom: 'term', law: 'rule', system: 'rule', history: 'event' };
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
-/** The model's reply for one chunk -> [{name, kind, aliases, facts: [{text, quote}]}]. An empty list is a valid answer. */
-export function readExtract(raw) {
-    const j = readJson(raw);
-    const list = Array.isArray(j) ? j : (j.entries ?? j.entities ?? []);
-    if (!Array.isArray(list)) throw new Error('The model returned no usable lorebook entries.');
-    return list.map(e => {
+/**
+ * The model's reply for one chunk -> [{name, kind, aliases, facts: [{text, quote}]}]. An empty list is a valid
+ * answer; a reply without a list is none, or that part of the book would be left out without a word.
+ * last: this is the second try, so a reply that was cut off is read as far as it goes.
+ */
+export function readExtract(raw, { last = false } = {}) {
+    const j = readJson(raw, { list: true, partial: last });
+    const inner = (o) => o?.entries ?? o?.entities ?? o?.records ?? o?.items;
+    const list = !Array.isArray(j) ? inner(j) ?? (j.name && j.facts ? [j] : null) : Array.isArray(inner(j[0])) ? j.flatMap(o => inner(o) ?? []) : j;
+    const usable = Array.isArray(list) ? list.filter(e => e && typeof e === 'object') : [];
+    if (!Array.isArray(list) || (list.length && !usable.length)) throw new Error('The model returned no usable lorebook entries.');
+    const out = usable.map(e => {
         let kind = str(e.kind ?? e.type).toLowerCase();
         kind = KINDS.includes(kind) ? kind : (KIND_ALIAS[kind] ?? 'term');
         const aliases = (Array.isArray(e.aliases) ? e.aliases : []).map(str).filter(Boolean);
         const facts = (Array.isArray(e.facts) ? e.facts : []).map(f => (typeof f === 'string' ? { text: f.trim(), quote: '' } : { text: str(f?.text), quote: str(f?.quote) })).filter(f => f.text);
         return { name: str(e.name), kind, aliases, facts };
     }).filter(e => e.name);
+    // The second reply was cut off as well: these are the entries it finished, and the page says that some are missing.
+    return j.cut ? Object.defineProperty(out, 'cut', { value: true }) : out;
 }
 
 // Compare text without spaces, punctuation or quote styles, in one width and one case: models change those when copying.
@@ -370,6 +412,13 @@ export function verifyExtract(entries, passage, known = [], chapters = []) {
 
 // ---------- step 2: one record per person, place, … across the book ----------
 
+// The lists below are in simplified characters; a name in traditional ones is looked up through this: 長老 -> 长老.
+const TRAD = new Map(('爺爷長长門门幫帮閣阁莊庄師师輩辈聖圣將将軍军護护執执統统領领頭头婦妇櫃柜隊队會会後后書书東东棧栈館馆碼码廳厅廚厨廂厢當当藍蓝紅红黃黄綠绿漢汉輕轻發发獨独燈灯藥药糧粮雜杂貨货鐵铁綢绸緞缎鋪铺舖铺樓楼雲云'
+    + '嵐岚宮宫島岛峯峰國国陸陆賀贺總总聾聋啞哑瘋疯禿秃駝驼闆板張张劉刘陳陈楊杨趙赵吳吴孫孙馬马羅罗鄭郑謝谢許许韓韩馮冯鄧邓蕭萧於于蔣蒋葉叶蘇苏呂吕盧卢鐘钟鍾钟譚谭範范賈贾韋韦鄒邹閆闫閻阎龍龙顧顾龔龚萬万錢钱'
+    + '嚴严湯汤溫温齊齐喬乔龐庞顏颜聶聂魯鲁歐欧關关蘭兰寧宁紀纪畢毕單单塗涂駱骆鮑鲍華华饒饶陽阳時时農农繆缪簡简車车項项連连蘆芦麥麦婁娄竇窦黨党費费衛卫應应閔闵鄔邬邊边欒栾榮荣叢丛鞏巩遲迟鄺邝風风諸诸軒轩轅辕'
+    + '親亲媽妈嬰婴醫医聞闻離离納纳劍剑俠侠賊贼僕仆稱称號号綽绰眾众們们來来為为學学計计員员駐驻經经營营規规須须則则價价誰谁實实兩两個个隨随給给滾滚別别進进開开閉闭動动認认嬸婶兒儿沒没並并難难懷怀據据說说傳传').match(/../g).map(([t, s]) => [t, s]));
+const simp = (s) => String(s).replace(/[\u3400-\u9fff]/g, c => TRAD.get(c) ?? c);
+
 // Forms of address and ranks that many people share in Chinese novels: never a name, never a keyword.
 const GENERIC_ZH = new Set(('少爷 小少爷 公子 小姐 姑娘 少主 少宗主 族长 家主 宗主 掌门 门主 帮主 城主 阁主 殿主 教主 盟主 谷主 庄主 堡主 寨主 '
     + '长老 太上长老 老祖 老祖宗 师父 师傅 师尊 师娘 师叔 师伯 师祖 师兄 师姐 师弟 小师弟 师妹 小师妹 弟子 '
@@ -382,12 +431,33 @@ const GENERIC_ZH = new Set(('少爷 小少爷 公子 小姐 姑娘 少主 少宗
 const GENERIC_ZH_RE = /^(?:(?:[大二三四五六七八九十小老]|第[一二三四五六七八九十]){1,2}(?:少爷|小姐|公子|皇子|王爷|公主|长老|夫人|姨娘|老爷|少主|师兄|师姐|师弟|师妹|弟子|殿下|当家|护法|执事)|[左右](?:护法|使|丞相|长老)|[黑白灰青蓝紫红黄褐绿](?:衣|袍|衫)(?:人|老者|男子|女子|汉子|少年|少女|青年)|蒙面(?:人|男子|女子)|(?:年轻|中年|老年|白发|独眼|刀疤|疤面)(?:人|男子|女子|汉子|老者|妇人|男人|女人)|(?:灯|药|当|布|米|粮|油|肉|书|茶|酒|杂货|铁匠|棺材|绸缎)(?:铺|铺子|店|楼|庄|行|坊))$/;
 // An office one person holds at a time (云岚宗宗主): kept as a keyword, but two people can hold it, so it does not merge records.
 const OFFICE = /(?:宗主|掌门|族长|家主|城主|帮主|阁主|殿主|教主|盟主|谷主|宫主|峰主|岛主|楼主|堂主|舵主|坊主|馆主|寨主|堡主|庄主|门主|司主|长老|护法|执事|统领|圣女|圣子|皇帝|大帝|女帝|国王|女王|队长|会长|院长|首领|将军|王爷|公主|太子)$/;
+const isOffice = (n) => OFFICE.test(simp(n));
 
+// Words many people share too, though a book can have a main character with no other name: 王后, 爸爸, the captain, his master.
+const ROLE_ZH = new Set('先生 老板 朋友 家人 父亲 母亲 爸爸 妈妈 老爸 老妈 孩子 小孩 婴儿 男人 女人 国王 王后 女王 王子 士兵 守卫 医生 大夫 警察 老师 学生'.split(' '));
+const GENERIC_EN = new Set(('sir madam madame lady lord master mistress miss mister captain colonel major general commander lieutenant sergeant corporal officer professor doctor nurse teacher student '
+    + 'uncle aunt auntie grandfather grandmother grandpa grandma father mother dad mom mum papa mama son daughter brother sister cousin nephew niece husband wife widow child kid baby boy girl man woman lad lass '
+    + 'king queen prince princess emperor empress duke duchess baron count countess knight squire guard guardsman soldier sailor servant maid butler priest monk nun bishop abbot judge mayor sheriff detective inspector constable '
+    + 'boss chief leader president director manager owner landlord landlady innkeeper bartender barkeep keeper merchant shopkeeper driver cook clerk porter messenger stranger traveler traveller visitor guest friend neighbor neighbour '
+    + 'people person narrator villagers crowd').split(' '));
+/** Never what somebody is called in a lorebook: 少爷, 二长老, she. */
+const noName = (n) => { const s = simp(String(n).trim()); return GENERIC_ZH.has(s) || GENERIC_ZH_RE.test(s) || /^(?:他|她|它|你|我|您|they|he|she|it|you|i|we|me|him|her|them|who|mr|mrs|ms|dr|st)\.?$/i.test(s); };
+/** A word that many people are called by, whichever book it is. Big Brother, Old Major and the Little Prince are names. */
+const sharedName = (n) => {
+    const s = simp(String(n).trim());
+    if (/^(?:the\s+)?(?:Old|Little|Big)\s+(?!(?:man|woman|lady|boy|girl|lad|child|kid)$)\p{Lu}\p{L}+$/iu.test(s) && /(?:Old|Little|Big)\s+\p{Lu}/u.test(s)) return false;
+    const en = s.toLowerCase().replace(/^(?:(?:the|my|your|his|her|our|their|an?)\s+)?(?:(?:old|young|little|big|dear|good|poor|other|first|second|tall|strange)\s+)*/, '');
+    return noName(s) || ROLE_ZH.has(s) || GENERIC_EN.has(en);
+};
+/** All that an entry has to go by may be such a word: The Doctor, The Kid and 王后 are names then, the captain is not. */
+const onlyName = (n) => squash(n).length >= 2 && (hasCjk(n) || /\p{Lu}\p{L}*\W*$/u.test(n)) && !commonKey(String(n).trim()) && !noName(n);
 /** A name good enough to identify something: not one Chinese character, not a common word or form of address. */
 export const goodName = (n) => {
     const s = String(n).trim();
-    return squash(s).length >= 2 && !commonKey(s) && !GENERIC_ZH.has(s) && !GENERIC_ZH_RE.test(s) && !/^(他|她|它|你|我|您|they|he|she|it|mr|ms|dr|st)$/i.test(s);
+    return squash(s).length >= 2 && !commonKey(s) && !sharedName(s);
 };
+/** Somebody may be called by an everyday word all the same (Death, Storm, 白): a poor keyword, but their name. */
+const wordName = (n) => !sharedName(n) && (hasCjk(n) ? /^\p{Lo}+$/u.test(n) : /^\p{Lu}\p{L}{2,}$/u.test(n) && !/(?:ing|body|one)$/i.test(n));
 
 // What may merge with what: a person never merges with a place or a family that shares a name with them.
 // A sect or a city is a place in one chapter and a faction in the next: those two share a group.
@@ -407,11 +477,12 @@ export function mergeRecords(results, { names: namesOnly = false } = {}) {
     const key = (kind, n) => `${group(kind)}:${squash(n)}`;
     for (const { chunk, entries } of results) {
         for (const e of entries) {
-            const names = [e.name, ...e.aliases].filter(goodName);
+            const names = [...(goodName(e.name) || (e.kind === 'person' && wordName(e.name)) ? [e.name] : []), ...e.aliases.filter(goodName)];
+            if (!names.length && onlyName(e.name)) names.push(e.name);
             if (!names.length) continue;
             // An office (宗主) is held by different people over the book: it joins records only when the
             // entry has no other name to go by.
-            const own = names.filter(n => !OFFICE.test(n));
+            const own = names.filter(n => !isOffice(n));
             const joins = own.length ? own : [names[0]];
             const hits = [...new Set(joins.map(n => byName.get(key(e.kind, n))).filter(r => r !== undefined))];
             let r;
@@ -465,21 +536,25 @@ const tidyFacts = (facts) => {
 
 // 陆师傅, 沈姑娘, 柳掌柜: a surname with a form of address. 陆瘸子, 王麻子, 贺老九: a surname with a nickname.
 const ADDRESS = /^([\u3400-\u9fff]{1,2})(?:师傅|师父|掌柜|姑娘|先生|公子|小姐|大人|大夫|老板|老师|司主|队正|夫人|太太|大哥|大姐|大叔|大娘|大爷|婆婆|道长|总)$/;
-const NICKNAME = /(?:瘸|拐|瞎|聋|哑|麻|胖|瘦|傻|疯|呆|秃|矮|驼|胡|疤|鬼|猴)子$|^.老[一二三四五六七八九十大幺]$/;
+const NICK = /(?:瘸|拐|瞎|聋|哑|麻|胖|瘦|傻|疯|呆|秃|矮|驼|胡|疤|鬼|猴)子$|^.老[一二三四五六七八九十大幺]$/;
+/** The name in front of a form of address (陆 in 陆师傅), or null. */
+const addressed = (n) => { const m = simp(n).match(ADDRESS); return m ? n.slice(0, m[1].length) : null; };
+const isNickname = (n) => NICK.test(simp(n));
 const SURNAMES = new Set('王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖萧田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付傅方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤温康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申欧耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童凌毕单季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳欧管柴蒙鲍华喻祁蒲房滕屈饶解牟艾尤阳时穆农司卓古吉缪简车项连芦麦褚娄窦戚岑景党宫费卜冷晏席卫米柏宗瞿桂全佟应臧闵苟邬边卞姬师和仇栾隋商刁沙荣巫寇桑郎甄丛仲虞敖巩明佘池查麻苑迟邝云楚慕花风'.split(''));
 const SURNAMES2 = new Set('欧阳 上官 司马 东方 独孤 南宫 夏侯 诸葛 尉迟 皇甫 公孙 慕容 长孙 宇文 司徒 司空 轩辕 令狐 百里 端木 呼延 拓跋 西门 东郭 北冥 澹台 公冶 闻人 钟离 赫连 完颜 纳兰 耶律 第五'.split(' '));
 // 白面书生, 冷面判官, 花和尚: what someone is, not what they are named.
-const EPITHET = /(?:书生|道人|道士|道长|和尚|尼姑|老祖|老怪|真人|仙子|判官|剑客|刀客|侠客|娘子|郎君|[王神鬼魔尊圣侠叟翁婆怪])$/;
+const EPITHETS = /(?:书生|道人|道士|道长|和尚|尼姑|老祖|老怪|真人|仙子|判官|剑客|刀客|侠客|娘子|郎君|[王神鬼魔尊圣侠叟翁婆怪])$/;
 /** 沈砚秋, 贺九, 上官飞, 独孤求败: a surname and one or two more characters. */
-const fullName = (n) => !EPITHET.test(n) && ((n.length <= 3 && SURNAMES.has(n[0])) || (n.length >= 3 && SURNAMES2.has(n.slice(0, 2))));
+const isEpithet = (n) => EPITHETS.test(simp(n));
+const fullName = (n) => !isEpithet(n) && ((n.length <= 3 && SURNAMES.has(simp(n[0]))) || (n.length >= 3 && SURNAMES2.has(simp(n.slice(0, 2)))));
 /** People are often called 陆师傅 or 陆瘸子 more than 陆怀舟; the entry is still named after the real name when the book gives it. */
 function realName(name, all) {
-    const address = name.match(ADDRESS);
-    if (!address && !NICKNAME.test(name) && !OFFICE.test(name)) return name;
-    const full = all.filter(n => n !== name && /^[\u3400-\u9fff]{2,4}$/.test(n) && !ADDRESS.test(n) && !OFFICE.test(n) && !NICKNAME.test(n) && !EPITHET.test(n) && !/^[阿小老]/.test(n));
+    const address = addressed(name);
+    if (address === null && !isNickname(name) && !isOffice(name)) return name;
+    const full = all.filter(n => n !== name && /^[\u3400-\u9fff]{2,4}$/.test(n) && addressed(n) === null && !isOffice(n) && !isNickname(n) && !isEpithet(n) && !/^[阿小老]/.test(n));
     // 陆师傅 -> 陆怀舟; 砚秋姑娘, 阿砚姑娘 -> 沈砚秋; a false name -> the real one it was merged with (灰先生 -> 贺九).
-    const given = (address?.[1] ?? '').replace(/^[阿小老]/, '');
-    return (!OFFICE.test(name) && full.find(n => n[0] === name[0])) || (given && full.find(n => n.length > given.length && n.slice(1).includes(given))) || full.find(fullName) || name;
+    const given = (address ?? '').replace(/^[阿小老]/, '');
+    return (!isOffice(name) && full.find(n => n[0] === name[0])) || (given && full.find(n => n.length > given.length && n.slice(1).includes(given))) || full.find(fullName) || name;
 }
 
 /**
@@ -522,7 +597,7 @@ function finish(recs) {
 }
 
 // A fact that says who someone really is, in the model's own words.
-export const TELLS = /就是|真实身份|本名|真名|化名|假名|又名|名叫|改名|冒充|real name|is really|true identity|alias\b/i;
+export const TELLS = /就是|真实身份|真實身份|本名|真名|化名|假名|又名|名叫|改名|冒充|real name|is really|true identity|alias\b/i;
 const pairs = (s) => new Set(Array.from({ length: Math.max(0, s.length - 1) }, (_, i) => s.slice(i, i + 2)));
 /** Two wordings of one fact: 萧炎是一名炼药师 / 萧炎身为炼药师. */
 function alike(a, b) {
@@ -584,9 +659,11 @@ export function aliasPrompt(recs) {
 }
 
 export function readAliases(raw, ids) {
-    const j = readJson(raw);
+    const j = readJson(raw, { list: true });
+    const same = Array.isArray(j) ? j[0]?.same ?? j : j.same;
+    if (!Array.isArray(same)) throw new Error('The model did not reply with JSON.');
     const ok = new Set(ids);
-    return (Array.isArray(j.same) ? j.same : []).map(g => (Array.isArray(g) ? [...new Set(g.map(Number).filter(n => ok.has(n)))] : [])).filter(g => g.length > 1);
+    return same.map(g => (Array.isArray(g) ? [...new Set(g.map(Number).filter(n => ok.has(n)))] : [])).filter(g => g.length > 1);
 }
 
 /** Apply the groups from aliasPrompt: the record seen in most chunks keeps its name. */
@@ -657,8 +734,9 @@ export function pickRecords(recs, { chunks }) {
 const uniq = (a) => [...new Set(a)];
 /** What is left of a name without its form of address: 陆师傅 -> 陆, 阿砚 -> 砚, 裴司主 -> 裴. */
 function core(n) {
-    if (NICKNAME.test(n)) return n.replace(/^老/, '')[0];
-    return n.replace(ADDRESS, '$1').replace(OFFICE, '').replace(/^[阿小老]/, '').replace(/(?:老头|[老伯叔婶姨爷婆哥姐儿])$/, '') || n;
+    if (isNickname(n)) return n.replace(/^老/, '')[0];
+    const s = addressed(n) ?? n; const m = simp(s).match(OFFICE);
+    return (m ? s.slice(0, m.index) : s).replace(/^[阿小老]/, '').replace(/(?:老[头頭]|[老伯叔婶嬸姨爷爺婆哥姐儿兒])$/, '') || n;
 }
 /** Two names that plainly belong together: 贺九 / 贺老九, 沈砚秋 / 阿砚, Anna / Anna Karenina. Not 沈砚秋 / 沈砚白. */
 function variant(a, b) {
@@ -729,7 +807,7 @@ export function trueName(n, kind, text) {
     if (!hasCjk(n)) return /^\p{Lu}/u.test(n) && !new RegExp(`(?<![\\p{L}\\p{N}])${either([n.toLowerCase()])}(?![\\p{L}\\p{N}])`, 'u').test(text);
     if (kind !== 'person') return n.length > 2 && !/^[老小大]/.test(n);
     if (/[\u3040-\u30ff\uac00-\ud7af]/.test(n)) return true;
-    return !COMMON_ONE.test(n) && (fullName(n) || (ADDRESS.test(n) ? n.length <= 3 : n.length > 2));
+    return !COMMON_ONE.test(simp(n)) && (fullName(n) || (addressed(n) !== null ? n.length <= 3 : n.length > 2));
 }
 
 /** Does a fact say that its subject IS one of these? 就是巡河司司主裴照川。 does, 就是写信约沈砚秋去白骨滩的人 does not. */
@@ -855,7 +933,7 @@ export function pickKeys(recs) {
     // Names written in kana or hangul are longer: エドワード・エルリック.
     const usable = (n) => goodName(n) && !(hasCjk(n) && (n.length < 2 || n.length > (/[\u3040-\u30ff\uac00-\ud7af]/.test(n) ? 16 : 8)));
     const taken = new Set(recs.flatMap(r => [r.name, ...r.aliases]).map(squash));
-    const called = (r) => (r.kind === 'person' ? r.facts.flatMap(f => [...f.text.matchAll(CALLED)].map(m => m[1])).filter(n => !OFFICE.test(n) && !ORDER.test(n) && !taken.has(squash(n))) : []);
+    const called = (r) => (r.kind === 'person' ? r.facts.flatMap(f => [...simp(f.text).matchAll(CALLED)].map(m => { const at = m.index + m[0].lastIndexOf(m[1]); return f.text.slice(at, at + m[1].length); })).filter(n => !isOffice(n) && !ORDER.test(simp(n)) && !taken.has(squash(n))) : []);
     const names = new Map(recs.map(r => [r.id, [r.name, ...r.aliases, ...called(r)].map(bare).filter(usable)]));
     for (const r of recs) if (usable(bare(r.name)) && !owner.has(squash(r.name))) owner.set(squash(r.name), r.id);
     for (const r of recs) for (const n of names.get(r.id)) if (!owner.has(squash(n))) owner.set(squash(n), r.id); // recs are sorted by mentions
@@ -867,7 +945,7 @@ export function pickKeys(recs) {
         // Nor is an alias with another entry's name in it (照名灯 of 照骨灯 would bring up 名灯 as well).
         const keys = own.filter(n => squash(n) === self || !hasCjk(n) || !(own.some(x => x !== n && hasCjk(x) && n.includes(x)) || others.some(([id, x]) => id !== r.id && x !== squash(n) && squash(n).includes(x))));
         // A name too long to be typed, with nothing shorter: better a keyword that the checks point at than none.
-        if (!keys.length && goodName(bare(r.name))) keys.push(bare(r.name));
+        if (!keys.length && (onlyName(bare(r.name)) || (r.kind === 'person' && wordName(bare(r.name))))) keys.push(bare(r.name));
         out.set(r.id, keys.slice(0, 8));
     }
     return out;
@@ -899,7 +977,7 @@ function foundAt(r, all) {
     if (r.kind !== 'place' && r.kind !== 'faction') return [];
     const named = namer([r.name, ...r.aliases].filter(n => n.length >= 2));
     return all.filter(o => o !== r && ['person', 'item'].includes(o.kind)).map(o => {
-        const about = o.facts.filter(f => named(f.text)); const part = about.filter(f => ROLE.test(f.text));
+        const about = o.facts.filter(f => named(f.text)); const part = about.filter(f => ROLE.test(simp(f.text)));
         // The latest word on it; a share, so the main character is not "found" everywhere, but not one that favours walk-ons.
         return { o, best: part.at(-1) ?? about.at(-1), score: about.length / Math.sqrt(o.facts.length + 4) + (part.length ? 0.5 : 0) };
     }).filter(x => x.best).sort((a, b) => b.score - a.score || b.o.chunks - a.o.chunks).slice(0, 6)
@@ -950,7 +1028,7 @@ const LAW = /规矩|必须|不得|不许|禁止|禁忌|否则|代价|凡是|只�
 export function overviewPrompt(recs, { title = '' } = {}) {
     const rules = recs.filter(r => r.kind === 'rule').slice(0, 8);
     const main = recs.filter(r => r.kind !== 'rule').slice(0, 12);
-    const laws = recs.filter(r => r.kind !== 'rule' && r.kind !== 'person').slice(0, 40).flatMap(r => spread(r.facts.filter(f => LAW.test(f.text)), 5).map(f => `- ${r.name}: ${f.text}`)).slice(0, 24);
+    const laws = recs.filter(r => r.kind !== 'rule' && r.kind !== 'person').slice(0, 40).flatMap(r => spread(r.facts.filter(f => LAW.test(simp(f.text))), 5).map(f => `- ${r.name}: ${f.text}`)).slice(0, 24);
     const user = [
         'TASK: book_overview',
         ...(title ? [`BOOK: ${title}`] : []),

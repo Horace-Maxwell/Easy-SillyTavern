@@ -31,7 +31,7 @@ iPhone 和 iPad 上跑不了酒馆。
 2. 复制下面这一行，粘贴到终端里，按回车：
 
 ```bash
-bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/mac/easy-st.sh || curl -fsSL -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/mac/easy-st.sh)"
+bash -c "$(s=$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/mac/easy-st.sh) || s=$(curl -fsSL -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/mac/easy-st.sh) && printf %s "$s")"
 ```
 
 3. 等它装完。问「现在就启动酒馆吗？」时按回车，浏览器会自己打开。
@@ -64,7 +64,7 @@ bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-S
 2. 复制下面这一行，在窗口里按 `Ctrl + V` 或点鼠标右键粘贴，按回车：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -Command "cd ([IO.Path]::GetTempPath()); del easy-st.ps1 -ea 0; curl.exe -fsSLo easy-st.ps1 --ssl-no-revoke -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/windows/easy-st.ps1; if (!(Test-Path easy-st.ps1)) { curl.exe -fsSLo easy-st.ps1 --ssl-no-revoke -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/windows/easy-st.ps1 }; powershell -NoProfile -ExecutionPolicy Bypass -File easy-st.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "cd ([IO.Path]::GetTempPath()); cmd /c '(curl.exe -fsSLo easy-st.ps1 --ssl-no-revoke -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/windows/easy-st.ps1 || curl.exe -fsSLo easy-st.ps1 --ssl-no-revoke -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/windows/easy-st.ps1) && powershell -NoProfile -ExecutionPolicy Bypass -File easy-st.ps1'"
 ```
 
 3. 等它装完。问「现在就启动酒馆吗？」时按回车，浏览器会自己打开。
@@ -85,7 +85,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "cd ([IO.Path]::GetTempPa
 2. 打开 Termux，长按屏幕，点 **Paste** 粘贴下面这一行，按回车：
 
 ```bash
-bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/mac/easy-st.sh || curl -fsSL -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/mac/easy-st.sh)"
+bash -c "$(s=$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-SillyTavern@main/mac/easy-st.sh) || s=$(curl -fsSL -m 60 https://raw.githubusercontent.com/Horace-Maxwell/Easy-SillyTavern/main/mac/easy-st.sh) && printf %s "$s")"
 ```
 
 3. 等它装完，期间不要把 Termux 从后台划掉。问你问题时直接按回车。
@@ -108,7 +108,7 @@ bash -c "$(curl -fsSL -m 30 https://fastly.jsdelivr.net/gh/Horace-Maxwell/Easy-S
 
 - **下载**：自动测速，挑最快的下载源，中国大陆也能直接装。下载的文件都会校验。
 - **以前的聊天记录**：发现你装过酒馆，会问要不要把记录复制过来，原来的文件不动。
-- **更新**：更新前自动备份；新版本有问题，可以退回上一个版本。程序和聊天记录分开存放。
+- **更新**：更新前自动备份，装过的扩展会跟着走；新版本有问题，可以退回上一个版本。程序和聊天记录分开存放。
 - **换电脑**：备份成一个文件，在另一台设备上恢复，Mac、Windows、Linux 和安卓之间都可以。
 - **出问题时**：「诊断」会生成一份报告，里面没有密钥和聊天内容，可以直接发给帮你的人。
 

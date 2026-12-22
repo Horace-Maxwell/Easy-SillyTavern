@@ -58,7 +58,7 @@ export function lateNames(recs, text, end) {
 
 // ---------- their own lines, copied from the text ----------
 
-const PAIRS = [['“', '”'], ['「', '」'], ['『', '』'], ['"', '"'], ['‘', '’']];
+const PAIRS = [['“', '”'], ['「', '」'], ['『', '』'], ['"', '"'], ['‘', '’'], ["'", "'"]];
 const SAYS = /[说說问問答喊叫骂罵笑叹嘆歎嚷吼嘱囑劝勸](?![题題])|(?<![知味街河])道(?![路理士长長观觀])|开口|開口|低声|低聲|接话|接過話|接过话|\b(?:said|says|asked|replied|answered|whispered|muttered|cried|shouted|called|added|murmured|snapped|sighed|told|went on)\b/i;
 // The name after one of these is who is spoken to. "asked Tom" right behind a line is Tom asking; "she asked Tom" is not.
 const TO = /(?:对|對|向|跟|和|与|與|朝|冲|衝|问|問|叫|看着|看著|望着|望著|盯着|盯著|告诉|告訴|\b(?:to|at|with|for)|\w\s+(?:told|asked))\s*$/i;
@@ -78,9 +78,12 @@ export function spotter(mine, others = []) {
     return (text) => [...text.matchAll(re)].map(m => ({ at: m.index, end: m.index + m[0].length, mine: own.has(m[0]) }));
 }
 
+// 'I can't,' she said: opens where no letter stands before it, closes where none follows.
+const STRAIGHT = /(?<![\p{L}\p{N}'])'(?=[\p{Lu}\p{N}“"….—-])((?:[^'\n]|'(?=\p{L})){1,300}?[,.!?…—-])'(?!\p{L})/gu;
 /** Which quotation marks this book puts around speech: the pair used most. */
 function marks(text) {
     const n = PAIRS.map(([o]) => text.split(o).length - 1); n[3] /= 2;
+    n[5] = (text.match(STRAIGHT) ?? []).length; // most of these are apostrophes: only whole lines of speech count
     return PAIRS[n.indexOf(Math.max(...n))];
 }
 
@@ -93,7 +96,7 @@ export function linesOf(text, { names, others = [], chapters, from = 0, until })
     const start = chapters[from]?.start ?? 0; const end = chapters[until]?.end ?? text.length;
     const body = text.slice(start, end); const [o, c] = marks(body); const cjk = hasCjk(body.slice(0, 2000));
     // ’ is also an apostrophe: it closes a line only where no letter follows.
-    const quoted = o === '‘' ? /‘((?:[^‘’\n]|’(?=\p{L})){1,300})’(?!\p{L})/gu : new RegExp(`${o}([^${o}${c}\\n]{1,300})${c}`, 'gu');
+    const quoted = o === '‘' ? /‘((?:[^‘’\n]|’(?=\p{L})){1,300})’(?!\p{L})/gu : o === "'" ? STRAIGHT : new RegExp(`${o}([^${o}${c}\\n]{1,300})${c}`, 'gu');
     const rest = uniq(others).filter(n => !names.includes(n)); const near2 = (n) => names.some(m => n.includes(m));
     const spot = spotter(names, [...rest.filter(near2), ...rest.filter(n => !near2(n)).slice(0, 300)]);
     const me = (s) => spot(s).some(h => h.mine); const them = (s) => spot(s).some(h => !h.mine);
@@ -182,8 +185,10 @@ export function linesPrompt({ name, names, lines, chapterTitle }) {
 
 /** @returns {{line: object, when: string}[]} */
 export function readLines(raw, lines) {
-    const j = readJson(raw); const seen = new Set();
-    return (Array.isArray(j.lines) ? j.lines : []).flatMap(x => {
+    const j = readJson(raw, { list: true }); const seen = new Set();
+    const list = Array.isArray(j) ? j[0]?.lines ?? j : j.lines;
+    if (!Array.isArray(list)) throw new Error('The model did not reply with JSON.');
+    return list.flatMap(x => {
         const n = Number(x?.n ?? x); if (!lines[n - 1] || seen.has(n)) return [];
         seen.add(n); return [{ line: lines[n - 1], when: typeof x?.when === 'string' ? x.when.trim().replace(/[：:。.]+$/, '').slice(0, 40) : '' }];
     }).slice(0, 8);
@@ -359,7 +364,7 @@ export function readCast(raw, { list, keys }, late = [], { empty = false } = {})
     for (const k of keys) {
         const v = src[k] ?? src[k.split('.')[1]]; const o = Array.isArray(v) || typeof v === 'string' ? { text: v } : v;
         const text = (Array.isArray(o?.text) ? o.text.map(x => String(x ?? '').trim()).filter(Boolean).join('\n') : typeof o?.text === 'string' ? o.text : '')
-            .replace(/\s*[[【](?:\d+\s*[,，、]?\s*)+[\]】]/g, '').trim();
+            .replace(/[ \t]*[[【](?=\s*\d)[\d\s,，、]+[\]】]/g, '').trim();
         if (!text) continue;
         const name = lateIn(text, late); if (name) { leaked.push({ key: k, name }); continue; }
         const from = uniq((Array.isArray(o.from) ? o.from : [o.from]).map(x => Number(String(x ?? '').match(/\d+/)?.[0])));
@@ -381,5 +386,8 @@ export function castLore(lore, recs, { who, you = null, max = 10 }) {
         const r = byId.get(e.src); const it = namer([...(r ? [r.name, ...r.aliases] : []), ...e.keys].filter(n => n.length >= 2));
         return { e, score: 2 * who.facts.filter(f => it(f.text)).length + (r ? r.facts.filter(f => me(f.text)).length : 0) + (me(e.content) ? 1 : 0) };
     }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, max).map(x => x.e);
-    return [...lore.filter(e => e.type === 'rule' && e.content), ...rated].map(e => ({ comment: e.comment, keys: [...(e.keys ?? [])], content: e.content, ...(e.constant ? { constant: true } : {}) }));
+    return [...lore.filter(e => e.type === 'rule' && e.content), ...rated].map(e => ({ comment: e.comment, keys: [...(e.keys ?? [])], content: e.content,
+        ...(e.constant ? { constant: true } : {}), ...(e.order !== undefined ? { order: e.order } : {}),
+        // A rule never pulls in what it mentions, or with recursive scan on it would bring half the book every turn.
+        ...(e.noPull ? { noPull: true } : {}), ...(e.noChain || e.type === 'rule' ? { noChain: true } : {}) }));
 }

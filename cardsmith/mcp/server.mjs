@@ -6,7 +6,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { chaptersOf } from '../chapters.js';
@@ -72,6 +71,17 @@ function normLore(lore = []) {
         .map(e => ({ comment: String(e.comment ?? ''), keys: keyList(e.keys), content: String(e.content ?? ''), constant: Boolean(e.constant), type: e.type }));
 }
 const worldList = (entries) => normLore(entries).map(e => ({ ...e, type: Object.hasOwn(TYPES, e.type) ? e.type : 'custom', constant: e.type === 'overview' || e.type === 'rule' }));
+/** Some apps send an object or a list as a JSON string. Read it, or say so: saving an empty card instead helps nobody. */
+function fromJson(args) {
+    const out = { ...args };
+    for (const k of ['fields', 'lore', 'entries', 'answers']) {
+        if (typeof out[k] === 'string') { try { out[k] = JSON.parse(out[k]); } catch { throw new Error(`"${k}" is not valid JSON.`); } }
+        if (out[k] === null) delete out[k];
+        if (out[k] !== undefined && typeof out[k] !== 'object') throw new Error(`"${k}" must be ${k === 'lore' || k === 'entries' ? 'a list' : 'an object'}.`);
+    }
+    if (out.fields) for (const [k, v] of Object.entries(out.fields)) if (typeof v !== 'string') throw new Error(`"fields.${k}" must be text.`);
+    return out;
+}
 const report = (problems) => problems.length
     ? problems.map(p => `- ${p.level === 'error' ? 'ERROR' : 'warning'} (${p.field}): ${p.text}`).join('\n')
     : 'No problems found by the checks.';
@@ -138,8 +148,9 @@ export async function savePng({ name, fields = {}, lore = [], answers = {}, imag
     const book = characterBook(`${name} (Cardsmith)`, loreEntries(entries, await template()));
     const card = cardJson({ name, fields, creatorNotes: creatorNotes(answers), book, cardsmith: { version: 1, answers, via: 'mcp' } });
     const picture = image ? fs.readFileSync(path.resolve(home(image))) : coverPng(name);
+    const problems = cardProblems({ fields, lore, answers }); // before writing: if this throws, no file is left behind
     const file = writeNew(outDir(out_dir), fileName(name, 'png'), pngWithCard(picture, card));
-    return { file, entries: entries.length, problems: cardProblems({ fields, lore, answers }) };
+    return { file, entries: entries.length, problems };
 }
 
 export async function saveWorld({ name, entries = [], out_dir }) {
@@ -209,7 +220,7 @@ async function handle(msg) {
     if (method === 'tools/call') {
         const tool = TOOLS.find(t => t.name === params.name);
         if (!tool) throw Object.assign(new Error(`Unknown tool ${params.name}`), { code: -32602 });
-        try { return { content: [{ type: 'text', text: await tool.run(params.arguments ?? {}) }] }; }
+        try { return { content: [{ type: 'text', text: await tool.run(fromJson(params.arguments ?? {})) }] }; }
         catch (e) { return { content: [{ type: 'text', text: e.message }], isError: true }; }
     }
     if (method === 'prompts/list') return { prompts: Object.entries(PROMPTS).map(([name, p]) => ({ name, description: p.description, arguments: p.arguments })) };
@@ -225,6 +236,7 @@ const INVALID = { id: null, error: { code: -32600, message: 'Invalid Request' } 
 /** The reply to one message, or null for a notification. Never throws. */
 async function answer(msg) {
     if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return INVALID;
+    if (typeof msg.method !== 'string') return 'result' in msg || 'error' in msg ? null : { ...INVALID, id: msg.id ?? null }; // a response, or nonsense
     if (msg.id === undefined) return null; // a notification: nothing to answer
     try { return { id: msg.id, result: await handle(msg) }; }
     catch (e) { return { id: msg.id, error: { code: e.code ?? -32603, message: e.message } }; }
@@ -233,7 +245,8 @@ async function answer(msg) {
 export function serve(input = process.stdin, output = process.stdout) {
     const wrap = (m) => ({ jsonrpc: '2.0', ...m });
     const send = (m) => output.write(`${JSON.stringify(m)}\n`);
-    readline.createInterface({ input }).on('line', async (line) => {
+    // Messages end at \n only. readline also breaks lines at U+2028 and U+2029, which JSON strings may hold as they are.
+    const onLine = async (line) => {
         if (!line.trim()) return;
         let msg; try { msg = JSON.parse(line); } catch { send(wrap({ id: null, error: { code: -32700, message: 'Parse error' } })); return; }
         if (!Array.isArray(msg)) { const r = await answer(msg); if (r) send(wrap(r)); return; }
@@ -241,7 +254,10 @@ export function serve(input = process.stdin, output = process.stdout) {
         if (!msg.length) { send(wrap(INVALID)); return; }
         const replies = (await Promise.all(msg.map(answer))).filter(Boolean).map(wrap);
         if (replies.length) send(replies);
-    });
+    };
+    let rest = ''; input.setEncoding('utf8');
+    input.on('data', (d) => { const lines = (rest + d).split('\n'); rest = lines.pop(); lines.forEach(onLine); });
+    input.on('end', () => { if (rest) onLine(rest); });
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) serve();
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) serve();

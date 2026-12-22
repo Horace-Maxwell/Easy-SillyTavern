@@ -87,7 +87,7 @@ test('every error the code throws can be shown in Chinese', () => {
 });
 
 test('t fills placeholders, translates nested keys, and keeps macros', () => {
-    assert.equal(t('chk.macroCase', { m: '{{Char}}', n: 'char' }, 'en'), '"{{Char}}" should be written in lower case: {{char}}.');
+    assert.match(t('book.cut', { n: 3 }, 'en'), /cut off: 3\./);
     assert.equal(t('chk.empty', { label: { t: 'field.first_mes' } }, 'zh'), '开场白是空的。');
     assert.equal(t('chk.singleBrace', {}, 'en'), 'Uses {char} or {user} with single braces; SillyTavern needs {{char}} and {{user}}.');
     assert.equal(t('no.such.key'), 'no.such.key');

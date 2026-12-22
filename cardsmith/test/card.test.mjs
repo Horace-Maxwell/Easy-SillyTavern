@@ -39,9 +39,9 @@ test('flags a first message longer than the Contract asks', () => {
 });
 
 test('macro mistakes, missing voice, describing the player, example format', () => {
-    const p = checkCard({ fields: { ...good, description: '{{User}} is brave. {char} waits. {{player}}', mes_example: 'Hello there' }, lore, answers });
+    const p = checkCard({ fields: { ...good, description: '{{user}} is brave. {char} waits. {{player}}', mes_example: 'Hello there' }, lore, answers });
     const t = p.map(x => x.text).join('\n');
-    assert.match(t, /lower case/); assert.match(t, /single braces/); assert.match(t, /not a SillyTavern macro/);
+    assert.match(t, /single braces/); assert.match(t, /not a SillyTavern macro/);
     assert.match(t, /No summary of how/); assert.match(t, /<START>/); assert.match(t, /no "{{char}}:" lines/);
 });
 
@@ -108,6 +108,12 @@ test('round 3: player description, Chinese punctuation, language of the brief, a
     assert.match(briefPrompt({ answers: { 'spark.idea': '民国上海，深夜的旧书店', 'spark.tone': '悬疑' }, name: '沈砚' }).user, /LANGUAGE/);
     assert.equal(loreEntries([{ comment: 'x', keys: ['a'], content: 'c', constant: true }], {}).entries[0].constant, true);
     assert.equal(checkCard({ fields: {}, lore: [{ comment: '病历', keys: ['病历资料', '308床'], content: 'x' }] }).filter(x => x.field === 'lore').length, 0);
+});
+
+test('SillyTavern\'s own macros are no slips, in whatever case and with whatever marks in front', () => {
+    const own = ['{{Char}}', '{{lastMessage}}', '{{charVersion}}', '{{systemPrompt}}', '{{getvar::mood}}', '{{#if x}}', '{{/if}}', '{{// a note}}', '{{.mood}}', '{{$gold}}', '{{random:a,b}}', '{{time_UTC+2}}'];
+    const p = checkCard({ fields: { ...good, scenario: `${good.scenario} ${own.join(' ')}` }, lore, answers });
+    assert.deepEqual(p.filter(x => x.field === 'scenario').map(x => x.text), []);
 });
 
 test('correcting a lorebook touches only the entries something is wrong with', () => {

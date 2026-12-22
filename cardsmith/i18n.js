@@ -542,6 +542,7 @@ export const STR = {
     'book.stage.overview': { en: 'Writing the overview.', zh: '正在写总览。' },
     'book.stage.done': { en: 'Read: {ch} chapters. The lorebook has {n} entries.', zh: '读完了，共 {ch} 章，世界书有 {n} 条。' },
     'book.found': { en: '{n} people, places and things so far; {facts} facts checked against the text, {dropped} dropped because the text did not back them', zh: '已找到 {n} 个人物、地点和事物；{facts} 条记录对得上原文，{dropped} 条对不上，已丢掉' },
+    'book.cut': { en: 'Parts where the model\'s reply was cut off: {n}. Some of what is in them may be missing.', zh: '有 {n} 段，模型的回复没写完就断了，那几段可能漏了些内容。' },
     'book.failed': { en: '{n} parts could not be read. Press Continue to try them again.', zh: '有 {n} 段没读成功，按「继续」再试一次。' },
     'book.start': { en: 'Start reading', zh: '开始读' },
     'book.continue': { en: 'Continue', zh: '继续' },
@@ -751,7 +752,6 @@ export const STR = {
     // checks (checks.js, world.js)
     'chk.late': { en: 'It mentions "{name}", which the book only brings in after the chapter where this story opens.', zh: '提到了“{name}”，可书里要到这个故事开始之后才出现这个名字。' },
     'chk.empty': { en: '{label} is empty.', zh: '{label}是空的。' },
-    'chk.macroCase': { en: '"{m}" should be written in lower case: {{{n}}}.', zh: '“{m}”应该写成小写：{{{n}}}。' },
     'chk.macroUnknown': { en: '"{m}" is not a SillyTavern macro and will show up as literal text.', zh: '“{m}”不是 SillyTavern 的宏，会原样显示成文字。' },
     'chk.singleBrace': { en: 'Uses {char} or {user} with single braces; SillyTavern needs {{char}} and {{user}}.', zh: '用了单层花括号的 {char} 或 {user}；SillyTavern 需要 {{char}} 和 {{user}}。' },
     'chk.acts': { en: 'It acts for the player: "{q}". The first message should only show {{char}} acting.', zh: '它替玩家行动了：“{q}”。开场白应该只写 {{char}} 的行动。' },
@@ -775,7 +775,6 @@ export const STR = {
     'lore.shared': { en: '"{a}" and "{name}" share the keyword "{k}"; both will fire together.', zh: '“{a}”和“{name}”共用关键词“{k}”；两条会一起触发。' },
     'lore.descriptive': { en: '"{name}" only has keywords that describe it ("{k}"), which nobody types in a chat, so it will never trigger. Use names and words people actually say.', zh: '“{name}”的关键词都是在描述它（“{k}”），聊天时没人会这样打字，所以永远不会触发。请用人们真正会说的名字和词。' },
     'lore.tooLong': { en: '"{name}" has the keyword "{k}", which is too long or descriptive to be typed exactly.', zh: '“{name}”的关键词“{k}”太长或太像描述，很难被一字不差地打出来。' },
-    'lore.macroCase': { en: '"{name}": "{m}" should be written in lower case: {{{n}}}.', zh: '“{name}”：“{m}”应该写成小写：{{{n}}}。' },
     'lore.macroUnknown': { en: '"{name}": "{m}" is not a SillyTavern macro and will be sent as it is.', zh: '“{name}”：“{m}”不是 SillyTavern 的宏，会原样发送。' },
     'lore.singleBrace': { en: '"{name}" uses {char} or {user} with single braces; SillyTavern needs {{char}} and {{user}}.', zh: '“{name}”用了单层花括号的 {char} 或 {user}；SillyTavern 需要 {{char}} 和 {{user}}。' },
     'lore.mixedKeys': { en: '"{name}" mixes Chinese keywords with the short keyword "{k}". Chinese keywords turn off whole-word matching for the entry, so "{k}" will also fire inside longer words. Make it longer, or move it to its own entry.', zh: '“{name}”把中文关键词和很短的关键词“{k}”放在一起。有中文关键词的条目不按整词匹配，所以“{k}”在更长的词里也会触发。把它写长一点，或者放到单独的条目里。' },

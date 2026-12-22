@@ -17,7 +17,15 @@ export async function checkForUpdate(app = globalThis.__TAURI__, doc = globalThi
     };
     btn.addEventListener('click', async () => {
         btn.disabled = true; state = 'up.downloading'; paint();
-        try { await update.downloadAndInstall(); await app.process.relaunch(); }
+        try {
+            if (update.download && update.install) {
+                await update.download();
+                // Installing ends the app at once on Windows: save what was typed in the last moment first.
+                globalThis.dispatchEvent?.(new Event('beforeunload'));
+                await update.install();
+            } else await update.downloadAndInstall();
+            await app.process.relaunch();
+        }
         catch (e) {
             btn.disabled = false; state = 'up.failed';
             if (!manual) { manual = releasesLink(doc); btn.after(manual); }
